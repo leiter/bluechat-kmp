@@ -67,16 +67,18 @@ plugins {
 }
 ```
 
-Commit it on a local branch so a later checkout can't lose it. On the main dev machine this is
-branch **`bluechat-pin`** in `../kable` (`dbb7599` + one commit with the snippet):
+Commit it on a local branch so a later checkout can't lose it, e.g. **`bluechat-pin`**
+(`dbb7599` + one commit with the snippet):
 
 ```bash
 git switch -c bluechat-pin
 git commit -am "Add foojay toolchain resolver for bluechat-kmp"
 ```
 
-Alternatively, install any JDK 17 (e.g. Temurin via IntelliJ → *Download JDK*), and Gradle
-will detect it without the edit.
+**This edit is only needed when no JDK 17 is installed.** On the current dev machine the
+system JDK *is* 17, so `../kable` sits on plain `main` at `dbb7599` with no local commit and
+the build works as is (checked 2026-11-19). If you install any JDK 17 (e.g. Temurin via
+IntelliJ → *Download JDK*), Gradle detects it and the snippet is unnecessary.
 
 ## Build and run
 

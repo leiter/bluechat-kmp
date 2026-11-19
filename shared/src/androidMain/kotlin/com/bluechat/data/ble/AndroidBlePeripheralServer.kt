@@ -19,6 +19,7 @@ import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
+import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
 import com.bluechat.data.protocol.Envelope
@@ -44,8 +45,14 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 @SuppressLint("MissingPermission")
 class AndroidBlePeripheralServer(
@@ -58,7 +65,23 @@ class AndroidBlePeripheralServer(
         private const val DEFAULT_DISPLAY_NAME = "Bluechat"
         private const val DEFAULT_ATT_MTU = 23
         private const val ATT_HEADER_SIZE = 3
-        private const val FRAME_PACING_MILLIS = 8L
+
+        /**
+         * How long one notification may take to be acknowledged through
+         * [BluetoothGattServerCallback.onNotificationSent] before the send is treated as
+         * failed. Generous: a congested stack can take a connection interval or two.
+         */
+        private const val NOTIFY_ACK_TIMEOUT_MILLIS = 3_000L
+
+        /** Attempts per frame while the stack reports itself busy. */
+        private const val NOTIFY_MAX_ATTEMPTS = 5
+        private const val NOTIFY_RETRY_BACKOFF_MILLIS = 20L
+
+        // android.bluetooth.BluetoothStatusCodes, which is API 31+. Named here so the call
+        // site reads the same on every API level; the values are part of the public API.
+        private const val STATUS_SUCCESS = 0
+        private const val STATUS_ERROR_GATT_WRITE_REQUEST_BUSY = 201
+        private const val STATUS_ERROR_UNKNOWN = Int.MAX_VALUE
         private val CLIENT_CHARACTERISTIC_CONFIG_UUID: UUID =
             UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
@@ -112,13 +135,48 @@ class AndroidBlePeripheralServer(
     private var nextMessageId: Int = 0
 
     /**
-     * Negotiated ATT MTU per connected client. Android reports it through [onMtuChanged] only
-     * when the central asks for a change, so absence means the 23-byte default.
+     * Negotiated ATT MTU per connected client.
+     *
+     * Two sources, because one is not dependable (defect #15). `BluetoothGattServerCallback`
+     * **never delivered `onMtuChanged`** on Android 17, although the central's
+     * `configureMTU(517)` returned success -- so a server that trusts only that callback keeps
+     * framing at the 23-byte default and chops every notification into 10-byte payloads.
+     *
+     * The second source is the traffic itself: the client sizes its own writes to the MTU it
+     * negotiated, so an inbound frame of *n* bytes proves the link carries at least
+     * `n + ATT_HEADER_SIZE`. That is a lower bound observed to work in the other direction,
+     * never a guess, so it is only ever allowed to raise the value. See [learnMtuFromWrite].
      */
-    private val clientMtu = mutableMapOf<String, Int>()
+    private val clientMtu = ConcurrentHashMap<String, Int>()
 
     private fun maxFrameSizeFor(address: String): Int =
         (clientMtu[address] ?: DEFAULT_ATT_MTU) - ATT_HEADER_SIZE
+
+    /**
+     * Raises this client's assumed MTU to whatever an inbound write has just demonstrated.
+     * Only ever upwards: a short frame means the message ended, not that the link shrank.
+     */
+    private fun learnMtuFromWrite(address: String, frameSize: Int) {
+        val demonstrated = frameSize + ATT_HEADER_SIZE
+        val previous = clientMtu[address] ?: DEFAULT_ATT_MTU
+        if (demonstrated > previous) {
+            clientMtu[address] = demonstrated
+            Log.i(TAG, "MTU for $address raised to $demonstrated by an inbound write")
+        }
+    }
+
+    /**
+     * Completes when the stack reports a notification as delivered. One entry per device,
+     * written from a coroutine and completed on a binder thread, hence the concurrent map.
+     */
+    private val notificationAcks = ConcurrentHashMap<String, CompletableDeferred<Int>>()
+
+    /**
+     * One notification in flight at a time. The GATT server takes a single outstanding
+     * notification per connection, and overlapping sends are exactly how multi-frame messages
+     * used to lose frames in the middle.
+     */
+    private val notifyMutex = Mutex()
 
     private fun kotlinUuidToJava(uuid: kotlin.uuid.Uuid): UUID =
         UUID.fromString(uuid.toString())
@@ -136,24 +194,31 @@ class AndroidBlePeripheralServer(
                     connectedDevices.add(device)
                     updateConnectedClients()
                 } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
-                    connectedDevices.remove(device)
-                    clientMtu.remove(device.address)
-                    codec.forget(device.address)
-                    updateConnectedClients()
+                    forget(device)
                 }
             } else {
                 Log.e(TAG, "Connection state change error: $status")
-                connectedDevices.remove(device)
-                clientMtu.remove(device.address)
-                codec.forget(device.address)
-                updateConnectedClients()
+                forget(device)
             }
         }
 
+        // Not dependable: on Android 17 this never fired although the central negotiated 517.
+        // Kept because it is the direct answer where it does arrive; [learnMtuFromWrite] is
+        // the fallback that does not depend on it (defect #15).
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
             super.onMtuChanged(device, mtu)
             Log.i(TAG, "onMtuChanged device=${device.address} mtu=$mtu")
             clientMtu[device.address] = mtu
+        }
+
+        /**
+         * The stack has finished with the last notification for this device. [notifyFrame]
+         * waits for this before sending the next frame, which is what keeps a multi-frame
+         * message intact; the old fixed 8 ms pause only guessed at it.
+         */
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            super.onNotificationSent(device, status)
+            notificationAcks.remove(device.address)?.complete(status)
         }
 
         override fun onCharacteristicReadRequest(
@@ -181,6 +246,8 @@ class AndroidBlePeripheralServer(
             super.onCharacteristicWriteRequest(device, requestId, characteristic, preparedWrite, responseNeeded, offset, value)
             Log.i(TAG, "onCharacteristicWriteRequest ${characteristic.uuid}")
             if (characteristic.uuid == messageCharUuid) {
+                // What the client managed to write is proof of what this link carries.
+                learnMtuFromWrite(device.address, value.size)
                 // One write is one frame; a message may span several.
                 val envelope = codec.decode(
                     device.address,
@@ -222,7 +289,17 @@ class AndroidBlePeripheralServer(
                     value.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)
 
             if (isCccd && enablesNotifications) {
-                scope.launch { announceProfileTo(device) }
+                scope.launch {
+                    // Never swallow a BLE failure (defect #5). Losing this announcement is not
+                    // cosmetic: until it lands, the peer keys our conversation on the transport
+                    // address instead of our peer id, and the history splits in two.
+                    try {
+                        announceProfileTo(device)
+                        Log.i(TAG, "Announced profile to ${device.address}")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Profile announcement to ${device.address} failed", e)
+                    }
+                }
             }
         }
     }
@@ -260,6 +337,16 @@ class AndroidBlePeripheralServer(
             _lastError.value = reason
             _serverState.value = ServerState.Error
         }
+    }
+
+    /** Drops every trace of a client that has gone away. */
+    private fun forget(device: BluetoothDevice) {
+        connectedDevices.remove(device)
+        clientMtu.remove(device.address)
+        codec.forget(device.address)
+        // A send still waiting on this device must not hang until its timeout.
+        notificationAcks.remove(device.address)?.complete(STATUS_ERROR_UNKNOWN)
+        updateConnectedClients()
     }
 
     private fun updateConnectedClients() {
@@ -376,23 +463,44 @@ class AndroidBlePeripheralServer(
         // Nothing to restore: the adapter name is no longer touched (B4, defect #7).
     }
 
+    /**
+     * A group message reaches whoever is connected. One client failing must not stop the
+     * others, so failures are logged rather than thrown -- unlike [sendTo], there is no single
+     * message row whose status would be wrong.
+     */
     override suspend fun sendToAll(messageId: String, body: String) {
         for (device in connectedDevices.toList()) {
-            sendEnvelope(device, textEnvelope(messageId, body))
+            try {
+                sendEnvelope(device, textEnvelope(messageId, body))
+            } catch (e: Exception) {
+                Log.e(TAG, "Group send to ${device.address} failed", e)
+            }
         }
     }
 
+    /**
+     * Throws if the message could not be handed to the stack. The caller marks the message
+     * `Failed` on an exception, so this must not fail quietly: it used to `return` when the
+     * address was unknown, and the UI then showed a tick for a message that never left
+     * (defect #15).
+     */
     override suspend fun sendTo(transportId: String, messageId: String, body: String) {
-        val device = connectedDevices.find { it.address == transportId } ?: return
+        val device = connectedDevices.find { it.address == transportId }
+            ?: throw IOException("No connected client at $transportId")
         sendEnvelope(device, textEnvelope(messageId, body))
     }
 
+    /** A receipt is best-effort: losing one costs a tick, and the sender must not see an error. */
     override suspend fun sendReadReceipt(transportId: String, messageId: String) {
         val device = connectedDevices.find { it.address == transportId } ?: return
-        sendEnvelope(
-            device,
-            Envelope.ReadReceipt(senderId = appPreferences.localPeerId, messageId = messageId),
-        )
+        try {
+            sendEnvelope(
+                device,
+                Envelope.ReadReceipt(senderId = appPreferences.localPeerId, messageId = messageId),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Read receipt to $transportId failed", e)
+        }
     }
 
     private fun textEnvelope(messageId: String, body: String) = Envelope.Text(
@@ -416,19 +524,85 @@ class AndroidBlePeripheralServer(
      * Notifies [device] with an envelope, split into frames that fit that client's negotiated
      * MTU. Each notification must be sent on its own; a payload longer than the MTU allows is
      * silently truncated by the stack, which is what used to cap messages at 20 bytes.
+     *
+     * Throws if any frame could not be delivered, so the caller can report the send honestly.
      */
     private suspend fun sendEnvelope(device: BluetoothDevice, envelope: Envelope) {
-        val server = gattServer ?: return
-        val service = server.getService(serviceUuid) ?: return
-        val characteristic = service.getCharacteristic(messageCharUuid) ?: return
+        val server = gattServer ?: throw IOException("GATT server is not running")
+        val service = server.getService(serviceUuid)
+            ?: throw IOException("GATT service is not registered")
+        val characteristic = service.getCharacteristic(messageCharUuid)
+            ?: throw IOException("Message characteristic is missing")
 
         val frames = codec.encode(envelope, maxFrameSizeFor(device.address))
-        for (frame in frames) {
-            characteristic.setValue(frame)
-            server.notifyCharacteristicChanged(device, characteristic, false)
-            // Back-to-back notifications can outrun the stack's buffers; a short pause is
-            // enough to keep a multi-frame message from being dropped mid-way.
-            if (frames.size > 1) delay(FRAME_PACING_MILLIS)
+        // Serialised: the stack carries one notification per connection at a time, and
+        // overlapping sends are how frames went missing mid-message (defect #15).
+        notifyMutex.withLock {
+            for (frame in frames) {
+                notifyFrame(server, device, characteristic, frame)
+            }
+        }
+    }
+
+    /**
+     * Sends one frame and waits for the stack to acknowledge it through [onNotificationSent],
+     * retrying while the stack reports itself busy.
+     */
+    private suspend fun notifyFrame(
+        server: BluetoothGattServer,
+        device: BluetoothDevice,
+        characteristic: BluetoothGattCharacteristic,
+        frame: ByteArray,
+    ) {
+        repeat(NOTIFY_MAX_ATTEMPTS) { attempt ->
+            val ack = CompletableDeferred<Int>()
+            notificationAcks[device.address] = ack
+
+            val posted = postNotification(server, device, characteristic, frame)
+            if (posted == STATUS_ERROR_GATT_WRITE_REQUEST_BUSY) {
+                notificationAcks.remove(device.address)
+                Log.w(TAG, "Stack busy notifying ${device.address}, attempt ${attempt + 1}")
+                delay(NOTIFY_RETRY_BACKOFF_MILLIS * (attempt + 1))
+                return@repeat
+            }
+            if (posted != STATUS_SUCCESS) {
+                notificationAcks.remove(device.address)
+                throw IOException("notifyCharacteristicChanged returned $posted")
+            }
+
+            val sent = withTimeoutOrNull(NOTIFY_ACK_TIMEOUT_MILLIS) { ack.await() }
+            notificationAcks.remove(device.address)
+            when (sent) {
+                STATUS_SUCCESS -> return
+                null -> throw IOException(
+                    "Notification to ${device.address} was not acknowledged within " +
+                        "${NOTIFY_ACK_TIMEOUT_MILLIS}ms"
+                )
+                else -> throw IOException("Notification failed with status $sent")
+            }
+        }
+        throw IOException("Stack stayed busy after $NOTIFY_MAX_ATTEMPTS attempts")
+    }
+
+    /**
+     * The API 33+ call takes the value as an argument and returns a status, so a refused
+     * notification is visible. Before 33 the value lives on the characteristic and the call
+     * returns a bare boolean, which is why this used to fail silently.
+     */
+    @Suppress("DEPRECATION")
+    private fun postNotification(
+        server: BluetoothGattServer,
+        device: BluetoothDevice,
+        characteristic: BluetoothGattCharacteristic,
+        frame: ByteArray,
+    ): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        server.notifyCharacteristicChanged(device, characteristic, false, frame)
+    } else {
+        characteristic.value = frame
+        if (server.notifyCharacteristicChanged(device, characteristic, false)) {
+            STATUS_SUCCESS
+        } else {
+            STATUS_ERROR_UNKNOWN
         }
     }
 

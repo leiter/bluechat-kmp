@@ -1,6 +1,7 @@
 # Bluechat-KMP — Architecture and Build History
 
-**Last updated:** 2026-11-18 (`main` at `e3a6e4f`)
+**Last updated:** 2026-11-19 (`dev` at `0eb7cc5`; Part 1 re-checked against the code
+that day)
 
 This document has two parts:
 
@@ -208,6 +209,11 @@ All traffic goes over one GATT characteristic. In both directions a payload is:
 
 Writes from the central always use `WriteType.WithResponse`, because the characteristic
 declares only `PROPERTY_WRITE` (defect #2).
+
+Notifications from the peripheral go one frame at a time, each waiting for
+`onNotificationSent` before the next, and the frame size comes from the MTU *observed on
+inbound writes* as well as from `onMtuChanged` — which the GATT server does not reliably
+receive (defect #15).
 
 ### GATT profile (`BleGattProfile.kt`)
 

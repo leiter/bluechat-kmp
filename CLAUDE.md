@@ -13,13 +13,15 @@ protocol, GATT, schema). Its Part 2 is history.
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ```
 
-- `../kable` must exist, on local branch **`bluechat-pin`**: upstream commit `dbb7599`
-  (`0.42.0` plus two commits) plus one local commit that adds the foojay resolver. It is a
-  composite build, not a Maven dependency. Kable 0.43+ needs Gradle 9.5+ and Kotlin 2.3+
+- `../kable` must exist, **at upstream commit `dbb7599`** (`0.42.0` plus two commits). It is a
+  composite build, not a Maven dependency. kable needs a JDK 17 toolchain: on this machine the
+  system JDK is 17, so kable sits on plain `main` at that commit (checked 2026-11-19). On a
+  machine without JDK 17, kable needs the extra local commit adding the foojay resolver — the
+  README calls that branch `bluechat-pin`. Kable 0.43+ needs Gradle 9.5+ and Kotlin 2.3+
   (0.44+ also AGP 9), so it does not build here. Do not bump kable without bumping this
-  project's toolchain too, and do not switch kable off `bluechat-pin`.
-- kable needs a **JDK 17** toolchain, which Gradle downloads through that foojay commit.
-  If the build says "Cannot find a Java installation ... 17", kable is not on `bluechat-pin`.
+  project's toolchain too, and do not move kable off `dbb7599`.
+- If the build says "Cannot find a Java installation ... 17", there is no JDK 17 on the machine
+  and kable lacks the foojay commit. Add it (see README) or install a JDK 17.
 - A full clean build (Android + tests + iOS compile) takes about 11 minutes on this machine,
   so run it in the background.
 - BLE behaviour can only be verified on two physical devices. Compiling and passing unit
@@ -109,6 +111,18 @@ bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small state
   `Envelope.Profile`. The advertisement carries only the service UUID, because a 128-bit UUID
   leaves no room for a name in the 31-byte budget. The device's own name, if any, goes in
   the scan response (defects #7, #9, task B4).
+- **The GATT *server* does not reliably get `onMtuChanged`.** On Android 17 it never fired,
+  although the central's `configureMTU(517)` succeeded, so the server framed every
+  notification at the 23-byte default and server→client messages silently vanished
+  (defect #15). `AndroidBlePeripheralServer` therefore also infers the MTU from the size of
+  inbound writes (`learnMtuFromWrite`), raising it only. Do not go back to trusting the
+  callback alone.
+- **Notify one frame at a time and wait for `onNotificationSent`.** A fixed pause between
+  frames is a guess, and it lost frames mid-message. `notifyFrame` holds a `Mutex`, uses the
+  API 33+ `notifyCharacteristicChanged(device, characteristic, confirm, value)` — which
+  returns a status rather than a bare boolean — and waits for the acknowledgement. A send
+  that cannot be handed to the stack throws, so the chat screen can mark the message
+  `Failed`; before, every send reported `Sent`.
 - Android ≤ 11 needs the legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` permissions and Location on to
   scan. Do not remove the legacy manifest entries (defect #1).
 - Never swallow errors in `catch {}` on BLE flows. Report them through `lastError`

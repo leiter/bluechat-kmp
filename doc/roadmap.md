@@ -1,11 +1,18 @@
 # Bluechat-KMP — Roadmap to a Standard Chat Application
 
-**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-11-18, `main`
-(`dev` was merged into `main` on 2026-11-18)
+**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-11-19, `dev` (at
+`0eb7cc5`), verified against the code that day. `main` is at `795a1e7`, one commit behind:
+the E4/B5/C3 commit has not been merged into it yet.
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
-B2, C1, C2, C3, C5, E4 (except direct reply), B5. **Next:** verify E4/B5/C3 on two phones,
-then F2 (iOS on a device).
+B2, C1, C2, C3, C5, E4 (except direct reply), B5.
+
+E4, B5, C3 and C2 were **verified on two phones on 2026-11-19**. That run found two new
+defects (`device-test-findings.md`): **#15**, server→client messaging broken because the GATT
+server never receives `onMtuChanged` — **fixed and re-verified the same day**; and **#16**, a
+disconnect/reconnect leaving a link both ends report as up with nothing crossing — **open**.
+
+**Next: #16**, then F2 (iOS on a device).
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 
 **Starting point:** BLE messaging works end to end on Android — discovery, connect, both
@@ -261,14 +268,15 @@ This is what makes the app *feel* like a chat app rather than a demo.
   conversations.
 - **F2. iOS parity.** Run the same two-device matrix cross-platform, add Info.plist usage
   strings, enable BLE background modes.
-- **F3. Tests.** **PARTLY DONE (2026-11-18).** `shared/src/commonTest` has 67 tests in 7
-  files: the protocol (framing, reassembly, envelope codec), `ChatRepositoryImpl`, `Contact`,
-  and the Chat, Contacts, Conversations and Device ViewModels. They use hand-written fakes,
-  kotlinx-coroutines-test and Turbine, and run with `./gradlew :shared:testDebugUnitTest`.
-  Still missing: tests for the server-side ViewModels (`ServerViewModel`, `ServerChatViewModel`,
-  `BroadcastChatViewModel`) and `IncomingMessageCoordinator`, and anything that opens a real
-  Room database. **Seeded database fixtures** are parked (see Deferred). They replace the
-  Room migration test that used to sit here, which no longer applies now that there is no
+- **F3. Tests.** **PARTLY DONE (2026-11-18).** `shared/src/commonTest` has 88 tests in 11
+  files, all green (re-run 2026-11-19): the protocol (framing, reassembly, envelope codec),
+  `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `ConversationVisibility`,
+  `PresenceTracker`, and the Chat, Contacts, Conversations, Device and ServerChat ViewModels.
+  They use hand-written fakes, kotlinx-coroutines-test and Turbine, and run with
+  `./gradlew :shared:testDebugUnitTest`.
+  Still missing: tests for `ServerViewModel` and `BroadcastChatViewModel`, and anything that
+  opens a real Room database. **Seeded database fixtures** are parked (see Deferred). They
+  replace the Room migration test that used to sit here, which no longer applies now that there is no
   migration chain. What remains is a release gate, not a test: a genuine chain must be built
   before the first install outside the two test phones.
 
