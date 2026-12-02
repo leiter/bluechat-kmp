@@ -50,6 +50,10 @@ protocol, GATT, schema). Its Part 2 is history.
   inbound flows (central and server). It persists every message once and raises
   notifications. ViewModels read from Room and must **never** collect `incomingMessages`
   themselves, because that drops messages when no screen is open (defect #4).
+- **Client inbound frames are decoded once.** `KableCentralController.incomingMessages` goes
+  through `inboundMessages()` (`data/ble/InboundMessages.kt`), which decodes in one collector
+  and shares the result. Do not turn it back into a per-collector `map { codec.decode(...) }`:
+  the coordinator and an open chat share one reassembler, and multi-frame messages got lost.
 - **Singletons:** `BleController`, `BlePeripheralServer`, the coordinator and
   `BleSessionMonitor` are Koin `single`s that live as long as the process. ViewModels must not
   call `release()` on them in `onCleared()` (defect #10).
@@ -89,6 +93,12 @@ test phones, the current schema becomes v1 and a real migration chain starts. Se
 3. Add a `composable("route")` in `App.kt` that calls `koinViewModel<XViewModel>()` and
    `collectAsStateWithLifecycle()`.
 4. Add a ViewModel test in `shared/src/commonTest/` using fakes (see `DeviceViewModelTest`).
+
+**Test behaviour between two phones:** add a case to `commonTest/.../e2e/TwoPhoneConversationTest`.
+`testing/SimulatedDevice` is a full app stack (real coordinator, repositories and ViewModels over
+in-memory DAOs) and `testing/SimulatedBle` links devices with the real wire format. Give devices a
+scope on the test scheduler, not `backgroundScope`, which `advanceUntilIdle()` does not drain.
+A passing e2e test still does not prove the radio side; say so.
 
 **Platform-specific code:** use an interface in `domain/repository/` with implementations
 bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small stateless helpers

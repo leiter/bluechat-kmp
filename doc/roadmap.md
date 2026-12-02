@@ -280,16 +280,24 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-11-18).** `shared/src/commonTest` has 67 tests in 7
-  files: the protocol (framing, reassembly, envelope codec), `ChatRepositoryImpl`, `Contact`,
-  and the Chat, Contacts, Conversations and Device ViewModels. They use hand-written fakes,
-  kotlinx-coroutines-test and Turbine, and run with `./gradlew :shared:testDebugUnitTest`.
-  Still missing: tests for the server-side ViewModels (`ServerViewModel`, `ServerChatViewModel`,
-  `BroadcastChatViewModel`) and `IncomingMessageCoordinator`, and anything that opens a real
-  Room database. **Seeded database fixtures** are parked (see Deferred). They replace the
-  Room migration test that used to sit here, which no longer applies now that there is no
-  migration chain. What remains is a release gate, not a test: a genuine chain must be built
-  before the first install outside the two test phones.
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 111 tests, run with
+  `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
+  `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
+  `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), and the Chat,
+  Contacts, Conversations, Device and ServerChat ViewModels. They use hand-written fakes,
+  kotlinx-coroutines-test and Turbine.
+  **End-to-end over a simulated link (2026-12-02):** `e2e/TwoPhoneConversationTest` runs two
+  or three complete app stacks against each other over `testing/SimulatedBle.kt`, with the
+  production coordinator, repositories (over in-memory DAOs that mirror the SQL), ViewModels
+  and wire format. It covers delivery and identity, long multi-frame messages both ways, read
+  receipts, notifications (on-screen, muted, blocked), the outbox, disconnects and the group
+  thread: most of what was otherwise checkable only on two phones. Not covered: the radio,
+  the OS Bluetooth stacks, MTU negotiation, scanning and auto-reconnect (see the header of
+  `SimulatedBle.kt`).
+  Still missing: `ServerViewModel` and `BroadcastChatViewModel` on their own, and anything
+  that opens a real Room database. **Seeded database fixtures** are parked (see Deferred).
+  What remains of the old migration-test item is a release gate, not a test: a genuine chain
+  must be built before the first install outside the two test phones.
 
 ---
 

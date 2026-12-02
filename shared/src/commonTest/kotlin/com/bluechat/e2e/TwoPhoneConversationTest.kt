@@ -1,0 +1,404 @@
+package com.bluechat.e2e
+
+import com.bluechat.domain.messaging.IncomingMessageCoordinator.Companion.BROADCAST_DEVICE_ID
+import com.bluechat.domain.model.ConnectionState
+import com.bluechat.testing.ShownNotification
+import com.bluechat.testing.SimulatedAir
+import com.bluechat.testing.SimulatedDevice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Two complete app stacks talking over [SimulatedAir]: Alice connects as a client to Bob, who
+ * runs Server Mode. Everything above the radio is production code -- coordinator,
+ * repositories, ViewModels, the wire format -- so these cover what used to be checkable only
+ * on two phones. What they cannot cover is listed at the top of `SimulatedBle.kt`.
+ *
+ * Frames are 20 bytes (the default ATT MTU) unless a test says otherwise, so almost every
+ * envelope here spans several frames.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TwoPhoneConversationTest {
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(StandardTestDispatcher())
+    }
+
+    @AfterTest
+    fun tearDown() {
+        deviceScopes.forEach { it.cancel() }
+        Dispatchers.resetMain()
+    }
+
+    private val deviceScopes = mutableListOf<CoroutineScope>()
+
+    /**
+     * Where a simulated phone's process-wide work runs (coordinator, inbound decoding).
+     *
+     * Deliberately not `backgroundScope`: `advanceUntilIdle()` stops once only background work
+     * is left, so collectors there never got to subscribe and every message to the server was
+     * dropped. This scope is on the same scheduler, so `advanceUntilIdle()` runs it, and it is
+     * cancelled after each test.
+     */
+    private fun TestScope.deviceScope(): CoroutineScope =
+        CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { deviceScopes += it }
+
+    private class Phones(val air: SimulatedAir, val alice: SimulatedDevice, val bob: SimulatedDevice)
+
+    /** Alice (client) and Bob (server, advertising). Not connected yet. */
+    private fun TestScope.phones(frameSize: Int = 20): Phones {
+        val air = SimulatedAir(frameSize)
+        val alice = SimulatedDevice(air, "Alice", deviceScope())
+        val bob = SimulatedDevice(air, "Bob", deviceScope())
+        bob.server.startAdvertising()
+        // Let both coordinators subscribe before anything is sent, as at app start.
+        advanceUntilIdle()
+        return Phones(air, alice, bob)
+    }
+
+    private suspend fun TestScope.connect(p: Phones) {
+        p.alice.client.connect(p.bob.address)
+        advanceUntilIdle()
+    }
+
+    // --- Delivery and identity ---------------------------------------------------------
+
+    @Test
+    fun `a client message is stored on the server under the client's identity`() = runTest {
+        val p = phones()
+        connect(p)
+
+        p.alice.clientChat(p.bob.address).sendMessage("hello Bob")
+        advanceUntilIdle()
+
+        val received = p.bob.messagesIn(p.alice.peerId).single()
+        assertEquals("hello Bob", received.message)
+        assertEquals(false, received.isFromLocalUser)
+
+        // Alice's own copy is keyed on Bob's peer id (learned from his profile) and was sent.
+        val sent = p.alice.messagesIn(p.bob.peerId).single()
+        assertEquals("Sent", sent.deliveryStatus)
+        assertEquals(sent.messageUuid, received.messageUuid)
+    }
+
+    @Test
+    fun `both sides learn each other's name and address from the profile exchange`() = runTest {
+        val p = phones()
+        connect(p)
+
+        val bobOnAlice = assertNotNull(p.alice.contactDao.findById(p.bob.peerId))
+        assertEquals("Bob", bobOnAlice.announcedName)
+        assertEquals(p.bob.address, bobOnAlice.lastTransportId)
+
+        val aliceOnBob = assertNotNull(p.bob.contactDao.findById(p.alice.peerId))
+        assertEquals("Alice", aliceOnBob.announcedName)
+        assertEquals(p.alice.address, aliceOnBob.lastTransportId)
+    }
+
+    @Test
+    fun `the server mirrors client messages into its group thread, the client does not`() = runTest {
+        val p = phones()
+        connect(p)
+
+        p.alice.clientChat(p.bob.address).sendMessage("to the group")
+        p.bob.serverChat(p.alice.address).sendMessage("reply")
+        advanceUntilIdle()
+
+        assertEquals(listOf("to the group"), p.bob.messagesIn(BROADCAST_DEVICE_ID).map { it.message })
+        // Defect #14: a client must not grow a phantom group thread.
+        assertTrue(p.alice.messagesIn(BROADCAST_DEVICE_ID).isEmpty())
+    }
+
+    @Test
+    fun `a group message reaches every connected client`() = runTest {
+        val p = phones()
+        val carol = SimulatedDevice(p.air, "Carol", deviceScope())
+        connect(p)
+        carol.client.connect(p.bob.address)
+        advanceUntilIdle()
+
+        p.bob.groupChat().sendMessage("hello everyone")
+        advanceUntilIdle()
+
+        assertEquals("hello everyone", p.alice.messagesIn(p.bob.peerId).single().message)
+        assertEquals("hello everyone", carol.messagesIn(p.bob.peerId).single().message)
+    }
+
+    // --- Framing: long messages, both directions -----------------------------------------
+
+    private val longText = buildString {
+        // Multi-byte characters land on frame boundaries, which is what breaks a decoder that
+        // turns frames into text before reassembling them.
+        repeat(40) { append("Grüße 👋 Nachricht $it. ") }
+    }
+
+    @Test
+    fun `a long message from the client arrives intact`() = runTest {
+        val p = phones()
+        connect(p)
+
+        p.alice.clientChat(p.bob.address).sendMessage(longText)
+        advanceUntilIdle()
+
+        assertEquals(longText, p.bob.messagesIn(p.alice.peerId).single().message)
+    }
+
+    /**
+     * With the chat open, the client's inbound stream has two collectors (the coordinator and
+     * the typing listener). They used to decode frames separately through one shared
+     * reassembler, so a multi-frame message reached only one of them, depending on timing.
+     *
+     * This test covers the whole path with the chat open, but it is NOT what pins that bug:
+     * here the coordinator happens to win the race even on the old code, so the test passed
+     * there too. `InboundMessagesTest` checks the guarantee directly and does fail on the old
+     * code.
+     */
+    @Test
+    fun `a long message from the server arrives intact while the client's chat is open`() = runTest {
+        val p = phones()
+        connect(p)
+        val aliceChat = p.alice.clientChat(p.bob.address)
+        aliceChat.onVisibilityChanged(true)
+        advanceUntilIdle()
+
+        p.bob.serverChat(p.alice.address).sendMessage(longText)
+        advanceUntilIdle()
+
+        assertEquals(longText, p.alice.messagesIn(p.bob.peerId).single().message)
+    }
+
+    @Test
+    fun `several long messages in a row all arrive in order`() = runTest {
+        val p = phones()
+        connect(p)
+        p.alice.clientChat(p.bob.address).onVisibilityChanged(true)
+        val bobChat = p.bob.serverChat(p.alice.address)
+
+        val texts = (1..5).map { "$it: $longText" }
+        texts.forEach(bobChat::sendMessage)
+        advanceUntilIdle()
+
+        assertEquals(texts, p.alice.messagesIn(p.bob.peerId).map { it.message })
+    }
+
+    // --- Read receipts (C3) ------------------------------------------------------------
+
+    @Test
+    fun `the server opening the chat marks the client's message Read`() = runTest {
+        val p = phones()
+        connect(p)
+        p.alice.clientChat(p.bob.address).sendMessage("did you see this?")
+        advanceUntilIdle()
+
+        p.bob.serverChat(p.alice.address).onVisibilityChanged(true)
+        advanceUntilIdle()
+
+        val onAlice = p.alice.messagesIn(p.bob.peerId).single()
+        assertEquals("Read", onAlice.deliveryStatus)
+        assertNotNull(onAlice.readAt)
+        assertNotNull(p.bob.messagesIn(p.alice.peerId).single().readAt)
+    }
+
+    @Test
+    fun `the client opening the chat marks the server's message Read`() = runTest {
+        val p = phones()
+        connect(p)
+        p.bob.serverChat(p.alice.address).sendMessage("ping")
+        advanceUntilIdle()
+
+        p.alice.clientChat(p.bob.address).onVisibilityChanged(true)
+        advanceUntilIdle()
+
+        assertEquals("Read", p.bob.messagesIn(p.alice.peerId).single().deliveryStatus)
+    }
+
+    @Test
+    fun `nothing is marked Read while the chat is not on screen`() = runTest {
+        val p = phones()
+        connect(p)
+        // The ViewModel exists (app backgrounded on this chat) but the screen is not resumed.
+        p.bob.serverChat(p.alice.address)
+        p.alice.clientChat(p.bob.address).sendMessage("unseen")
+        advanceUntilIdle()
+
+        assertEquals("Sent", p.alice.messagesIn(p.bob.peerId).single().deliveryStatus)
+        assertNull(p.bob.messagesIn(p.alice.peerId).single().readAt)
+    }
+
+    @Test
+    fun `a message arriving while the chat is open is acknowledged straight away`() = runTest {
+        val p = phones()
+        connect(p)
+        p.bob.serverChat(p.alice.address).onVisibilityChanged(true)
+        advanceUntilIdle()
+
+        p.alice.clientChat(p.bob.address).sendMessage("live")
+        advanceUntilIdle()
+
+        assertEquals("Read", p.alice.messagesIn(p.bob.peerId).single().deliveryStatus)
+    }
+
+    // --- Notifications (E4) ------------------------------------------------------------
+
+    @Test
+    fun `a message notifies under the sender's conversation and name`() = runTest {
+        val p = phones()
+        connect(p)
+
+        p.alice.clientChat(p.bob.address).sendMessage("knock knock")
+        advanceUntilIdle()
+
+        assertEquals(listOf(ShownNotification(p.alice.peerId, "Alice", "knock knock")), p.bob.notifier.shown)
+    }
+
+    @Test
+    fun `no notification for the conversation on screen, and one again once it is left`() = runTest {
+        val p = phones()
+        connect(p)
+        val aliceChat = p.alice.clientChat(p.bob.address)
+        val bobChat = p.bob.serverChat(p.alice.address)
+
+        bobChat.onVisibilityChanged(true)
+        advanceUntilIdle()
+        aliceChat.sendMessage("while open")
+        advanceUntilIdle()
+        assertTrue(p.bob.notifier.shown.isEmpty())
+
+        bobChat.onVisibilityChanged(false)
+        advanceUntilIdle()
+        aliceChat.sendMessage("after leaving")
+        advanceUntilIdle()
+        assertEquals(listOf("after leaving"), p.bob.notifier.shown.map { it.text })
+    }
+
+    @Test
+    fun `opening a conversation clears its notification`() = runTest {
+        val p = phones()
+        connect(p)
+
+        p.bob.serverChat(p.alice.address).onVisibilityChanged(true)
+        advanceUntilIdle()
+
+        assertTrue(p.alice.peerId in p.bob.notifier.cancelled)
+    }
+
+    @Test
+    fun `a muted conversation stores messages without notifying`() = runTest {
+        val p = phones()
+        connect(p)
+        p.bob.conversations.setMuted(p.alice.peerId, true)
+
+        p.alice.clientChat(p.bob.address).sendMessage("quietly")
+        advanceUntilIdle()
+
+        assertEquals("quietly", p.bob.messagesIn(p.alice.peerId).single().message)
+        assertTrue(p.bob.notifier.shown.isEmpty())
+    }
+
+    @Test
+    fun `a blocked sender's messages are neither stored nor notified`() = runTest {
+        val p = phones()
+        connect(p)
+        p.bob.contactRepository.setBlocked(p.alice.peerId, true)
+
+        p.alice.clientChat(p.bob.address).sendMessage("let me in")
+        advanceUntilIdle()
+
+        assertTrue(p.bob.messagesIn(p.alice.peerId).isEmpty())
+        assertTrue(p.bob.messagesIn(BROADCAST_DEVICE_ID).isEmpty())
+        assertTrue(p.bob.notifier.shown.isEmpty())
+    }
+
+    @Test
+    fun `typing signals are neither stored nor notified`() = runTest {
+        val p = phones()
+        connect(p)
+
+        p.alice.clientChat(p.bob.address).onTextChanged("I am typ")
+        advanceUntilIdle()
+
+        assertTrue(p.bob.chatDao.all.isEmpty())
+        assertTrue(p.bob.notifier.shown.isEmpty())
+    }
+
+    // --- Connection lifecycle and the outbox ---------------------------------------------
+
+    @Test
+    fun `a message written offline is queued and delivered on reconnect`() = runTest {
+        val p = phones()
+        connect(p)
+        p.alice.client.disconnect()
+        advanceUntilIdle()
+
+        val aliceChat = p.alice.clientChat(p.bob.address)
+        aliceChat.sendMessage("sent while away")
+        advanceUntilIdle()
+        assertEquals("Queued", p.alice.messagesIn(p.bob.peerId).single().deliveryStatus)
+        assertEquals(1, p.alice.pendingDao.all.size)
+        assertTrue(p.bob.messagesIn(p.alice.peerId).isEmpty())
+
+        connect(p)
+
+        assertEquals("Sent", p.alice.messagesIn(p.bob.peerId).single().deliveryStatus)
+        assertTrue(p.alice.pendingDao.all.isEmpty())
+        assertEquals("sent while away", p.bob.messagesIn(p.alice.peerId).single().message)
+    }
+
+    @Test
+    fun `a client that disconnects leaves the server's client list`() = runTest {
+        val p = phones()
+        connect(p)
+        assertEquals(listOf(p.alice.address), p.bob.server.connectedClients.value.map { it.identifier })
+
+        p.alice.client.disconnect()
+        advanceUntilIdle()
+
+        assertTrue(p.bob.server.connectedClients.value.isEmpty())
+    }
+
+    @Test
+    fun `stopping the server disconnects its clients`() = runTest {
+        val p = phones()
+        connect(p)
+
+        p.bob.server.stopAdvertising()
+        advanceUntilIdle()
+
+        assertEquals(ConnectionState.Disconnected, p.alice.client.connectionState.value)
+        assertTrue(p.bob.server.connectedClients.value.isEmpty())
+    }
+
+    @Test
+    fun `a conversation survives reconnecting, with no duplicate contact`() = runTest {
+        val p = phones()
+        connect(p)
+        p.alice.clientChat(p.bob.address).sendMessage("before")
+        advanceUntilIdle()
+        p.alice.client.disconnect()
+        advanceUntilIdle()
+
+        connect(p)
+        p.alice.clientChat(p.bob.address).sendMessage("after")
+        advanceUntilIdle()
+
+        assertEquals(listOf("before", "after"), p.bob.messagesIn(p.alice.peerId).map { it.message })
+        assertEquals(1, p.bob.contactDao.all.size)
+    }
+}

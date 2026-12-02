@@ -2,7 +2,6 @@ package com.bluechat.data.ble
 
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
-import com.bluechat.data.protocol.toPeerMessage
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.PeerMessage
@@ -27,12 +26,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -105,24 +101,21 @@ class KableCentralController(
      *
      * Because it keys off [_connection], an auto-reconnect that swaps in a new peripheral also
      * re-subscribes here -- which is why the reconnect path must publish to [_connection].
+     *
+     * Decoded once and shared (see [inboundMessages]): the coordinator and an open chat screen
+     * both collect this, and decoding per collector against the one shared reassembler lost
+     * multi-frame messages.
      */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    override val incomingMessages: Flow<PeerMessage> =
-        _connection.flatMapLatest { entry ->
-            if (entry == null) {
-                emptyFlow()
-            } else {
-                val (deviceId, peripheral) = entry
-                peripheral.observe(messageCharacteristic)
-                    .mapNotNull { frame ->
-                        // Frames are reassembled before being decoded; a partial message
-                        // yields null and is simply not emitted.
-                        codec.decode(deviceId, frame, Clock.System.now().toEpochMilliseconds())
-                            ?.toPeerMessage(deviceId)
-                    }
-                    .catch { e -> _lastError.value = "Lost message stream: ${e.message}" }
+    override val incomingMessages: Flow<PeerMessage> = inboundMessages(
+        connection = _connection.map { entry ->
+            entry?.let { (deviceId, peripheral) ->
+                InboundConnection(deviceId, peripheral.observe(messageCharacteristic))
             }
-        }
+        },
+        codec = codec,
+        scope = scope,
+        onStreamError = { e -> _lastError.value = "Lost message stream: ${e.message}" },
+    )
 
     override fun startScan() {
         _lastError.value = null
