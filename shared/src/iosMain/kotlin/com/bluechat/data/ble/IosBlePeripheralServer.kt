@@ -288,7 +288,8 @@ class IosBlePeripheralServer(
     override suspend fun sendTo(transportId: String, messageId: String, body: String) {
         val envelope = textEnvelope(messageId, body)
         withContext(Dispatchers.Main) {
-            val central = connectedCentrals[transportId] ?: return@withContext
+            val central = connectedCentrals[transportId]
+                ?: error("Client $transportId is not connected")
             sendEnvelope(central, envelope)
         }
     }

@@ -280,7 +280,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 111 tests, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 113 tests, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), and the Chat,

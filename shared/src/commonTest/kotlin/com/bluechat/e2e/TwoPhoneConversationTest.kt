@@ -373,6 +373,25 @@ class TwoPhoneConversationTest {
         assertTrue(p.bob.server.connectedClients.value.isEmpty())
     }
 
+    /**
+     * The server used to mark a message Sent even when its client had already gone: `sendTo`
+     * quietly did nothing for an unknown client, so nothing went out and nothing said so.
+     */
+    @Test
+    fun `a server message to a client that has left is marked Failed, not Sent`() = runTest {
+        val p = phones()
+        connect(p)
+        val bobChat = p.bob.serverChat(p.alice.address)
+        p.alice.client.disconnect()
+        advanceUntilIdle()
+
+        bobChat.sendMessage("anyone there?")
+        advanceUntilIdle()
+
+        assertEquals("Failed", p.bob.messagesIn(p.alice.peerId).single().deliveryStatus)
+        assertTrue(p.alice.messagesIn(p.bob.peerId).isEmpty())
+    }
+
     @Test
     fun `stopping the server disconnects its clients`() = runTest {
         val p = phones()

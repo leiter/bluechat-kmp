@@ -48,8 +48,8 @@ import kotlin.time.Clock
  *  - the server announces its profile only once the client has subscribed to notifications
  *    (the CCCD write), which is when a real notification can first reach the client;
  *  - the client announces its profile right after connecting (KableCentralController.onConnected);
- *  - `send` throws when not connected, while receipts, typing and server sends to an unknown
- *    client silently do nothing.
+ *  - `send` (client) and `sendTo` (server) throw when the peer is not connected, while
+ *    receipts and typing silently do nothing.
  */
 
 /** The shared medium. Servers become reachable by advertising on it. */
@@ -136,7 +136,7 @@ class SimulatedPeripheralServer(
     }
 
     override suspend fun sendTo(transportId: String, messageId: String, body: String) {
-        val central = clients[transportId] ?: return
+        val central = clients[transportId] ?: error("Client $transportId is not connected")
         sendEnvelope(central, textEnvelope(messageId, body))
     }
 

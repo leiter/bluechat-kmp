@@ -383,7 +383,8 @@ class AndroidBlePeripheralServer(
     }
 
     override suspend fun sendTo(transportId: String, messageId: String, body: String) {
-        val device = connectedDevices.find { it.address == transportId } ?: return
+        val device = connectedDevices.find { it.address == transportId }
+            ?: error("Client $transportId is not connected")
         sendEnvelope(device, textEnvelope(messageId, body))
     }
 

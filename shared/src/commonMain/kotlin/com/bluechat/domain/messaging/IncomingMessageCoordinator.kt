@@ -10,11 +10,14 @@ import com.bluechat.domain.repository.BlePeripheralServer
 import com.bluechat.domain.repository.ChatRepository
 import com.bluechat.domain.repository.ConversationRepository
 import com.bluechat.domain.repository.PeerDirectory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -51,6 +54,16 @@ class IncomingMessageCoordinator(
 ) {
     private var started = false
 
+    private val _lastError = MutableStateFlow<String?>(null)
+
+    /**
+     * The most recent failure to process an inbound message, or `null` if there has been none.
+     * The message that failed is lost; later ones are still processed. Kept until the next
+     * failure rather than cleared on success, so a one-off error does not vanish unseen. Not
+     * shown in the UI yet.
+     */
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
     fun start() {
         if (started) return
         started = true
@@ -64,8 +77,20 @@ class IncomingMessageCoordinator(
             server.incomingMessages.map { it to Role.SERVER },
             bleController.incomingMessages.map { it to Role.CLIENT },
         )
-            .onEach { (message, role) -> handle(message, role) }
-            .catch { /* keep the process-wide collector alive */ }
+            // Each message is handled on its own: a failure (say, a database error) loses that
+            // one message, is reported, and the next one is processed as normal. This used to
+            // be a `.catch {}` at the end of the chain, which looks like it keeps the collector
+            // alive but in fact completes the flow, so after the first exception nothing was
+            // stored or notified again until the app restarted.
+            .onEach { (message, role) ->
+                try {
+                    handle(message, role)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _lastError.value = "Could not process an incoming message: ${e.message ?: e::class.simpleName}"
+                }
+            }
             .launchIn(scope)
 
         // Opening a conversation clears its notification: the user is now reading it.

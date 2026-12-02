@@ -22,7 +22,13 @@ interface BlePeripheralServer {
     /** Sends to every connected client. [messageId] is carried on the wire for de-duplication. */
     suspend fun sendToAll(messageId: String, body: String)
 
-    /** Sends to one client, addressed by its transport id. */
+    /**
+     * Sends to one client, addressed by its transport id.
+     *
+     * @throws IllegalStateException if that client is not connected, so the caller can mark
+     *   the message Failed. It used to return quietly, and the message showed as Sent although
+     *   nothing went out. (Read receipts, by contrast, stay best effort.)
+     */
     suspend fun sendTo(transportId: String, messageId: String, body: String)
 
     /**
