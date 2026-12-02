@@ -10,6 +10,7 @@ import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BlePeripheralServer
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.allocArrayOf
 import kotlinx.cinterop.memScoped
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +50,14 @@ import platform.Foundation.create
 import platform.darwin.NSObject
 import platform.posix.memcpy
 
+/**
+ * GATT server on CoreBluetooth.
+ *
+ * **Threading:** the peripheral manager is created with `queue = null`, so CoreBluetooth calls
+ * the delegate on the main queue. Everything else that touches CoreBluetooth or this class's
+ * mutable state (the central map, the codec, the outgoing queue) is moved onto
+ * [Dispatchers.Main] as well, so all of it runs on one thread and needs no locking.
+ */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 class IosBlePeripheralServer(
     private val appPreferences: AppPreferences,
@@ -73,11 +83,23 @@ class IosBlePeripheralServer(
     private var messageCharacteristic: CBMutableCharacteristic? = null
     private val connectedCentrals = mutableMapOf<String, CBCentral>()
 
+    /** One notification waiting for room in CoreBluetooth's transmit queue. */
+    private class PendingFrame(val centralId: String, val central: CBCentral, val data: NSData)
+
+    /**
+     * Frames not yet accepted by CoreBluetooth, in send order.
+     *
+     * `updateValue` returns `false` when the transmit queue is full, and the frame is then
+     * simply not sent. A multi-frame message used to lose its tail that way. Frames now wait
+     * here until `peripheralManagerIsReadyToUpdateSubscribers` says there is room again.
+     */
+    private val outgoing = ArrayDeque<PendingFrame>()
+
     // UUIDs
     private val serviceUuid = BleGattProfile.SERVICE_UUID.toCBUUID()
     private val messageCharUuid = BleGattProfile.CHARACTERISTIC_MESSAGE_UUID.toCBUUID()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val peripheralManagerDelegate = PeripheralManagerDelegate()
 
@@ -89,6 +111,9 @@ class IosBlePeripheralServer(
                     initService()
                 }
                 else -> {
+                    // CoreBluetooth has dropped every connection and published service, so
+                    // nobody is subscribed any more.
+                    forgetAllCentrals()
                     _lastError.value = "Bluetooth is not powered on"
                     _serverState.value = ServerState.Error
                 }
@@ -152,6 +177,7 @@ class IosBlePeripheralServer(
          * first moment a notification will actually reach it -- so this is where we announce
          * who we are.
          */
+        @ObjCSignatureOverride
         override fun peripheralManager(
             peripheral: CBPeripheralManager,
             central: CBCentral,
@@ -163,6 +189,26 @@ class IosBlePeripheralServer(
                 updateConnectedClients()
             }
             scope.launch { announceProfileTo(central) }
+        }
+
+        /**
+         * The central turned notifications off, which it does when it disconnects.
+         * CoreBluetooth has no separate "central disconnected" callback for a peripheral, so
+         * this is the only signal we get that a client has gone. Without it, departed clients
+         * stayed in the list for good and messages kept being addressed to them.
+         */
+        @ObjCSignatureOverride
+        override fun peripheralManager(
+            peripheral: CBPeripheralManager,
+            central: CBCentral,
+            didUnsubscribeFromCharacteristic: CBCharacteristic,
+        ) {
+            forgetCentral(central.identifier.UUIDString)
+        }
+
+        /** CoreBluetooth's transmit queue has room again: send what is still waiting. */
+        override fun peripheralManagerIsReadyToUpdateSubscribers(peripheral: CBPeripheralManager) {
+            flushOutgoing()
         }
 
         override fun peripheralManager(peripheral: CBPeripheralManager, didReceiveReadRequest: CBATTRequest) {
@@ -198,6 +244,21 @@ class IosBlePeripheralServer(
         }
     }
 
+    /** Drops everything held for one central: its entry, its partial frames, its queued sends. */
+    private fun forgetCentral(centralId: String) {
+        if (connectedCentrals.remove(centralId) == null) return
+        codec.forget(centralId)
+        outgoing.removeAll { it.centralId == centralId }
+        updateConnectedClients()
+    }
+
+    private fun forgetAllCentrals() {
+        connectedCentrals.keys.forEach(codec::forget)
+        connectedCentrals.clear()
+        outgoing.clear()
+        updateConnectedClients()
+    }
+
     override fun startAdvertising() {
         // Create peripheral manager - it will call delegate when state updates
         peripheralManager = CBPeripheralManager(delegate = peripheralManagerDelegate, queue = null)
@@ -206,9 +267,7 @@ class IosBlePeripheralServer(
     override fun stopAdvertising() {
         peripheralManager?.stopAdvertising()
         peripheralManager?.removeAllServices()
-        connectedCentrals.keys.forEach(codec::forget)
-        connectedCentrals.clear()
-        updateConnectedClients()
+        forgetAllCentrals()
         _serverState.value = ServerState.Idle
     }
 
@@ -219,55 +278,80 @@ class IosBlePeripheralServer(
 
     override suspend fun sendToAll(messageId: String, body: String) {
         val envelope = textEnvelope(messageId, body)
-        for (central in connectedCentrals.values.toList()) {
-            sendEnvelope(central, envelope)
+        withContext(Dispatchers.Main) {
+            for (central in connectedCentrals.values.toList()) {
+                sendEnvelope(central, envelope)
+            }
         }
     }
 
     override suspend fun sendTo(transportId: String, messageId: String, body: String) {
-        val central = connectedCentrals[transportId] ?: return
-        sendEnvelope(central, textEnvelope(messageId, body))
+        val envelope = textEnvelope(messageId, body)
+        withContext(Dispatchers.Main) {
+            val central = connectedCentrals[transportId] ?: return@withContext
+            sendEnvelope(central, envelope)
+        }
     }
 
     override suspend fun sendReadReceipt(transportId: String, messageId: String) {
-        val central = connectedCentrals[transportId] ?: return
-        sendEnvelope(
-            central,
-            Envelope.ReadReceipt(senderId = appPreferences.localPeerId, messageId = messageId),
-        )
+        val envelope = Envelope.ReadReceipt(senderId = appPreferences.localPeerId, messageId = messageId)
+        withContext(Dispatchers.Main) {
+            val central = connectedCentrals[transportId] ?: return@withContext
+            sendEnvelope(central, envelope)
+        }
     }
 
-    private suspend fun textEnvelope(messageId: String, body: String) = Envelope.Text(
+    private fun textEnvelope(messageId: String, body: String) = Envelope.Text(
         senderId = appPreferences.localPeerId,
         messageId = messageId,
         sentAt = Clock.System.now().toEpochMilliseconds(),
         body = body,
     )
 
+    /** Runs on [scope], i.e. the main thread. */
     private suspend fun announceProfileTo(central: CBCentral) {
-        sendEnvelope(
-            central,
-            Envelope.Profile(
-                senderId = appPreferences.localPeerId,
-                displayName = appPreferences.displayName.first(),
-            ),
+        val envelope = Envelope.Profile(
+            senderId = appPreferences.localPeerId,
+            displayName = appPreferences.displayName.first(),
         )
+        withContext(Dispatchers.Main) { sendEnvelope(central, envelope) }
     }
 
     /**
-     * Notifies one central, split into frames that fit the size it told CoreBluetooth it can
-     * accept. A payload beyond that is silently truncated, which is what used to cap messages
-     * at the default 20 bytes.
+     * Queues an envelope for one central, split into frames that fit the size it told
+     * CoreBluetooth it can accept, then sends as much of the queue as CoreBluetooth will take.
+     * Must run on the main thread.
      */
     private fun sendEnvelope(central: CBCentral, envelope: Envelope) {
-        val manager = peripheralManager ?: return
-        val characteristic = messageCharacteristic ?: return
+        if (peripheralManager == null || messageCharacteristic == null) return
 
         val maxFrameSize = central.maximumUpdateValueLength.toInt()
             .takeIf { it > 0 } ?: DEFAULT_MAX_FRAME_SIZE
+        val centralId = central.identifier.UUIDString
 
         codec.encode(envelope, maxFrameSize).forEach { frame ->
-            manager.updateValue(frame.toNSData(), characteristic, listOf(central))
+            outgoing.addLast(PendingFrame(centralId, central, frame.toNSData()))
+        }
+        flushOutgoing()
+    }
+
+    /**
+     * Sends queued frames in order until CoreBluetooth's transmit queue is full. Stopping at
+     * the first refusal keeps frames in order, which the reassembler on the other side
+     * needs. Must run on the main thread.
+     */
+    private fun flushOutgoing() {
+        val manager = peripheralManager ?: return
+        val characteristic = messageCharacteristic ?: return
+        while (outgoing.isNotEmpty()) {
+            val next = outgoing.first()
+            if (next.centralId !in connectedCentrals) {
+                outgoing.removeFirst()
+                continue
+            }
+            val accepted = manager.updateValue(next.data, characteristic, listOf(next.central))
+            if (!accepted) return
+            outgoing.removeFirst()
         }
     }
 

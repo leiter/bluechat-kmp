@@ -32,9 +32,10 @@ protocol, GATT, schema). Its Part 2 is history.
 | Central (scan/connect/chat) | kable — device-verified | kable — compiles, not device-verified |
 | Peripheral / GATT server | `AndroidBlePeripheralServer` (`BluetoothGattServer` + `BluetoothLeAdvertiser`) — device-verified | `IosBlePeripheralServer` (`CBPeripheralManager`) — not device-verified |
 | MTU negotiation | `MtuNegotiation.android.kt` (`requestMtu(517)`) | `MtuNegotiation.ios.kt` (OS-negotiated) |
-| Background session | `BluechatService` foreground service (`connectedDevice` type) | none (F2) |
-| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat | `IosMessageNotifier`: grouped per conversation, tap does not open the chat yet |
+| Background session | `BluechatService` foreground service (`connectedDevice` type) | `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral`; no state restoration, so a terminated app does not relaunch (F2) |
+| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat | `IosMessageNotifier`: grouped per conversation, shown in the foreground too, tap opens the chat (`UNUserNotificationCenterDelegate`) |
 | Preferences | `SharedPreferences` (`bluechat_prefs`) | `NSUserDefaults` |
+| Database file | app database dir | `Library/Application Support/bluechat.db` |
 | Peer id in transport | MAC address | CoreBluetooth UUID |
 
 ## Architecture: what to know before changing things
