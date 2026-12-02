@@ -124,7 +124,13 @@ A passing e2e test still does not prove the radio side; say so.
 
 **Platform-specific code:** use an interface in `domain/repository/` with implementations
 bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small stateless helpers
-(`MtuNegotiation`, `TimeFormatter`).
+(`MtuNegotiation`, `TimeFormatter`, `BleLog`).
+
+**Debug-only behaviour:** check `com.bluechat.util.isDebugBuild` (shared `BuildConfig.DEBUG` on
+Android, `Platform.isDebugBinary` on iOS). Do not add BuildKonfig or flavors for this.
+
+**Errors from background parts** (message intake, server, client) reach the chat list's
+banner through their `lastError` flows; screens get the coordinator's as `MessageIntake`.
 
 ## Traps
 
