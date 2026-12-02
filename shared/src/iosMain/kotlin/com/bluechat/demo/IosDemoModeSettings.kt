@@ -1,7 +1,7 @@
 package com.bluechat.demo
 
+import com.bluechat.util.isDebugBuild
 import platform.Foundation.NSUserDefaults
-import kotlin.experimental.ExperimentalNativeApi
 
 /**
  * Stored in `NSUserDefaults` with the other preferences. Available only in a debug binary,
@@ -11,12 +11,11 @@ import kotlin.experimental.ExperimentalNativeApi
  * `xcrun simctl launch booted com.bluechat.ios -demo_mode YES` (launch arguments land in
  * `NSUserDefaults`' argument domain for that run).
  */
-@OptIn(ExperimentalNativeApi::class)
 class IosDemoModeSettings : DemoModeSettings {
 
     private val defaults = NSUserDefaults.standardUserDefaults
 
-    override val isAvailable: Boolean = Platform.isDebugBinary
+    override val isAvailable: Boolean = isDebugBuild
 
     override val isEnabled: Boolean get() = defaults.boolForKey(KEY)
 
