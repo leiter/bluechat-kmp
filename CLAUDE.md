@@ -65,6 +65,12 @@ protocol, GATT, schema). Its Part 2 is history.
   through `inboundMessages()` (`data/ble/InboundMessages.kt`), which decodes in one collector
   and shares the result. Do not turn it back into a per-collector `map { codec.decode(...) }`:
   the coordinator and an open chat share one reassembler, and multi-frame messages got lost.
+- **The client's connection is a `Link` (`KableCentralController`).** Everything belonging
+  to one connection checks it is still the current link before acting, `disconnect()`
+  detaches before it suspends, `connect()` closes any previous link first, and every write
+  has a deadline. Breaking any of these brought back the zombie link of defect #16. Never
+  disconnect from a `viewModelScope`; use `disconnectIntentionally()`, which runs in the
+  controller's scope. Tests: `KableCentralControllerTest`, with fake kable peripherals.
 - **Singletons:** `BleController`, `BlePeripheralServer`, the coordinator and
   `BleSessionMonitor` are Koin `single`s that live as long as the process. ViewModels must not
   call `release()` on them in `onCleared()` (defect #10).

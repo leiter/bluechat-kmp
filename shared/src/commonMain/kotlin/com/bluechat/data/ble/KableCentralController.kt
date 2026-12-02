@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -32,11 +33,57 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 
-class KableCentralController(
+/**
+ * The client side of the link, on kable.
+ *
+ * **Connection lifecycle (defect #16).** Every connection is a [Link]. [_connection] holds the
+ * current one, and every piece of state that belongs to a connection checks it is still
+ * current before it acts: a peripheral's late state events, a reconnect loop, a disconnect
+ * that is still waiting for the radio. Before this, a slow disconnect could resume after the
+ * user had already reconnected and wipe the new connection, and a second connect opened a
+ * second GATT client beside the first. Both left a link that looked up and carried nothing.
+ *
+ * The rules that keep it straight:
+ *  - [disconnect] detaches the link *before* it suspends, so cancelling the caller cannot
+ *    skip the bookkeeping, and nothing that resumes later can touch a newer link;
+ *  - [connect] closes any previous link before the new one connects: never two GATT clients;
+ *  - every write has a deadline ([WRITE_TIMEOUT_MILLIS]). A write nobody acknowledges fails
+ *    the message and drops the link, which hands it to the auto-reconnect.
+ */
+class KableCentralController internal constructor(
     private val appPreferences: AppPreferences,
+    private val scope: CoroutineScope,
+    peripheralFor: ((deviceId: String) -> Peripheral?)?,
+    /** 0 turns RSSI polling off: tests, whose `advanceUntilIdle()` an endless poll would hang. */
+    private val rssiPollIntervalMillis: Long = RSSI_POLL_INTERVAL_MILLIS,
 ) : BleController {
+
+    constructor(appPreferences: AppPreferences) : this(
+        appPreferences = appPreferences,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        peripheralFor = null,
+    )
+
+    /** One connection attempt to one device. Replaced, never reused, on every (re)connect. */
+    private class Link(val deviceId: String, val peripheral: Peripheral) {
+        /** Reached Connected at least once: only then is losing it a reason to reconnect. */
+        @Volatile
+        var wasConnected = false
+    }
+
+    /** Tests hand in fake peripherals; the app builds them from the last advertisement seen. */
+    private val newPeripheral: (String) -> Peripheral? =
+        peripheralFor ?: { deviceId -> advertisementCache[deviceId]?.let { Peripheral(it) } }
+
+    /** Serialises the short moments that install or detach a [Link]. Never held across radio work. */
+    private val lifecycle = Mutex()
 
     private val codec = ProtocolCodec(nextMessageId = { nextMessageId++ })
     private var nextMessageId: Int = 0
@@ -45,9 +92,8 @@ class KableCentralController(
      * Bytes we may put in one write, header included. Resolved from the negotiated MTU once
      * connected; until then assume the pessimistic ATT default of 23 (20 usable).
      */
+    @Volatile
     private var maxFrameSize: Int = DEFAULT_MAX_FRAME_SIZE
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val messageCharacteristic = characteristicOf(
         service = BleGattProfile.SERVICE_UUID,
@@ -69,8 +115,8 @@ class KableCentralController(
     private val _rssi = MutableStateFlow<Int?>(null)
     override val rssi: StateFlow<Int?> = _rssi.asStateFlow()
 
-    /** The peripheral we are connected to, paired with its identifier. */
-    private val _connection = MutableStateFlow<Pair<String, Peripheral>?>(null)
+    /** The current link, or null. See the class comment: everything checks against this. */
+    private val _connection = MutableStateFlow<Link?>(null)
 
     private val _connectedDeviceId = MutableStateFlow<String?>(null)
     override val connectedDeviceId: StateFlow<String?> = _connectedDeviceId.asStateFlow()
@@ -80,19 +126,20 @@ class KableCentralController(
     private var reconnectJob: Job? = null
     private var rssiPollingJob: Job? = null
 
+    @Volatile
     private var autoReconnectEnabled = true
-    private var intentionalDisconnect = false
-    private var currentDeviceId: String? = null
 
     private val advertisementCache = mutableMapOf<String, Advertisement>()
 
-    private val scanner = Scanner {
+    // Lazy: building a kable Scanner touches the platform's Bluetooth classes, which the
+    // lifecycle tests (no scanning) cannot provide on the JVM.
+    private val scanner by lazy { Scanner {
         filters {
             match {
                 services = listOf(BleGattProfile.SERVICE_UUID)
             }
         }
-    }
+    } }
 
     /**
      * Follows whichever peripheral is currently connected. Collecting this before a connection
@@ -107,10 +154,8 @@ class KableCentralController(
      * multi-frame messages.
      */
     override val incomingMessages: Flow<PeerMessage> = inboundMessages(
-        connection = _connection.map { entry ->
-            entry?.let { (deviceId, peripheral) ->
-                InboundConnection(deviceId, peripheral.observe(messageCharacteristic))
-            }
+        connection = _connection.map { link ->
+            link?.let { InboundConnection(it.deviceId, it.peripheral.observe(messageCharacteristic)) }
         },
         codec = codec,
         scope = scope,
@@ -219,77 +264,100 @@ class KableCentralController(
     }
 
     override suspend fun connect(deviceId: String) {
-        val advertisement = advertisementCache[deviceId]
-        if (advertisement == null) {
+        val peripheral = newPeripheral(deviceId)
+        if (peripheral == null) {
             _lastError.value = "Device is no longer in range. Scan again."
             _connectionState.value = ConnectionState.Disconnected
             return
         }
-
         _lastError.value = null
-        _connectionState.value = ConnectionState.Connecting
 
-        intentionalDisconnect = false
-        currentDeviceId = deviceId
-        _reconnectAttempt.value = 0
+        val link = Link(deviceId, peripheral)
+        val previous = lifecycle.withLock {
+            val old = detachLocked()
+            _connection.value = link
+            _connectedDeviceId.value = deviceId
+            _connectionState.value = ConnectionState.Connecting
+            old
+        }
+        log("connect $deviceId" + (previous?.let { " (closing the previous link to ${it.deviceId} first)" } ?: ""))
+        // Never two GATT clients at once (#16): the old link goes before the new one connects.
+        previous?.let { close(it) }
+        observePeripheralState(link)
 
-        val p = Peripheral(advertisement)
-        _connection.value = deviceId to p
-        _connectedDeviceId.value = deviceId
-        observePeripheralState(p)
-
-        val maxAttempts = 3
         val backoffDelays = longArrayOf(1000L, 2000L, 4000L)
         var lastException: Exception? = null
-
-        for (attempt in 0 until maxAttempts) {
-            try {
-                p.connect()
-                onConnected(p)
+        for (attempt in backoffDelays.indices) {
+            if (_connection.value !== link) {
+                // Disconnected, or connected elsewhere, while we were trying.
+                close(link)
                 return
+            }
+            try {
+                peripheral.connect()
+                onConnected(link)
+                return
+            } catch (e: CancellationException) {
+                abandon(link)
+                throw e
             } catch (e: Exception) {
                 lastException = e
-                if (attempt < maxAttempts - 1) {
-                    delay(backoffDelays[attempt])
-                }
+                log("connect attempt ${attempt + 1} to $deviceId failed: ${e.message}")
+                if (attempt < backoffDelays.lastIndex) delay(backoffDelays[attempt])
             }
         }
 
-        _connectionState.value = ConnectionState.Disconnected
-        _connection.value = null
-        _connectedDeviceId.value = null
-        currentDeviceId = null
-        _lastError.value = describeConnectFailure(lastException)
-        throw lastException!!
+        if (abandon(link)) {
+            _lastError.value = describeConnectFailure(lastException)
+            throw lastException!!
+        }
     }
 
     /**
-     * Mirrors kable's connection state, and turns an *unexpected* drop into a reconnect.
-     * A disconnect the user asked for is not retried, which is what [intentionalDisconnect]
-     * distinguishes.
+     * Detaches [link] if it is still current, then closes it.
+     * @return whether it was current, i.e. whether the failure is still this caller's to report.
      */
-    private fun observePeripheralState(p: Peripheral) {
+    private suspend fun abandon(link: Link): Boolean {
+        val wasCurrent = lifecycle.withLock {
+            (_connection.value === link).also { if (it) detachLocked() }
+        }
+        close(link)
+        return wasCurrent
+    }
+
+    /**
+     * Mirrors the current link's state, and turns an unexpected drop into a reconnect.
+     * Events from any other link are stale and ignored: a disconnect the user asked for has
+     * already detached its link, so its "Disconnected" never reaches this.
+     */
+    private fun observePeripheralState(link: Link) {
         stateObserverJob?.cancel()
-        stateObserverJob = p.state.onEach { state ->
+        stateObserverJob = link.peripheral.state.onEach { state ->
+            if (_connection.value !== link) return@onEach
             when (state) {
-                is State.Connecting -> _connectionState.value = ConnectionState.Connecting
+                is State.Connecting -> if (link.wasConnected) _connectionState.value = ConnectionState.Connecting
 
                 is State.Connected -> {
+                    link.wasConnected = true
                     _connectionState.value = ConnectionState.Connected
                     _reconnectAttempt.value = 0
                     startRssiPolling()
                 }
 
-                is State.Disconnecting -> {
+                is State.Disconnecting -> if (link.wasConnected) {
                     _connectionState.value = ConnectionState.Disconnecting
                     stopRssiPolling()
                 }
 
                 is State.Disconnected -> {
+                    // Before the first Connected this is a failed attempt, which [connect]'s
+                    // own retries handle; reconnecting here as well would race them.
+                    if (!link.wasConnected) return@onEach
                     stopRssiPolling()
                     _rssi.value = null
-                    if (!intentionalDisconnect && autoReconnectEnabled && currentDeviceId != null) {
-                        startAutoReconnect()
+                    log("link to ${link.deviceId} dropped: ${state.status}")
+                    if (autoReconnectEnabled) {
+                        startAutoReconnect(link)
                     } else {
                         _connectionState.value = ConnectionState.Disconnected
                     }
@@ -301,15 +369,16 @@ class KableCentralController(
     @OptIn(ExperimentalApi::class)
     private fun startRssiPolling() {
         rssiPollingJob?.cancel()
+        if (rssiPollIntervalMillis <= 0) return
         rssiPollingJob = scope.launch {
             while (true) {
                 runCatching {
-                    val p = _connection.value?.second
+                    val p = _connection.value?.peripheral
                     if (p != null && _connectionState.value == ConnectionState.Connected) {
                         _rssi.value = p.rssi()
                     }
                 }
-                delay(RSSI_POLL_INTERVAL_MILLIS)
+                delay(rssiPollIntervalMillis)
             }
         }
     }
@@ -320,42 +389,66 @@ class KableCentralController(
     }
 
     /**
-     * Walks an exponential backoff trying to get the same peer back.
+     * Walks an exponential backoff trying to get the same peer back, each attempt on a fresh
+     * peripheral. Stops as soon as [lost] is no longer the link it is replacing: the user
+     * disconnected or connected elsewhere meanwhile.
      *
-     * Note this re-runs [onConnected] on success. A reconnect produces a *new* GATT connection
-     * with the MTU back at the 23-byte default and a peer that has forgotten who we are, so
-     * skipping that would silently drop every later message back to 20-byte frames.
+     * Re-runs [onConnected] on success. A reconnect produces a *new* GATT connection with the
+     * MTU back at the 23-byte default and a peer that has forgotten who we are, so skipping
+     * that would silently drop every later message back to 20-byte frames.
      */
-    private fun startAutoReconnect() {
+    private fun startAutoReconnect(lost: Link) {
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
+            val deviceId = lost.deviceId
+            var current = lost
             for (attempt in 0 until MAX_RECONNECT_ATTEMPTS) {
+                if (_connection.value !== current) return@launch
                 _reconnectAttempt.value = attempt + 1
                 _connectionState.value = ConnectionState.Reconnecting
 
-                val deviceId = currentDeviceId ?: break
-
-                if (advertisementCache[deviceId] == null) {
+                var peripheral = newPeripheral(deviceId)
+                if (peripheral == null) {
                     // Lost the advertisement; go looking for it again. Its own hold, so this
                     // neither stops nor is stopped by the picker's or the chat list's scan.
                     setScanHold(SCAN_HOLDER_RECONNECT, true)
                     delay(RECONNECT_SCAN_MILLIS)
                     setScanHold(SCAN_HOLDER_RECONNECT, false)
+                    peripheral = newPeripheral(deviceId)
                 }
 
-                val ad = advertisementCache[deviceId]
-                if (ad != null) {
-                    val reconnected = runCatching {
-                        val p = Peripheral(ad)
-                        // Publish before connecting so incomingMessages re-subscribes to the
-                        // new peripheral rather than the dead one.
-                        _connection.value = deviceId to p
-                        observePeripheralState(p)
-                        p.connect()
-                        onConnected(p)
-                        true
-                    }.getOrDefault(false)
+                if (peripheral != null) {
+                    val next = Link(deviceId, peripheral)
+                    val installed = lifecycle.withLock {
+                        (_connection.value === current).also { mine ->
+                            if (mine) {
+                                codec.forget(deviceId)
+                                maxFrameSize = DEFAULT_MAX_FRAME_SIZE
+                                // Publish before connecting, so incomingMessages re-subscribes
+                                // to the new peripheral rather than the dead one.
+                                _connection.value = next
+                            }
+                        }
+                    }
+                    if (!installed) {
+                        close(next)
+                        return@launch
+                    }
+                    close(current)
+                    current = next
+                    observePeripheralState(next)
+                    log("reconnect attempt ${attempt + 1} to $deviceId")
 
+                    val reconnected = try {
+                        peripheral.connect()
+                        onConnected(next)
+                        true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        log("reconnect attempt ${attempt + 1} failed: ${e.message}")
+                        false
+                    }
                     if (reconnected) {
                         _reconnectAttempt.value = 0
                         return@launch
@@ -367,12 +460,11 @@ class KableCentralController(
                 }
             }
 
-            _connectionState.value = ConnectionState.Disconnected
-            _reconnectAttempt.value = 0
-            _lastError.value = "Lost the connection and could not get it back."
-            _connection.value = null
-            _connectedDeviceId.value = null
-            currentDeviceId = null
+            // This job is reconnectJob: unregister it, or detaching would cancel it mid-way.
+            reconnectJob = null
+            if (abandon(current)) {
+                _lastError.value = "Lost the connection and could not get it back."
+            }
         }
     }
 
@@ -393,24 +485,52 @@ class KableCentralController(
         }
     }
 
+    /**
+     * Detaches the link first and only then waits for the radio, so the bookkeeping cannot be
+     * skipped by a caller that goes away (a screen's scope), and a disconnect still running
+     * when the user reconnects cannot touch the new link (#16).
+     */
     override suspend fun disconnect() {
-        intentionalDisconnect = true
-        reconnectJob?.cancel()
-        _reconnectAttempt.value = 0
-        stopRssiPolling()
-        _rssi.value = null
-
-        val deviceId = _connection.value?.first
-        _connection.value?.second?.disconnect()
-        _connection.value = null
-        _connectedDeviceId.value = null
-        currentDeviceId = null
-        deviceId?.let(codec::forget)
-        maxFrameSize = DEFAULT_MAX_FRAME_SIZE
+        val link = lifecycle.withLock { detachLocked() } ?: return
+        log("disconnect ${link.deviceId}")
+        close(link)
     }
 
     override fun disconnectIntentionally() {
         scope.launch { runCatching { disconnect() } }
+    }
+
+    /**
+     * Forgets the current link and resets everything that belonged to it. Must hold
+     * [lifecycle]. The link is returned for the caller to [close] outside the lock.
+     */
+    private fun detachLocked(): Link? {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        stateObserverJob?.cancel()
+        stateObserverJob = null
+        stopRssiPolling()
+        _rssi.value = null
+        _reconnectAttempt.value = 0
+        maxFrameSize = DEFAULT_MAX_FRAME_SIZE
+
+        val link = _connection.value
+        _connection.value = null
+        _connectedDeviceId.value = null
+        _connectionState.value = ConnectionState.Disconnected
+        link?.let { codec.forget(it.deviceId) }
+        return link
+    }
+
+    /**
+     * Disconnects and releases a link that is no longer current. Not cancellable: a link that
+     * is half torn down is exactly the zombie this class is trying not to leave behind.
+     * kable's own teardown closes the GATT client.
+     */
+    private suspend fun close(link: Link) = withContext(NonCancellable) {
+        withTimeoutOrNull(CLOSE_TIMEOUT_MILLIS) { runCatching { link.peripheral.disconnect() } }
+            ?: log("disconnect from ${link.deviceId} timed out; releasing it anyway")
+        runCatching { link.peripheral.close() }
     }
 
     override fun enableAutoReconnect(enabled: Boolean) {
@@ -425,15 +545,19 @@ class KableCentralController(
      * Settles the per-write budget and tells the peer who we are. Until the profile arrives the
      * other side only knows our Bluetooth address, which is not an identity.
      */
-    private suspend fun onConnected(peripheral: Peripheral) {
+    private suspend fun onConnected(link: Link) {
+        val peripheral = link.peripheral
         peripheral.requestLargeMtu()
-        maxFrameSize = runCatching {
+        val frameSize = runCatching {
             peripheral.maximumWriteValueLengthForType(WriteType.WithResponse)
         }.getOrNull()?.takeIf { it > 0 } ?: DEFAULT_MAX_FRAME_SIZE
+        if (_connection.value !== link) return
+        maxFrameSize = frameSize
+        log("connected to ${link.deviceId}, frame size $frameSize")
 
         runCatching {
             writeEnvelope(
-                peripheral,
+                link,
                 Envelope.Profile(
                     senderId = appPreferences.localPeerId,
                     displayName = appPreferences.displayName.first(),
@@ -443,9 +567,9 @@ class KableCentralController(
     }
 
     override suspend fun send(messageId: String, body: String) {
-        val p = _connection.value?.second ?: error("Not connected")
+        val link = _connection.value ?: error("Not connected")
         writeEnvelope(
-            p,
+            link,
             Envelope.Text(
                 senderId = appPreferences.localPeerId,
                 messageId = messageId,
@@ -456,21 +580,21 @@ class KableCentralController(
     }
 
     override suspend fun sendReadReceipt(messageId: String) {
-        val p = _connection.value?.second ?: return
+        val link = _connection.value ?: return
         runCatching {
             writeEnvelope(
-                p,
+                link,
                 Envelope.ReadReceipt(senderId = appPreferences.localPeerId, messageId = messageId),
             )
         }
     }
 
     override suspend fun sendTypingIndicator(isTyping: Boolean) {
-        val p = _connection.value?.second ?: return
+        val link = _connection.value ?: return
         // Best effort by design: a dropped typing signal is not worth surfacing to the user.
         runCatching {
             writeEnvelope(
-                p,
+                link,
                 Envelope.Typing(senderId = appPreferences.localPeerId, isTyping = isTyping),
             )
         }
@@ -481,12 +605,35 @@ class KableCentralController(
      *
      * [WriteType.WithResponse] is required, not a preference: the characteristic only declares
      * PROPERTY_WRITE, so kable's default of WithoutResponse makes every send fail.
+     *
+     * Each frame has [WRITE_TIMEOUT_MILLIS] to be acknowledged. Without a deadline, a write
+     * into a dead link waited forever and the message sat at "Sending" (#16). One that times
+     * out fails the message and drops the link, so the auto-reconnect gets a fresh one.
      */
-    private suspend fun writeEnvelope(peripheral: Peripheral, envelope: Envelope) {
+    private suspend fun writeEnvelope(link: Link, envelope: Envelope) {
         codec.encode(envelope, maxFrameSize).forEach { frame ->
-            peripheral.write(messageCharacteristic, frame, WriteType.WithResponse)
+            val acknowledged = withTimeoutOrNull(WRITE_TIMEOUT_MILLIS) {
+                link.peripheral.write(messageCharacteristic, frame, WriteType.WithResponse)
+                true
+            }
+            if (acknowledged == null) {
+                onLinkUnresponsive(link)
+                throw IllegalStateException(
+                    "The other phone did not acknowledge a write within ${WRITE_TIMEOUT_MILLIS}ms"
+                )
+            }
         }
     }
+
+    /** Drops a link that stopped answering. Its Disconnected state starts the auto-reconnect. */
+    private fun onLinkUnresponsive(link: Link) {
+        if (_connection.value !== link) return
+        log("write to ${link.deviceId} was not acknowledged; dropping the link")
+        _lastError.value = "The connection stopped responding. Reconnecting…"
+        scope.launch { runCatching { link.peripheral.disconnect() } }
+    }
+
+    private fun log(message: String) = bleLog("Central", message)
 
     override fun release() {
         scanJob?.cancel()
@@ -496,16 +643,23 @@ class KableCentralController(
         scope.cancel()
     }
 
-    private companion object {
+    internal companion object {
         /** ATT default MTU of 23 minus the 3-byte ATT header. */
         const val DEFAULT_MAX_FRAME_SIZE = 20
-        const val MAX_RECONNECT_ATTEMPTS = 5
+
+        /** How long one frame may wait for the peer's write response. */
+        const val WRITE_TIMEOUT_MILLIS = 5_000L
+
+        /** How long tearing down a link may take before it is released regardless. */
+        const val CLOSE_TIMEOUT_MILLIS = 5_000L
+
+        private const val MAX_RECONNECT_ATTEMPTS = 5
         const val RSSI_POLL_INTERVAL_MILLIS = 2000L
-        const val RECONNECT_SCAN_MILLIS = 2000L
-        const val SCAN_STOP_GRACE_MILLIS = 2000L
-        const val SCAN_PRUNE_INTERVAL_MILLIS = 5000L
-        const val SCAN_HOLDER_PICKER = "picker"
-        const val SCAN_HOLDER_RECONNECT = "reconnect"
-        val RECONNECT_BACKOFF_MILLIS = longArrayOf(1000L, 2000L, 4000L, 8000L, 16000L)
+        private const val RECONNECT_SCAN_MILLIS = 2000L
+        private const val SCAN_STOP_GRACE_MILLIS = 2000L
+        private const val SCAN_PRUNE_INTERVAL_MILLIS = 5000L
+        private const val SCAN_HOLDER_PICKER = "picker"
+        private const val SCAN_HOLDER_RECONNECT = "reconnect"
+        private val RECONNECT_BACKOFF_MILLIS = longArrayOf(1000L, 2000L, 4000L, 8000L, 16000L)
     }
 }

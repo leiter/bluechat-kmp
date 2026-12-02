@@ -11,10 +11,12 @@ defects (`device-test-findings.md`): **#15**, server→client messaging broken b
 server never receives `onMtuChanged` — **fixed and re-verified the same day**, and carried
 forward into `PeripheralServerCore` when the server logic was shared (2026-12-02); and
 **#16**, a disconnect/reconnect leaving a link both ends report as up with nothing crossing —
-**open**.
+**fixed in code on 2026-12-02** (the client's connection lifecycle; see the findings), **not
+yet re-verified on two phones**.
 
-**Next: #16**, then F2 on an iPhone/iPad. The `PeripheralServerCore` move (2026-12-02) has
-not been re-verified on two phones.
+**Next:** one two-phone session to re-verify #16, the `PeripheralServerCore` move and the
+client names in Server Mode (all 2026-12-02, none device-verified yet); then F2 on an
+iPhone/iPad.
 
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 
@@ -290,7 +292,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 133 tests, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 139 tests, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server

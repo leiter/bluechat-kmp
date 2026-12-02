@@ -19,7 +19,8 @@ Five further defects remain open. They are listed below in priority order.
 > **Status, 2026-11-19:** #1–#14 are all fixed. #12 was closed by B5 (scan results age out)
 > and #14 by C2 (only the server role mirrors into `broadcast`). Two **new** defects, **#15**
 > and **#16**, were found the same day while verifying E4/B5/C3 on two phones — see the
-> section at the end. **#15 is fixed and re-verified on device**; **#16 is open.**
+> section at the end. **#15 is fixed and re-verified on device**; **#16 is fixed in code (2026-12-02) but not yet
+> re-verified on device.**
 
 ---
 
@@ -375,7 +376,7 @@ still reports `Sent`: with the client disconnected, the server took the notifica
 complaint because it had never been told the client was gone. That is **#16**, not #15 — the
 honesty added here extends only to failures the stack actually reports.
 
-### 16. After a client disconnect and reconnect, the link is a zombie — OPEN
+### 16. After a client disconnect and reconnect, the link is a zombie — FIXED IN CODE, NOT RE-VERIFIED
 
 **What was seen.** Tapping **Disconnect** on the client and reconnecting to the same server
 from the picker leaves both sides *believing* they are connected — the client shows the chat
@@ -391,3 +392,35 @@ looks healthy: `configureMTU(517) status=0` and RSSI polling continues every 2 s
 This was found while investigating #15 and has not been isolated further. It is separate from
 #15: #15 is one direction failing on a live link, #16 is both directions failing on a link
 both ends still report as up.
+
+**Root cause (from the code, 2026-12-02; not yet confirmed on a device).** Three defects in
+`KableCentralController`'s connection lifecycle, any of which leaves this picture:
+
+1. **A slow disconnect wiped the next connection.** `disconnect()` cleared its state only
+   *after* kable's `disconnect()` returned, which waits for the stack. Reconnecting in that
+   window installed a new peripheral, and then the old `disconnect()` resumed and set the
+   current connection to null. The chat still said Connected (the new peripheral's state was
+   fine), but inbound messages follow the current connection, which was now gone.
+2. **The disconnect ran in the chat's `viewModelScope`.** Leaving the chat clears that
+   ViewModel, which could cancel the disconnect part-way and skip the same clean-up.
+3. **A second connect never closed the first.** Leaving a chat with the system back gesture
+   does not disconnect; picking the server again then opened a second GATT client to the same
+   device over the same link, which explains why the server saw no connection callback at all.
+
+And a write into such a link waited forever, which is why the message sat at "Sending".
+
+**Fix (branch `fix-16-zombie-link`).** Each connection is a `Link`; everything that belongs to
+one checks that it is still the current link before acting. `disconnect()` detaches the link
+*before* it suspends, so nothing that resumes later can touch a newer one, and the chat calls
+`disconnectIntentionally()`, which runs in the controller's own scope. `connect()` closes any
+previous link before the new one connects. Every write frame has a 5 s deadline: an
+unacknowledged one fails the message (Failed, not Sending) and drops the link, which starts
+the auto-reconnect on a fresh peripheral. Six tests in `KableCentralControllerTest`, against
+fake kable peripherals; reverting fix 1 or 3 makes them fail.
+
+**Re-verify on two phones.** Disconnect and reconnect quickly, several times; leave the chat
+with the back gesture and reconnect; then send both ways. Collect
+`adb logcat -s Bluechat/Central BlePeripheralServer` on both: the client logs every connect,
+disconnect, dropped link and reconnect, and says when it closes a previous link first. If a
+write ever times out, the zombie is still possible at the stack level, and the log shows
+whether the reconnect recovered it.

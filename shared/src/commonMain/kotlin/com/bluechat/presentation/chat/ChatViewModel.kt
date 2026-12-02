@@ -226,8 +226,9 @@ class ChatViewModel(
     fun disconnect() {
         if (isCurrentlyTyping) setTyping(false)
         typingJob?.cancel()
-        // Intentional: the user asked to leave, so do not auto-reconnect behind their back.
-        viewModelScope.launch { bleController.disconnect() }
+        // In the controller's own scope, not viewModelScope: leaving the chat clears this
+        // ViewModel, and the disconnect must not be cancelled with it (#16).
+        bleController.disconnectIntentionally()
     }
 
     private companion object {

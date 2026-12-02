@@ -44,7 +44,7 @@ val sharedModule = module {
     singleOf(::ConversationRepositoryImpl) bind ConversationRepository::class
     singleOf(::MessageQueueRepositoryImpl) bind MessageQueueRepository::class
     singleOf(::PeerDirectoryImpl) bind PeerDirectory::class
-    singleOf(::KableCentralController) bind BleController::class
+    single { KableCentralController(get()) } bind BleController::class
     // Spelled out: singleOf would also try to inject the test-only `scope` parameter.
     single {
         IncomingMessageCoordinator(

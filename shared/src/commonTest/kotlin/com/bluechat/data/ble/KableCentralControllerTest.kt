@@ -1,0 +1,282 @@
+package com.bluechat.data.ble
+
+import com.bluechat.data.protocol.Envelope
+import com.bluechat.data.protocol.ProtocolCodec
+import com.bluechat.domain.model.ConnectionState
+import com.bluechat.domain.model.PeerMessage
+import com.bluechat.testing.InMemoryAppPreferences
+import com.juul.kable.Characteristic
+import com.juul.kable.Descriptor
+import com.juul.kable.DiscoveredService
+import com.juul.kable.ExperimentalApi
+import com.juul.kable.Identifier
+import com.juul.kable.Peripheral
+import com.juul.kable.State
+import com.juul.kable.WriteType
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The client's connection lifecycle (defect #16), against fake kable peripherals.
+ *
+ * What a fake cannot show is how a real stack behaves; these pin down what this class does
+ * with the peripherals it is given. Whether the zombie link is gone needs two phones.
+ */
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalApi::class)
+class KableCentralControllerTest {
+
+    /** Records what the controller did to it, in order, into [events]. */
+    @OptIn(ExperimentalApi::class)
+    private class FakePeripheral(
+        val name0: String,
+        private val events: MutableList<String>,
+    ) : Peripheral {
+        override val scope: CoroutineScope = CoroutineScope(Job())
+        private val _state = MutableStateFlow<State>(State.Disconnected())
+        override val state: StateFlow<State> = _state
+        override val identifier: Identifier get() = error("not used")
+        override val name: String? = name0
+        override val services: StateFlow<List<DiscoveredService>?> = MutableStateFlow(null)
+
+        /** When set, [disconnect] waits here, as kable waits for the stack. */
+        var disconnectGate: CompletableDeferred<Unit>? = null
+
+        /** When true, writes are never acknowledged. */
+        var hangWrites = false
+
+        var closed = false
+        val written = mutableListOf<ByteArray>()
+        val inbound = MutableSharedFlow<ByteArray>()
+
+        override suspend fun connect(): CoroutineScope {
+            events += "$name0 connect"
+            _state.value = State.Connected(scope)
+            return scope
+        }
+
+        override suspend fun disconnect() {
+            events += "$name0 disconnect"
+            disconnectGate?.await()
+            _state.value = State.Disconnected()
+        }
+
+        /** The peer or the stack ends the link. */
+        fun drop() {
+            _state.value = State.Disconnected(State.Disconnected.Status.PeripheralDisconnected)
+        }
+
+        override fun close() {
+            events += "$name0 close"
+            closed = true
+        }
+
+        override suspend fun maximumWriteValueLengthForType(writeType: WriteType) = 100
+        override suspend fun rssi() = -50
+
+        override suspend fun write(characteristic: Characteristic, data: ByteArray, writeType: WriteType) {
+            if (hangWrites) awaitCancellation()
+            written += data
+        }
+
+        override fun observe(characteristic: Characteristic, onSubscription: suspend () -> Unit): Flow<ByteArray> =
+            inbound.onSubscription { onSubscription() }
+
+        override suspend fun read(characteristic: Characteristic): ByteArray = error("not used")
+        override suspend fun read(descriptor: Descriptor): ByteArray = error("not used")
+        override suspend fun write(descriptor: Descriptor, data: ByteArray) = error("not used")
+    }
+
+    private class Setup(
+        val controller: KableCentralController,
+        /** The peripherals handed out, oldest first. */
+        val peripherals: List<FakePeripheral>,
+        val events: MutableList<String>,
+        val received: List<PeerMessage>,
+    ) {
+        val latest get() = peripherals.last()
+
+        /** What [peripheral] received as text, decoded as the server would. */
+        fun textsOn(peripheral: FakePeripheral): List<String> {
+            val codec = ProtocolCodec(nextMessageId = { 0 })
+            return peripheral.written.mapNotNull { codec.decode("server", it, 0L) }
+                .filterIsInstance<Envelope.Text>().map { it.body }
+        }
+    }
+
+    /** Not `backgroundScope`, which `advanceUntilIdle()` does not drain. */
+    private fun runController(block: suspend TestScope.(Setup) -> Unit) = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val events = mutableListOf<String>()
+            val peripherals = mutableListOf<FakePeripheral>()
+            val controller = KableCentralController(
+                appPreferences = InMemoryAppPreferences(localPeerId = "peer-me", displayName = "Me"),
+                scope = scope,
+                peripheralFor = { _ -> FakePeripheral("p${peripherals.size + 1}", events).also { peripherals += it } },
+                rssiPollIntervalMillis = 0,
+            )
+            val received = mutableListOf<PeerMessage>()
+            controller.incomingMessages.onEach { received += it }.launchIn(scope)
+            block(Setup(controller, peripherals, events, received))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private val server = "AA:BB:CC:DD:EE:01"
+
+    private fun serverFrames(body: String) = ProtocolCodec(nextMessageId = { 0 }).encode(
+        Envelope.Text(senderId = "peer-server", messageId = "m-$body", sentAt = 0L, body = body),
+        maxFrameSize = 100,
+    )
+
+    @Test
+    fun `reconnecting while the previous disconnect is still running keeps the new link`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+        val first = s.latest
+        // The stack takes its time to confirm the disconnect.
+        first.disconnectGate = CompletableDeferred()
+
+        val leaving = launch { s.controller.disconnect() }
+        runCurrent()
+        s.controller.connect(server)
+        advanceUntilIdle()
+        val second = s.latest
+
+        // Now the old disconnect finishes. Before the fix, this wiped the new connection.
+        first.disconnectGate!!.complete(Unit)
+        advanceUntilIdle()
+        leaving.join()
+
+        assertEquals(ConnectionState.Connected, s.controller.connectionState.value)
+        assertEquals(server, s.controller.connectedDeviceId.value)
+
+        s.controller.send("m1", "still here")
+        assertEquals(listOf("still here"), s.textsOn(second))
+
+        serverFrames("hello back").forEach { second.inbound.emit(it) }
+        advanceUntilIdle()
+        assertEquals(listOf("hello back"), s.received.filterIsInstance<PeerMessage.Text>().map { it.body })
+    }
+
+    @Test
+    fun `connecting again without disconnecting closes the previous link first`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+
+        // E.g. the chat was left with the system back gesture, which does not disconnect.
+        s.controller.connect(server)
+        advanceUntilIdle()
+
+        val (first, second) = s.peripherals
+        assertTrue(first.closed, "the previous link was not released")
+        assertTrue(
+            s.events.indexOf("p1 disconnect") < s.events.indexOf("p2 connect"),
+            "the old link must be gone before the new one connects: ${s.events}",
+        )
+        assertEquals(ConnectionState.Connected, s.controller.connectionState.value)
+        assertTrue(!second.closed)
+    }
+
+    @Test
+    fun `a disconnect whose caller is cancelled still completes`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+        s.latest.disconnectGate = CompletableDeferred()
+
+        // As when leaving the chat cleared the screen's scope mid-disconnect.
+        val screen = launch { s.controller.disconnect() }
+        runCurrent()
+        screen.cancel()
+        advanceUntilIdle()
+
+        assertEquals(ConnectionState.Disconnected, s.controller.connectionState.value)
+        assertNull(s.controller.connectedDeviceId.value)
+
+        s.latest.disconnectGate!!.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(s.latest.closed, "the link was never released")
+    }
+
+    @Test
+    fun `an unacknowledged write fails the message and the link is replaced`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+        val dead = s.latest
+        dead.hangWrites = true
+
+        val sending = async { runCatching { s.controller.send("m1", "into the void") } }
+        advanceTimeBy(KableCentralController.WRITE_TIMEOUT_MILLIS + 1)
+        runCurrent()
+        assertTrue(sending.await().isFailure, "a write nobody acknowledged must fail, not hang")
+        assertNotNull(s.controller.lastError.value)
+
+        advanceUntilIdle()
+        assertTrue(dead.closed, "the unresponsive link was not released")
+        val fresh = s.latest
+        assertTrue(fresh !== dead, "no new link was made")
+        assertEquals(ConnectionState.Connected, s.controller.connectionState.value)
+
+        s.controller.send("m2", "second try")
+        assertEquals(listOf("second try"), s.textsOn(fresh))
+    }
+
+    @Test
+    fun `a link the peer drops is reconnected on a fresh peripheral`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+        val lost = s.latest
+
+        lost.drop()
+        advanceUntilIdle()
+
+        assertTrue(lost.closed)
+        assertEquals(2, s.peripherals.size)
+        assertEquals(ConnectionState.Connected, s.controller.connectionState.value)
+        assertEquals(0, s.controller.reconnectAttempt.value)
+    }
+
+    @Test
+    fun `after the user disconnects, the old link's late events change nothing`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+        val old = s.latest
+
+        s.controller.disconnect()
+        advanceUntilIdle()
+        // A stale "dropped" from the old peripheral must not start a reconnect.
+        old.drop()
+        advanceUntilIdle()
+
+        assertEquals(1, s.peripherals.size, "a reconnect was started behind the user's back")
+        assertEquals(ConnectionState.Disconnected, s.controller.connectionState.value)
+        assertFailsWith<IllegalStateException> { s.controller.send("m1", "nobody there") }
+    }
+}
