@@ -1,18 +1,21 @@
 # Bluechat-KMP — Roadmap to a Standard Chat Application
 
-**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-11-19, `dev` (at
-`0eb7cc5`), verified against the code that day. `main` is at `795a1e7`, one commit behind:
-the E4/B5/C3 commit has not been merged into it yet.
+**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-02, `dev`
+(`dev` was merged into `main` on 2026-11-18)
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
-B2, C1, C2, C3, C5, E4 (except direct reply), B5.
+B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02).
 
 E4, B5, C3 and C2 were **verified on two phones on 2026-11-19**. That run found two new
 defects (`device-test-findings.md`): **#15**, server→client messaging broken because the GATT
-server never receives `onMtuChanged` — **fixed and re-verified the same day**; and **#16**, a
-disconnect/reconnect leaving a link both ends report as up with nothing crossing — **open**.
+server never receives `onMtuChanged` — **fixed and re-verified the same day**, and carried
+forward into `PeripheralServerCore` when the server logic was shared (2026-12-02); and
+**#16**, a disconnect/reconnect leaving a link both ends report as up with nothing crossing —
+**open**.
 
-**Next: #16**, then F2 (iOS on a device).
+**Next: #16**, then F2 on an iPhone/iPad. The `PeripheralServerCore` move (2026-12-02) has
+not been re-verified on two phones.
+
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 
 **Starting point:** BLE messaging works end to end on Android — discovery, connect, both
@@ -268,17 +271,44 @@ This is what makes the app *feel* like a chat app rather than a demo.
   conversations.
 - **F2. iOS parity.** Run the same two-device matrix cross-platform, add Info.plist usage
   strings, enable BLE background modes.
-- **F3. Tests.** **PARTLY DONE (2026-11-18).** `shared/src/commonTest` has 88 tests in 11
-  files, all green (re-run 2026-11-19): the protocol (framing, reassembly, envelope codec),
-  `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `ConversationVisibility`,
-  `PresenceTracker`, and the Chat, Contacts, Conversations, Device and ServerChat ViewModels.
-  They use hand-written fakes, kotlinx-coroutines-test and Turbine, and run with
-  `./gradlew :shared:testDebugUnitTest`.
-  Still missing: tests for `ServerViewModel` and `BroadcastChatViewModel`, and anything that
-  opens a real Room database. **Seeded database fixtures** are parked (see Deferred). They
-  replace the Room migration test that used to sit here, which no longer applies now that there is no
-  migration chain. What remains is a release gate, not a test: a genuine chain must be built
-  before the first install outside the two test phones.
+  **CODE DONE (2026-12-02), not device-verified.** From an iOS gap scan:
+  - Database moved from the container root (`NSHomeDirectory()`, not writable on a device)
+    to `Library/Application Support`.
+  - `IosBlePeripheralServer`: frames refused by a full CoreBluetooth transmit queue
+    (`updateValue` → `false`) were dropped, losing the tail of multi-frame messages. They
+    now queue and drain on `peripheralManagerIsReadyToUpdateSubscribers`. Clients are
+    forgotten on unsubscribe (CoreBluetooth's only disconnect signal for a peripheral) and
+    when Bluetooth turns off; before, they stayed "connected" forever. All CoreBluetooth
+    and server state is now confined to the main thread.
+  - iOS `isSameDay` compared day-of-*month*, so 5 Jan and 5 Feb lost their chat date
+    separator. Now `NSCalendar.isDate(_:inSameDayAs:)`.
+  - `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral` added. Not done: state
+    restoration (relaunch after the OS terminates the app). While backgrounded, iOS moves
+    the advertised service UUID to the overflow area, which Android scanners filtering on
+    that UUID cannot see — expect a backgrounded iOS server to be invisible to Android.
+  - `UNUserNotificationCenterDelegate` in `IosMessageNotifier`: banners also show while the
+    app is open, and a tap opens the conversation via `ConversationDeepLinks`.
+  Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
+  (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 125 tests, run with
+  `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
+  `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
+  `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
+  logic shared by Android and iOS (`PeripheralServerCoreTest`), and the Chat,
+  Contacts, Conversations, Device and ServerChat ViewModels. They use hand-written fakes,
+  kotlinx-coroutines-test and Turbine.
+  **End-to-end over a simulated link (2026-12-02):** `e2e/TwoPhoneConversationTest` runs two
+  or three complete app stacks against each other over `testing/SimulatedBle.kt`, with the
+  production coordinator, repositories (over in-memory DAOs that mirror the SQL), ViewModels
+  and wire format. It covers delivery and identity, long multi-frame messages both ways, read
+  receipts, notifications (on-screen, muted, blocked), the outbox, disconnects and the group
+  thread: most of what was otherwise checkable only on two phones. Not covered: the radio,
+  the OS Bluetooth stacks, MTU negotiation, scanning and auto-reconnect (see the header of
+  `SimulatedBle.kt`).
+  Still missing: `ServerViewModel` and `BroadcastChatViewModel` on their own, and anything
+  that opens a real Room database. **Seeded database fixtures** are parked (see Deferred).
+  What remains of the old migration-test item is a release gate, not a test: a genuine chain
+  must be built before the first install outside the two test phones.
 
 ---
 
@@ -305,7 +335,6 @@ Tracked in claude-mem work state as `deferred-debts`, so it resurfaces at sessio
 | **`DeliveryStatus.Delivered`** | Never set; the status jumps `Sent` → `Read`. | Needs a transport-level ack distinct from the read receipt. |
 | **Read receipts from the server's Group Chat** | A message mirrored into `broadcast` does not record which client sent it, so there is no one to address a receipt to. | If group chat gets real use: store the sender's peer id on mirrored rows. |
 | **E4 direct reply** | Needs sending pulled out of the chat ViewModels into a shared component first. | Do that extraction when a second caller (direct reply, or a share target) needs it. |
-| **iOS: open a conversation from a notification** | Needs a `UNUserNotificationCenterDelegate` in the Swift app, posting to `ConversationDeepLinks`. | With F2 (iOS parity). |
 | **Typing indicator on server screens** | Wired client-side only. | Cheap; fold into B/C when touching those screens. |
 | **D3 message grouping, D2 tap-to-retry** | Separators and relative times shipped; these did not. | Polish pass after C. |
 

@@ -5,6 +5,8 @@ import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.notification.MessageNotifier
+import com.bluechat.domain.model.ChatMessage
+import com.bluechat.domain.repository.ChatRepository
 import com.bluechat.domain.repository.PeerDirectory
 import com.bluechat.presentation.chat.FakeBleController
 import com.bluechat.presentation.chat.FakeChatRepository
@@ -18,6 +20,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** E4: which inbound messages notify, and under which conversation. */
@@ -136,6 +139,40 @@ class IncomingMessageCoordinatorTest {
             assertEquals(listOf("alice"), notifier.cancelled)
         }
 
+    /**
+     * One failure while handling a message must not end message intake for the rest of the
+     * process. The collector used to end in `.catch {}`, which completes the flow: after the
+     * first exception nothing was stored or notified again until the app restarted.
+     */
+    @Test
+    fun `a message that fails to store does not stop later messages, and the error is reported`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val failingOnce = FailingOnceChatRepository(chatRepository)
+            IncomingMessageCoordinator(
+                server = server,
+                bleController = client,
+                chatRepository = failingOnce,
+                peerDirectory = peers,
+                messageNotifier = notifier,
+                conversationRepository = conversations,
+                conversationVisibility = visibility,
+                scope = backgroundScope,
+            ).also { coordinator ->
+                coordinator.start()
+
+                client.emitIncomingMessage(text("alice", "lost"))
+                assertNotNull(coordinator.lastError.value)
+
+                client.emitIncomingMessage(text("alice", "kept"))
+                server.emitIncomingMessage(text("bob", "also kept"))
+            }
+
+            assertEquals(
+                listOf("kept", "also kept"),
+                chatRepository.insertedMessages.filter { it.deviceId != IncomingMessageCoordinator.BROADCAST_DEVICE_ID }.map { it.message },
+            )
+        }
+
     private fun contact(id: String, name: String? = null, blocked: Boolean = false) = Contact(
         contactId = id,
         announcedName = name,
@@ -186,4 +223,19 @@ private class FakePeerDirectory : PeerDirectory {
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf(null)
     override suspend fun nameOf(peerId: String): String? = contacts[peerId]?.displayName
     override suspend fun contactFor(peerId: String): Contact? = contacts[peerId]
+}
+
+/** Throws on the first insert, as a full disk or a closed database would, then behaves. */
+private class FailingOnceChatRepository(
+    private val delegate: ChatRepository,
+) : ChatRepository by delegate {
+    private var failed = false
+
+    override suspend fun insertMessage(message: ChatMessage): Long {
+        if (!failed) {
+            failed = true
+            throw IllegalStateException("database is closed")
+        }
+        return delegate.insertMessage(message)
+    }
 }

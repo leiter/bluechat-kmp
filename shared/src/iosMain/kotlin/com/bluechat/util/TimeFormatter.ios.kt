@@ -1,8 +1,6 @@
 package com.bluechat.util
 
 import platform.Foundation.NSCalendar
-import platform.Foundation.NSCalendarUnitDay
-import platform.Foundation.NSCalendarUnitYear
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
 import platform.Foundation.dateWithTimeIntervalSince1970
@@ -55,12 +53,9 @@ actual fun formatDateSeparator(epochMillis: Long): String {
 }
 
 actual fun isSameDay(epochMillis1: Long, epochMillis2: Long): Boolean {
-    val calendar = NSCalendar.currentCalendar
     val date1 = NSDate.dateWithTimeIntervalSince1970(epochMillis1 / 1000.0)
     val date2 = NSDate.dateWithTimeIntervalSince1970(epochMillis2 / 1000.0)
-
-    val components1 = calendar.components(NSCalendarUnitYear or NSCalendarUnitDay, date1)
-    val components2 = calendar.components(NSCalendarUnitYear or NSCalendarUnitDay, date2)
-
-    return components1.year == components2.year && components1.day == components2.day
+    // Not year + NSCalendarUnitDay: that unit is the day of the *month*, so 5 Jan and 5 Feb
+    // counted as the same day and the chat dropped the date separator between them.
+    return NSCalendar.currentCalendar.isDate(date1, inSameDayAsDate = date2)
 }

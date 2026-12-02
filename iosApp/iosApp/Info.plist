@@ -33,6 +33,11 @@
 	<string>Bluechat needs Bluetooth access to discover and communicate with nearby devices</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Bluechat needs Bluetooth access to advertise and accept connections from nearby devices</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>bluetooth-peripheral</string>
+	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

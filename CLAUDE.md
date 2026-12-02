@@ -32,11 +32,12 @@ protocol, GATT, schema). Its Part 2 is history.
 | Feature | Android | iOS |
 |---|---|---|
 | Central (scan/connect/chat) | kable — device-verified | kable — compiles, not device-verified |
-| Peripheral / GATT server | `AndroidBlePeripheralServer` (`BluetoothGattServer` + `BluetoothLeAdvertiser`) — device-verified | `IosBlePeripheralServer` (`CBPeripheralManager`) — not device-verified |
+| Peripheral / GATT server | `AndroidBlePeripheralServer` (`BluetoothGattServer` + `BluetoothLeAdvertiser`) — device-verified before the move to `PeripheralServerCore` | `IosBlePeripheralServer` (`CBPeripheralManager`) — not device-verified |
 | MTU negotiation | `MtuNegotiation.android.kt` (`requestMtu(517)`) | `MtuNegotiation.ios.kt` (OS-negotiated) |
-| Background session | `BluechatService` foreground service (`connectedDevice` type) | none (F2) |
-| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat | `IosMessageNotifier`: grouped per conversation, tap does not open the chat yet |
+| Background session | `BluechatService` foreground service (`connectedDevice` type) | `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral`; no state restoration, so a terminated app does not relaunch (F2) |
+| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat | `IosMessageNotifier`: grouped per conversation, shown in the foreground too, tap opens the chat (`UNUserNotificationCenterDelegate`) |
 | Preferences | `SharedPreferences` (`bluechat_prefs`) | `NSUserDefaults` |
+| Database file | app database dir | `Library/Application Support/bluechat.db` |
 | Peer id in transport | MAC address | CoreBluetooth UUID |
 
 ## Architecture: what to know before changing things
@@ -51,6 +52,10 @@ protocol, GATT, schema). Its Part 2 is history.
   inbound flows (central and server). It persists every message once and raises
   notifications. ViewModels read from Room and must **never** collect `incomingMessages`
   themselves, because that drops messages when no screen is open (defect #4).
+- **Client inbound frames are decoded once.** `KableCentralController.incomingMessages` goes
+  through `inboundMessages()` (`data/ble/InboundMessages.kt`), which decodes in one collector
+  and shares the result. Do not turn it back into a per-collector `map { codec.decode(...) }`:
+  the coordinator and an open chat share one reassembler, and multi-frame messages got lost.
 - **Singletons:** `BleController`, `BlePeripheralServer`, the coordinator and
   `BleSessionMonitor` are Koin `single`s that live as long as the process. ViewModels must not
   call `release()` on them in `onCleared()` (defect #10).
@@ -65,6 +70,11 @@ protocol, GATT, schema). Its Part 2 is history.
   `typing`), split into frames with a 10-byte header (`Frame.kt` documents the layout),
   reassembled by `Reassembler`. Decode UTF-8 only after reassembly. Writes use
   `WriteType.WithResponse`, because the characteristic has no write-without-response.
+- **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,
+  decoding, profile announcements and sending for both servers and the simulated one. The
+  platform servers only translate Bluetooth callbacks into core calls and send one frame
+  (`PeripheralServerCore.Transport`). Put new server behaviour in the core, with a test in
+  `PeripheralServerCoreTest`, not in one platform class.
 - **GATT:** one service, one message characteristic (`BleGattProfile`). Notifications
   require the standard CCCD `0x2902`. The custom descriptor alone is not enough (defect #3).
 - **Conversations** are derived from messages. The `conversations` table holds only
@@ -90,6 +100,12 @@ test phones, the current schema becomes v1 and a real migration chain starts. Se
 3. Add a `composable("route")` in `App.kt` that calls `koinViewModel<XViewModel>()` and
    `collectAsStateWithLifecycle()`.
 4. Add a ViewModel test in `shared/src/commonTest/` using fakes (see `DeviceViewModelTest`).
+
+**Test behaviour between two phones:** add a case to `commonTest/.../e2e/TwoPhoneConversationTest`.
+`testing/SimulatedDevice` is a full app stack (real coordinator, repositories and ViewModels over
+in-memory DAOs) and `testing/SimulatedBle` links devices with the real wire format. Give devices a
+scope on the test scheduler, not `backgroundScope`, which `advanceUntilIdle()` does not drain.
+A passing e2e test still does not prove the radio side; say so.
 
 **Platform-specific code:** use an interface in `domain/repository/` with implementations
 bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small stateless helpers
@@ -118,10 +134,11 @@ bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small state
   inbound writes (`learnMtuFromWrite`), raising it only. Do not go back to trusting the
   callback alone.
 - **Notify one frame at a time and wait for `onNotificationSent`.** A fixed pause between
-  frames is a guess, and it lost frames mid-message. `notifyFrame` holds a `Mutex`, uses the
-  API 33+ `notifyCharacteristicChanged(device, characteristic, confirm, value)` — which
-  returns a status rather than a bare boolean — and waits for the acknowledgement. A send
-  that cannot be handed to the stack throws, so the chat screen can mark the message
+  frames is a guess, and it lost frames mid-message. `PeripheralServerCore` serialises sends
+  so frames never interleave, and `AndroidBlePeripheralServer.notifyFrame` uses the API 33+
+  `notifyCharacteristicChanged(device, characteristic, confirm, value)` — which returns a
+  status rather than a bare boolean — and waits for the acknowledgement before returning. A
+  send that cannot be handed to the stack throws, so the chat screen can mark the message
   `Failed`; before, every send reported `Sent`.
 - Android ≤ 11 needs the legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` permissions and Location on to
   scan. Do not remove the legacy manifest entries (defect #1).

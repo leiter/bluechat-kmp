@@ -1,0 +1,216 @@
+package com.bluechat.data.ble
+
+import com.bluechat.data.protocol.Envelope
+import com.bluechat.data.protocol.ProtocolCodec
+import com.bluechat.data.protocol.toPeerMessage
+import com.bluechat.domain.model.ConnectedClient
+import com.bluechat.domain.model.PeerMessage
+import com.bluechat.domain.repository.AppPreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.time.Clock
+
+/**
+ * Everything the GATT server does that is not a Bluetooth API call, shared by
+ * `AndroidBlePeripheralServer`, `IosBlePeripheralServer` and the simulated server in tests.
+ *
+ * It owns the list of connected clients, decodes what they write, announces our profile when
+ * one subscribes, and turns outgoing envelopes into frames sent one after another. The
+ * platform classes are left with the radio: they translate Bluetooth callbacks into calls on
+ * this class and implement [Transport] for sending one frame.
+ *
+ * The two servers used to carry their own copies of this, and they had drifted apart: iOS never
+ * noticed a client leave, and sent frames into a full transmit queue where they were dropped.
+ *
+ * **Threading.** All state lives on [confined], a single-threaded dispatcher (the main thread
+ * on iOS, where CoreBluetooth calls back; a serial background dispatcher on Android, whose
+ * callbacks arrive on binder threads). The callback methods below may be called from any
+ * thread: they hop onto [confined] and run in the order they were called. Outgoing messages
+ * are serialized by a lock, so the frames of two messages never interleave.
+ *
+ * @param C the platform's handle for one client (`BluetoothDevice`, `CBCentral`, ...).
+ * @param scope where profile announcements and callback work run.
+ * @param reportError receives failures of best-effort sends (profile, read receipt), which
+ *   have no caller to throw to. The platform server shows these as its `lastError`.
+ */
+internal class PeripheralServerCore<C : Any>(
+    private val preferences: AppPreferences,
+    private val transport: Transport<C>,
+    private val confined: CoroutineDispatcher,
+    private val scope: CoroutineScope,
+    private val reportError: (String) -> Unit,
+) {
+
+    /** The platform's half: how to reach one client. */
+    interface Transport<C> {
+        /** Bytes that fit in one notification to [client], header included. */
+        fun maxFrameSize(client: C): Int
+
+        /**
+         * Hands one frame to the Bluetooth stack for [client], suspending until the stack has
+         * room for the next one. Called on the confined dispatcher, one frame at a time.
+         */
+        suspend fun send(client: C, frame: ByteArray)
+    }
+
+    private class Client<C>(val handle: C, val name: String?)
+
+    private val clients = linkedMapOf<String, Client<C>>()
+
+    private var nextMessageId = 0
+    private val codec = ProtocolCodec(nextMessageId = { nextMessageId++ })
+
+    private val sendLock = Mutex()
+
+    private val _connectedClients = MutableStateFlow<List<ConnectedClient>>(emptyList())
+    val connectedClients: StateFlow<List<ConnectedClient>> = _connectedClients.asStateFlow()
+
+    private val _incomingMessages = MutableSharedFlow<PeerMessage>(extraBufferCapacity = 64)
+    val incomingMessages: Flow<PeerMessage> = _incomingMessages.asSharedFlow()
+
+    // --- Callbacks from the platform. Safe to call from any thread. ---------------------------
+
+    /** A client connected. Android knows this from the link; iOS only from the first write or subscribe. */
+    fun clientConnected(id: String, handle: C, name: String? = null) = onConfined {
+        add(id, handle, name)
+    }
+
+    /**
+     * A client enabled notifications (the CCCD write). This, not the connection coming up, is
+     * the first moment a notification can reach it, so this is where we announce who we are.
+     */
+    fun clientSubscribed(id: String, handle: C, name: String? = null) = onConfined {
+        add(id, handle, name)
+        scope.launch { announceProfileTo(id) }
+    }
+
+    /**
+     * A client went away: disconnected (Android), or turned notifications off, which is
+     * CoreBluetooth's only signal that a central has gone (iOS).
+     */
+    fun clientGone(id: String) = onConfined {
+        if (clients.remove(id) != null) {
+            codec.forget(id)
+            publish()
+        }
+    }
+
+    /** The server stopped, or Bluetooth turned off: every connection is gone. */
+    fun allClientsGone() = onConfined {
+        clients.keys.forEach(codec::forget)
+        clients.clear()
+        publish()
+    }
+
+    /**
+     * One write from a client. One write is one frame; a message may span several. A client
+     * that writes without having been seen yet is added (iOS has no connect callback).
+     */
+    fun frameReceived(id: String, handle: C, frame: ByteArray, name: String? = null) = onConfined {
+        add(id, handle, name)
+        val envelope = codec.decode(id, frame, Clock.System.now().toEpochMilliseconds()) ?: return@onConfined
+        _incomingMessages.tryEmit(envelope.toPeerMessage(id))
+    }
+
+    // --- Sending. ---------------------------------------------------------------------------
+
+    /** @throws IllegalStateException if [id] is not connected, or leaves part-way. */
+    suspend fun sendTo(id: String, messageId: String, body: String) {
+        send(id, textEnvelope(messageId, body), Mode.Required)
+    }
+
+    suspend fun sendToAll(messageId: String, body: String) {
+        val envelope = textEnvelope(messageId, body)
+        val ids = withContext(confined) { clients.keys.toList() }
+        // A client that leaves during the broadcast is skipped, not an error for the rest.
+        ids.forEach { send(it, envelope, Mode.SkipIfGone) }
+    }
+
+    /** Best effort: does nothing if [id] is no longer connected. */
+    suspend fun sendReadReceipt(id: String, messageId: String) {
+        send(id, Envelope.ReadReceipt(senderId = preferences.localPeerId, messageId = messageId), Mode.BestEffort)
+    }
+
+    private suspend fun announceProfileTo(id: String) {
+        val profile = Envelope.Profile(
+            senderId = preferences.localPeerId,
+            displayName = preferences.displayName.first(),
+        )
+        send(id, profile, Mode.BestEffort)
+    }
+
+    private fun textEnvelope(messageId: String, body: String) = Envelope.Text(
+        senderId = preferences.localPeerId,
+        messageId = messageId,
+        sentAt = Clock.System.now().toEpochMilliseconds(),
+        body = body,
+    )
+
+    private enum class Mode {
+        /** A missing client and transport errors both reach the caller. */
+        Required,
+
+        /** A client that has left is skipped; transport errors still reach the caller. */
+        SkipIfGone,
+
+        /** Nothing reaches the caller; transport errors go to [reportError]. */
+        BestEffort,
+    }
+
+    /**
+     * Sends one envelope to one client, frame by frame. The client is looked up again before
+     * every frame: one that leaves part-way gets nothing more, and in [Mode.Required] the
+     * caller hears about it rather than marking a half-sent message Sent.
+     */
+    private suspend fun send(id: String, envelope: Envelope, mode: Mode) {
+        try {
+            sendLock.withLock {
+                withContext(confined) {
+                    val first = clients[id] ?: return@withContext missing(id, mode)
+                    val frames = codec.encode(envelope, transport.maxFrameSize(first.handle))
+                    for (frame in frames) {
+                        val client = clients[id] ?: return@withContext missing(id, mode)
+                        transport.send(client.handle, frame)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mode != Mode.BestEffort) throw e
+            reportError("Could not send to $id: ${e.message ?: e::class.simpleName}")
+        }
+    }
+
+    private fun missing(id: String, mode: Mode) {
+        if (mode == Mode.Required) error("Client $id is not connected")
+    }
+
+    // --- Internals, all on [confined]. ---------------------------------------------------------
+
+    private fun add(id: String, handle: C, name: String?) {
+        if (id in clients) return
+        clients[id] = Client(handle, name)
+        publish()
+    }
+
+    private fun publish() {
+        _connectedClients.value = clients.map { (id, client) -> ConnectedClient(identifier = id, name = client.name) }
+    }
+
+    private fun onConfined(block: () -> Unit) {
+        scope.launch(confined) { block() }
+    }
+}

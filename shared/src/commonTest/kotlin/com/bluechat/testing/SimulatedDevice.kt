@@ -1,0 +1,88 @@
+package com.bluechat.testing
+
+import com.bluechat.data.repository.ChatRepositoryImpl
+import com.bluechat.data.repository.ContactRepositoryImpl
+import com.bluechat.data.repository.MessageQueueRepositoryImpl
+import com.bluechat.data.repository.PeerDirectoryImpl
+import com.bluechat.domain.messaging.IncomingMessageCoordinator
+import com.bluechat.domain.notification.ConversationVisibility
+import com.bluechat.presentation.chat.ChatViewModel
+import com.bluechat.presentation.server.BroadcastChatViewModel
+import com.bluechat.presentation.server.ServerChatViewModel
+import kotlinx.coroutines.CoroutineScope
+
+/**
+ * One phone running the app: its own storage, identity, coordinator and notifier, plus both
+ * BLE roles on a shared [SimulatedAir], wired the way `SharedModule` wires the real app.
+ *
+ * Repositories are the production implementations over in-memory DAOs, so what a test sees in
+ * [chatDao] is what the app would have written to its database.
+ *
+ * ViewModels run on `Dispatchers.Main`, so set it to a test dispatcher. [scope] must run on the
+ * test scheduler but must not be `backgroundScope`, which `advanceUntilIdle()` does not drain;
+ * see `TwoPhoneConversationTest.deviceScope`.
+ */
+class SimulatedDevice(
+    air: SimulatedAir,
+    val name: String,
+    scope: CoroutineScope,
+    val peerId: String = "peer-$name",
+    /** This phone's Bluetooth address, shared by both roles as on a real device. */
+    val address: String = "addr-$name",
+) {
+    val prefs = InMemoryAppPreferences(localPeerId = peerId, displayName = name)
+
+    val chatDao = InMemoryChatMessageDao()
+    val contactDao = InMemoryContactDao()
+    val pendingDao = InMemoryPendingMessageDao()
+
+    val chatRepository = ChatRepositoryImpl(chatDao)
+    val peerDirectory = PeerDirectoryImpl(contactDao)
+    val contactRepository = ContactRepositoryImpl(contactDao)
+    val queueRepository = MessageQueueRepositoryImpl(pendingDao)
+    val conversations = InMemoryConversationFlags()
+
+    val notifier = RecordingMessageNotifier()
+    val visibility = ConversationVisibility()
+
+    val client = SimulatedCentral(air, address, prefs, scope)
+    val server = SimulatedPeripheralServer(air, address, prefs, scope)
+
+    init {
+        IncomingMessageCoordinator(
+            server = server,
+            bleController = client,
+            chatRepository = chatRepository,
+            peerDirectory = peerDirectory,
+            messageNotifier = notifier,
+            conversationRepository = conversations,
+            conversationVisibility = visibility,
+            scope = scope,
+        ).start()
+    }
+
+    /** The client-role chat screen for the server at [serverAddress]. */
+    fun clientChat(serverAddress: String) = ChatViewModel(
+        transportId = serverAddress,
+        bleController = client,
+        chatRepository = chatRepository,
+        peerDirectory = peerDirectory,
+        messageQueueRepository = queueRepository,
+        conversationVisibility = visibility,
+    )
+
+    /** The server-role chat screen for the client at [clientAddress]. */
+    fun serverChat(clientAddress: String) = ServerChatViewModel(
+        transportId = clientAddress,
+        server = server,
+        chatRepository = chatRepository,
+        peerDirectory = peerDirectory,
+        conversationVisibility = visibility,
+    )
+
+    fun groupChat() = BroadcastChatViewModel(server = server, chatRepository = chatRepository)
+
+    /** Everything stored for one conversation, oldest first. */
+    fun messagesIn(conversationId: String) =
+        chatDao.all.filter { it.deviceId == conversationId }.sortedBy { it.timestamp }
+}

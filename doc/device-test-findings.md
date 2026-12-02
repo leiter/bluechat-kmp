@@ -348,9 +348,9 @@ pacing — that has not been measured. What is certain is that the server is fra
    `notifyCharacteristicChanged(device, characteristic, confirm, value)` takes the payload as
    an argument and returns a status, so a refused notification is visible; the pre-33 path
    keeps `setValue` plus the boolean call. Each frame then waits for
-   `onNotificationSent` before the next is sent, and a `Mutex` keeps one notification in
-   flight per server. That replaces the fixed 8 ms pause, which only guessed at when the
-   stack was ready and is how frames went missing mid-message.
+   `onNotificationSent` before the next is sent, and sends are serialised so only one
+   notification is in flight per server. That replaces the fixed 8 ms pause, which only
+   guessed at when the stack was ready and is how frames went missing mid-message.
 3. **Fail loudly.** `sendEnvelope` throws instead of returning, `sendTo` throws when the
    address is not in `connectedDevices`, and the profile announcement logs its own failures
    (the project's defect-#5 rule). Receipts and group sends stay best-effort and only log.
@@ -361,6 +361,14 @@ previously it was sent at the 23-byte default before any inbound write had raise
 and its loss split the client's history across two conversations (one keyed on the MAC, one
 on the peer id). Both ends now hold a single conversation keyed on the peer id, and C3
 receipts show `✓✓`.
+
+**Carried over the `PeripheralServerCore` move (2026-12-02).** The refactor that pulled the
+server logic into the shared core was branched before this fix and reintroduced both halves of
+the defect — `onMtuChanged` as the only MTU source, and a fixed 8 ms pause instead of the
+acknowledgement. Resolving that merge re-applied the fix on top of the new structure: the MTU
+inference and the ACK-paced `notifyFrame` live in `AndroidBlePeripheralServer`, serialisation
+is now the core's own send lock, and parts 3's "fail loudly" is the core's `Mode.Required`.
+Compiles and the 125 commonTest tests pass; **not re-verified on two phones since the move.**
 
 **What the fix does not cover.** A send to a peer the server *wrongly believes* is connected
 still reports `Sent`: with the client disconnected, the server took the notification without
