@@ -1,5 +1,7 @@
 package com.bluechat.presentation.conversations
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
@@ -81,14 +83,27 @@ fun ConversationsScreen(
                             Text(if (state.showArchived) "Back" else "Archived (${state.archivedCount})")
                         }
                     }
+                    // The emoji are icons: give screen readers (and UI tests) a name instead.
                     IconButton(onClick = onContacts) {
-                        Text("\uD83D\uDC64", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "\uD83D\uDC64",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { contentDescription = "Contacts" },
+                        )
                     }
                     IconButton(onClick = onServerMode) {
-                        Text("📡", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "📡",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { contentDescription = "Server Mode" },
+                        )
                     }
                     IconButton(onClick = onSettingsClicked) {
-                        Text("⚙", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "⚙",
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.semantics { contentDescription = "Settings" },
+                        )
                     }
                 },
             )
@@ -99,6 +114,8 @@ fun ConversationsScreen(
                     onClick = onNewChat,
                     text = { Text("New chat") },
                     icon = { Text("+", style = MaterialTheme.typography.titleLarge) },
+                    // Otherwise screen readers (and UI tests) call the button "+".
+                    modifier = Modifier.semantics { contentDescription = "New chat" },
                 )
             }
         },

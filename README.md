@@ -119,6 +119,15 @@ directly: `xcrun simctl launch booted com.bluechat.ios -demo_mode YES`. Then:
 Everything except the Bluetooth link is the real app, including the database: demo
 conversations stay in it until you delete them. Demo mode proves nothing about the radio.
 
+**iOS UI tests** (`iosApp/iosAppUITests`) click through those flows in demo mode: chat as a
+client, the long reply, Server Mode, and a notification tap from the foreground and from the
+background. Each run takes about 2.5 minutes:
+
+```bash
+xcodebuild test -project iosApp/iosApp.xcodeproj -scheme iosApp \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+```
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |

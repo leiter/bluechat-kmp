@@ -298,8 +298,12 @@ This is what makes the app *feel* like a chat app rather than a demo.
   **Demo mode (2026-12-02, branch `demo-mode`):** the same simulated link, wired into the app
   in debug builds with a scripted "Demo Contact" (`shared/.../demo/`), so screens,
   notifications and notification taps can be clicked through in a simulator or emulator. See
-  the README. Covered by `DemoContactTest`; launched on the iOS simulator, not yet clicked
-  through end to end.
+  the README. Covered by `DemoContactTest`, and on iOS by the XCUITest suite
+  `iosApp/iosAppUITests` (5 flows, passing on the iPhone 17 Pro and iPad Pro 11 simulators,
+  2026-12-02). Android has no UI tests yet.
+  Found by the UI tests, open: Server Mode lists every client as "Unknown Device" (the core
+  takes names from the transport, never from the client's `Profile`; on iOS a central has
+  no name at all), and a server chat's "Disconnect" button only leaves the screen.
   Still missing: `ServerViewModel` and `BroadcastChatViewModel` on their own, and anything
   that opens a real Room database. **Seeded database fixtures** are parked (see Deferred).
   What remains of the old migration-test item is a release gate, not a test: a genuine chain

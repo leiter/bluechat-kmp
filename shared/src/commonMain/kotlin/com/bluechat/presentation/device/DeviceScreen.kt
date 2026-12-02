@@ -1,5 +1,7 @@
 package com.bluechat.presentation.device
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,7 +58,11 @@ fun DeviceScreen(
                 },
                 actions = {
                     IconButton(onClick = onSettingsClicked) {
-                        Text("⚙", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "⚙",
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.semantics { contentDescription = "Settings" },
+                        )
                     }
                 },
             )

@@ -1,0 +1,213 @@
+import XCTest
+
+/// Clicks through the app in demo mode (simulated Bluetooth link, scripted "Demo Contact").
+///
+/// Run on a simulator: `xcodebuild test -scheme iosApp -destination 'id=<simulator>'`.
+/// These test screens, navigation and notifications. Like demo mode itself, they prove nothing
+/// about the radio.
+///
+/// The database survives between runs, so every test sends a unique message and waits for the
+/// answer to that message, instead of counting what is on screen.
+final class DemoModeUITests: XCTestCase {
+
+    private let app = XCUIApplication()
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    /// The demo contact answers after ~2 s, "later" after ~12 s; leave room for a slow simulator.
+    private let replyTimeout: TimeInterval = 15
+    private let laterTimeout: TimeInterval = 30
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app.launchArguments += ["-demo_mode", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        allowNotificationsIfAsked()
+        XCTAssertTrue(chatList.waitForExistence(timeout: 10), "conversation list did not appear")
+    }
+
+    /// On failure, log what was on screen: the xcresult has a screenshot, but the tree says
+    /// what the test could actually see.
+    override func record(_ issue: XCTIssue) {
+        print("UI-TREE-ON-FAILURE: \(issue.compactDescription)\n\(app.debugDescription)\nUI-TREE-END")
+        super.record(issue)
+    }
+
+    override func tearDownWithError() throws {
+        app.terminate()
+    }
+
+    // MARK: - Tests
+
+    /// New chat → Demo Contact → send → read receipt and reply.
+    func testChatWithDemoContactAsClient() throws {
+        openChatWithDemoContact()
+
+        let text = "Hello \(token())"
+        send(text)
+
+        expectText("You said: \"\(text)\"", timeout: replyTimeout)
+    }
+
+    /// "long" → a reply spread over many frames arrives whole.
+    func testLongReplyArrivesWhole() throws {
+        openChatWithDemoContact()
+
+        send("something long \(token())")
+
+        // Ends with line 30, so the last frame made it too.
+        let lastLine = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Line 30: Grüße aus dem Simulator"))
+            .firstMatch
+        XCTAssertTrue(lastLine.waitForExistence(timeout: replyTimeout), "long reply did not arrive whole")
+    }
+
+    /// Server Mode → the demo contact joins and greets; then answer it as the server.
+    func testDemoContactJoinsServer() throws {
+        app.buttons["Server Mode"].tap()
+        tapIfExists(app.buttons["Start Server"])
+
+        let client = connectedDemoClient()
+        XCTAssertTrue(client.waitForExistence(timeout: replyTimeout), "demo contact did not join the server")
+
+        client.tap()
+        let text = "Server says hi \(token())"
+        send(text)
+        expectText("You said: \"\(text)\"", timeout: replyTimeout)
+
+        // Leave the server stopped for the next test.
+        leave(via: "Disconnect", to: serverScreen)
+        serverScreen.tap()
+    }
+
+    /// "later", then leave the chat: the answer arrives as a banner over the conversation list
+    /// (the app is in the foreground), and tapping it opens the chat.
+    ///
+    /// Uses the server role: leaving a client chat means "Disconnect", which would drop the
+    /// link before the answer comes. Leaving a server chat keeps the client connected.
+    func testNotificationInForegroundOpensChat() throws {
+        app.buttons["Server Mode"].tap()
+        tapIfExists(app.buttons["Start Server"])
+        let client = connectedDemoClient()
+        XCTAssertTrue(client.waitForExistence(timeout: replyTimeout), "demo contact did not join the server")
+        client.tap()
+
+        let text = "answer later \(token())"
+        send(text)
+
+        // Back to the list: notifications are suppressed only while that chat is on screen.
+        // In a server chat "Disconnect" only leaves the screen; the client stays connected.
+        leave(via: "Disconnect", to: serverScreen)
+        leave(via: "Back", to: chatList)
+
+        let banner = notificationBanner(containing: text)
+        XCTAssertTrue(banner.waitForExistence(timeout: laterTimeout), "no notification for the late answer")
+        banner.tap()
+
+        expectText("Sorry for the wait. You asked me to answer later: \"\(text)\"", timeout: 5)
+        XCTAssertTrue(app.buttons["Send"].exists, "the notification did not open the chat")
+
+        leave(via: "Disconnect", to: chatList)
+        app.buttons["Server Mode"].firstMatch.tap()
+        XCTAssertTrue(serverScreen.waitForExistence(timeout: 5))
+        serverScreen.tap()
+    }
+
+    /// "later", then send the app to the background: a notification still arrives and opens the
+    /// chat. Fails if iOS suspends the app before the answer, which is useful to know too.
+    func testNotificationInBackgroundOpensChat() throws {
+        openChatWithDemoContact()
+        let text = "background later \(token())"
+        send(text)
+
+        XCUIDevice.shared.press(.home)
+
+        let banner = notificationBanner(containing: text)
+        XCTAssertTrue(
+            banner.waitForExistence(timeout: laterTimeout),
+            "no notification while in the background (was the app suspended?)"
+        )
+        banner.tap()
+
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        expectText("Sorry for the wait. You asked me to answer later: \"\(text)\"", timeout: 5)
+    }
+
+    // MARK: - Steps
+
+    private func openChatWithDemoContact() {
+        // The button reads "New chat, +": the label of its text plus its icon.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New chat")).firstMatch.tap()
+        tapIfExists(app.buttons["Start Scan"])
+
+        // The contact may be listed twice (favourite and nearby); either opens the same chat.
+        let contact = app.staticTexts["Demo Contact"].firstMatch
+        XCTAssertTrue(contact.waitForExistence(timeout: 10), "scan did not find the demo contact")
+        contact.tap()
+
+        XCTAssertTrue(app.buttons["Send"].waitForExistence(timeout: 10), "chat did not open")
+        let connected = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Disconnect")).firstMatch
+        XCTAssertTrue(connected.waitForExistence(timeout: 10))
+    }
+
+    /// The row in Server Mode's client list. Matched on the transport id, because the list
+    /// does not show the client's display name yet.
+    private func connectedDemoClient() -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "DEMO-CONTACT")).firstMatch
+    }
+
+    private func send(_ text: String) {
+        // Compose's multi-line TextField shows up as a text view.
+        let field = app.textViews["Message"].exists ? app.textViews["Message"] : app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no message field")
+        field.tap()
+        field.typeText(text)
+        app.buttons["Send"].tap()
+        expectText(text, timeout: 5)
+    }
+
+    /// Taps a top-left button ("Back", or "Disconnect" in chats) and waits until `next` shows,
+    /// so the following step does not run against a screen that is still animating away.
+    private func leave(via label: String, to next: XCUIElement) {
+        let button = app.buttons[label].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(label) button")
+        button.tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 5), "\(label) did not lead to \(next)")
+    }
+
+    private var chatList: XCUIElement { app.staticTexts["Chats"] }
+    private var serverScreen: XCUIElement { app.buttons["Stop Server"] }
+
+    private func expectText(_ text: String, timeout: TimeInterval) {
+        let element = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", text)).firstMatch
+        XCTAssertTrue(element.waitForExistence(timeout: timeout), "did not see: \(text)")
+    }
+
+    private func notificationBanner(containing text: String) -> XCUIElement {
+        springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func tapIfExists(_ element: XCUIElement, timeout: TimeInterval = 2) {
+        if element.waitForExistence(timeout: timeout), element.isEnabled {
+            element.tap()
+        }
+    }
+
+    /// The first launch asks for notification permission. The alert belongs to SpringBoard and
+    /// speaks the simulator's language, not the app's.
+    private func allowNotificationsIfAsked() {
+        for label in ["Allow", "Erlauben"] {
+            let button = springboard.alerts.buttons[label]
+            if button.waitForExistence(timeout: 3) {
+                button.tap()
+                return
+            }
+        }
+    }
+
+    private func token() -> String {
+        String(UUID().uuidString.prefix(8))
+    }
+}

@@ -28,6 +28,11 @@ protocol, GATT, schema). Its Part 2 is history.
   simulator) swaps only the two Bluetooth bindings for the simulated link and a scripted
   contact (`shared/.../demo/`). Use it to click through UI and notification flows in a
   simulator. Like the e2e tests, it does not verify anything about the radio.
+- **iOS UI tests** (`iosApp/iosAppUITests`, XCUITest, shared scheme `iosApp`) drive the app in
+  demo mode: `xcodebuild test -scheme iosApp -destination 'id=<simulator>'`. Compose exposes
+  its semantics to them: a `TextField` shows up as a text view labelled by its placeholder,
+  and an icon-only button needs a `contentDescription` to be findable (and readable by
+  VoiceOver). The database persists between runs, so tests wait for their own unique text.
 
 ## Platform completeness
 
