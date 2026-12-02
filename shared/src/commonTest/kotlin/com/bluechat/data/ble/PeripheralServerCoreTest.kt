@@ -35,6 +35,9 @@ class PeripheralServerCoreTest {
         var frameSize = 20
         var failWith: Exception? = null
 
+        /** Fails sends to this one client only. */
+        var failFor: String? = null
+
         /** When set, the next send waits here: lets a test act in the middle of a message. */
         var gate: CompletableDeferred<Unit>? = null
 
@@ -42,6 +45,7 @@ class PeripheralServerCoreTest {
 
         override suspend fun send(client: Handle, frame: ByteArray) {
             failWith?.let { throw it }
+            if (client.id == failFor) throw IllegalStateException("link to ${client.id} broke")
             gate?.let { it.await(); gate = null }
             sent += client.id to frame
         }
@@ -241,19 +245,29 @@ class PeripheralServerCoreTest {
         s.core.clientConnected("bob", bob)
         advanceUntilIdle()
 
-        s.core.sendToAll("m-1", "hello everyone")
+        assertEquals(2, s.core.sendToAll("m-1", "hello everyone"))
 
         assertEquals("hello everyone", assertIs<Envelope.Text>(s.transport.decodedFor("alice").single()).body)
         assertEquals("hello everyone", assertIs<Envelope.Text>(s.transport.decodedFor("bob").single()).body)
     }
 
     @Test
-    fun `sendToAll passes a transport error on to the caller`() = runCore { s ->
-        s.core.clientConnected("alice", alice)
-        advanceUntilIdle()
-        s.transport.failWith = IllegalStateException("GATT server closed")
+    fun `sendToAll with nobody connected reaches nobody`() = runCore { s ->
+        assertEquals(0, s.core.sendToAll("m-1", "anyone?"))
+        assertTrue(s.transport.sent.isEmpty())
+    }
 
-        assertFailsWith<IllegalStateException> { s.core.sendToAll("m-1", "hello") }
+    @Test
+    fun `one client failing does not stop the broadcast for the others, and is reported`() = runCore { s ->
+        s.core.clientConnected("alice", alice)
+        s.core.clientConnected("bob", bob)
+        advanceUntilIdle()
+        s.transport.failFor = "alice"
+
+        assertEquals(1, s.core.sendToAll("m-1", "hello"))
+
+        assertEquals("hello", assertIs<Envelope.Text>(s.transport.decodedFor("bob").single()).body)
+        assertTrue(s.errors.single().contains("alice"), "the failure was not reported: ${s.errors}")
     }
 
     @Test
