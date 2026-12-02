@@ -1,5 +1,6 @@
 package com.bluechat.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,11 +8,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.bluechat.MainActivity
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.BlePeripheralServer
@@ -63,7 +67,10 @@ class BluechatService : Service() {
 
         // Must happen before this call returns, or the system kills us with an ANR-style
         // "did not call startForeground()" crash.
-        startForegroundCompat(notificationFor(monitor.session.value))
+        if (!startForegroundCompat(notificationFor(monitor.session.value))) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         if (!observing) {
             observing = true
@@ -106,13 +113,24 @@ class BluechatService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundCompat(notification: Notification) {
+    /**
+     * @return false if the system refused. On Android 14+ the `connectedDevice` type requires a
+     * Bluetooth permission at this moment; one revoked between the launcher's check and here
+     * would otherwise crash the app with a SecurityException.
+     */
+    private fun startForegroundCompat(notification: Notification): Boolean {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         } else {
             0
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        return try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Not allowed to run in the foreground", e)
+            false
+        }
     }
 
     private fun notificationFor(session: BleSession): Notification {
@@ -183,7 +201,23 @@ class BluechatService : Service() {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     companion object {
+        private const val TAG = "BluechatService"
         private const val CHANNEL_ID = "bluechat_session"
+
+        /**
+         * Whether the system will let this service enter the foreground. From Android 14 the
+         * `connectedDevice` type needs one of the Bluetooth runtime permissions (the
+         * documented list also has network and USB permissions this app never asks for).
+         * Below 14 there is no such check.
+         */
+        fun canRunInForeground(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+            return listOf(
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+            ).any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+        }
         private const val NOTIFICATION_ID = 1
         const val ACTION_STOP_SESSION = "com.bluechat.action.STOP_SESSION"
     }
