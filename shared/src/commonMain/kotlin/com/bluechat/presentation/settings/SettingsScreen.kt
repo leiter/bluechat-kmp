@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -28,6 +29,7 @@ fun SettingsScreen(
     state: SettingsUiState,
     onDisplayNameChanged: (String) -> Unit,
     onThemeChanged: (ThemePreference) -> Unit,
+    onDemoModeChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -89,6 +91,54 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            if (state.demoModeAvailable) {
+                Spacer(Modifier.height(24.dp))
+                DemoModeSection(state, onDemoModeChanged)
+            }
         }
+    }
+}
+
+/** Debug builds only. */
+@Composable
+private fun DemoModeSection(state: SettingsUiState, onDemoModeChanged: (Boolean) -> Unit) {
+    Text(
+        text = "Developer",
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onDemoModeChanged(!state.demoModeEnabled) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Demo mode")
+            Text(
+                text = "Simulated Bluetooth with a scripted \"Demo Contact\", for simulators and " +
+                    "emulators. Send it \"long\" or \"later\" to test long messages and notifications.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(
+            checked = state.demoModeEnabled,
+            onCheckedChange = onDemoModeChanged,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+    val status = when {
+        state.demoModeEnabled != state.demoModeActive -> "Restart the app to apply."
+        state.demoModeActive -> "Demo mode is on: no real Bluetooth is used."
+        else -> null
+    }
+    if (status != null) {
+        Text(
+            text = status,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }

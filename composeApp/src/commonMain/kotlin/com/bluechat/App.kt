@@ -234,6 +234,7 @@ fun App() {
                     state = settingsState,
                     onDisplayNameChanged = settingsViewModel::updateDisplayName,
                     onThemeChanged = settingsViewModel::updateThemePreference,
+                    onDemoModeChanged = settingsViewModel::setDemoMode,
                     onBack = { navController.popBackStack() },
                 )
             }

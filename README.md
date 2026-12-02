@@ -105,6 +105,20 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug 
 Bluetooth. Start **Server Mode** on one phone, then use **New chat** on the other to scan and
 connect.
 
+**Demo mode** (debug builds only) runs the app on a simulated Bluetooth link with a scripted
+"Demo Contact", so it can be used in a simulator or emulator. Switch it on in **Settings →
+Developer → Demo mode** and restart the app. On the iOS simulator you can also start it
+directly: `xcrun simctl launch booted com.bluechat.ios -demo_mode YES`. Then:
+
+- **New chat** lists Demo Contact; connect and write to it. It reads (read receipt) and answers.
+- **Server Mode**: Demo Contact joins your server after two seconds and says hello.
+- A message containing **"long"** gets a reply spread over many frames.
+- A message containing **"later"** is answered after ten seconds: leave the chat or background
+  the app to see the notification, and tap it to open the chat.
+
+Everything except the Bluetooth link is the real app, including the database: demo
+conversations stay in it until you delete them. Demo mode proves nothing about the radio.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |

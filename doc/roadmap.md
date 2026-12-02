@@ -280,7 +280,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 125 tests, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 132 tests, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -295,6 +295,11 @@ This is what makes the app *feel* like a chat app rather than a demo.
   thread: most of what was otherwise checkable only on two phones. Not covered: the radio,
   the OS Bluetooth stacks, MTU negotiation, scanning and auto-reconnect (see the header of
   `SimulatedBle.kt`).
+  **Demo mode (2026-12-02, branch `demo-mode`):** the same simulated link, wired into the app
+  in debug builds with a scripted "Demo Contact" (`shared/.../demo/`), so screens,
+  notifications and notification taps can be clicked through in a simulator or emulator. See
+  the README. Covered by `DemoContactTest`; launched on the iOS simulator, not yet clicked
+  through end to end.
   Still missing: `ServerViewModel` and `BroadcastChatViewModel` on their own, and anything
   that opens a real Room database. **Seeded database fixtures** are parked (see Deferred).
   What remains of the old migration-test item is a release gate, not a test: a genuine chain

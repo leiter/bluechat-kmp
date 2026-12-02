@@ -24,6 +24,10 @@ protocol, GATT, schema). Its Part 2 is history.
   so run it in the background.
 - BLE behaviour can only be verified on two physical devices. Compiling and passing unit
   tests does not prove that a BLE change works, so say so instead of claiming it does.
+- **Demo mode** (debug builds, Settings → Developer, or `-demo_mode YES` on the iOS
+  simulator) swaps only the two Bluetooth bindings for the simulated link and a scripted
+  contact (`shared/.../demo/`). Use it to click through UI and notification flows in a
+  simulator. Like the e2e tests, it does not verify anything about the radio.
 
 ## Platform completeness
 

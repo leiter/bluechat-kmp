@@ -15,6 +15,7 @@ import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.BlePeripheralServer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -59,6 +60,12 @@ class SimulatedAir(
     val frameSize: Int = 20,
     /** Virtual time between two frames on the air. */
     val frameIntervalMillis: Long = 1,
+    /**
+     * How often a client's scan re-reports who is advertising while someone holds the scan,
+     * so presence ("nearby") stays fresh. 0 reports once per hold, which is what tests want:
+     * an endless refresh loop would never let `advanceUntilIdle()` return.
+     */
+    val scanRefreshMillis: Long = 0,
 ) {
     internal val advertising = mutableMapOf<String, SimulatedPeripheralServer>()
 
@@ -275,11 +282,29 @@ class SimulatedCentral(
         }
     }
 
-    // Scanning just lists whoever is advertising; holds are not modelled.
-    override fun startScan() = refreshScan()
-    override fun stopScan() {}
+    // Scanning lists whoever is advertising, for as long as at least one holder wants it.
+    private val scanHolders = mutableSetOf<String>()
+    private var scanRefreshJob: Job? = null
+
+    override fun startScan() = setScanHold(SCAN_HOLDER_PICKER, true)
+    override fun stopScan() = setScanHold(SCAN_HOLDER_PICKER, false)
+
     override fun setScanHold(holder: String, active: Boolean) {
-        if (active) refreshScan()
+        if (active) scanHolders += holder else scanHolders -= holder
+        if (scanHolders.isEmpty()) {
+            scanRefreshJob?.cancel()
+            scanRefreshJob = null
+            return
+        }
+        refreshScan()
+        if (air.scanRefreshMillis > 0 && scanRefreshJob?.isActive != true) {
+            scanRefreshJob = scope.launch {
+                while (true) {
+                    delay(air.scanRefreshMillis)
+                    refreshScan()
+                }
+            }
+        }
     }
 
     private fun refreshScan() {
@@ -295,4 +320,8 @@ class SimulatedCentral(
 
     override fun enableAutoReconnect(enabled: Boolean) {}
     override fun release() {}
+
+    private companion object {
+        const val SCAN_HOLDER_PICKER = "picker"
+    }
 }
