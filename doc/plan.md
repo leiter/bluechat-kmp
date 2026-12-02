@@ -297,7 +297,7 @@ Automated:
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 132 tests, incl. e2e over a simulated link
+./gradlew :shared:testDebugUnitTest                 # 133 tests, incl. e2e over a simulated link
 ./gradlew :shared:compileKotlinIosSimulatorArm64
 ```
 

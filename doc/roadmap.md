@@ -290,7 +290,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 132 tests, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 133 tests, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -311,9 +311,10 @@ This is what makes the app *feel* like a chat app rather than a demo.
   the README. Covered by `DemoContactTest`, and on iOS by the XCUITest suite
   `iosApp/iosAppUITests` (5 flows, passing on the iPhone 17 Pro and iPad Pro 11 simulators,
   2026-12-02). Android has no UI tests yet.
-  Found by the UI tests, open: Server Mode lists every client as "Unknown Device" (the core
-  takes names from the transport, never from the client's `Profile`; on iOS a central has
-  no name at all), and a server chat's "Disconnect" button only leaves the screen.
+  Found by the UI tests and fixed the same day: Server Mode listed every client as "Unknown
+  Device" (the core took names only from the transport, and on iOS a central has none; it
+  now uses the name from the client's `Profile`), and the server chats' "Disconnect" button
+  only left the screen (now "Back").
   Still missing: `ServerViewModel` and `BroadcastChatViewModel` on their own, and anything
   that opens a real Room database. **Seeded database fixtures** are parked (see Deferred).
   What remains of the old migration-test item is a release gate, not a test: a genuine chain

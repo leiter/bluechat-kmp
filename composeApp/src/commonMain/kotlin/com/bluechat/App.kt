@@ -148,7 +148,7 @@ fun App() {
                 ChatScreen(
                     state = state,
                     onSendMessage = viewModel::sendMessage,
-                    onDisconnect = {
+                    onLeave = {
                         viewModel.disconnect()
                         navController.popBackStack()
                     },
@@ -189,10 +189,9 @@ fun App() {
                 ChatScreen(
                     state = state,
                     onSendMessage = viewModel::sendMessage,
-                    onDisconnect = {
-                        viewModel.disconnect()
-                        navController.popBackStack()
-                    },
+                    // The server's chats: leaving keeps the clients connected.
+                    onLeave = { navController.popBackStack() },
+                    leaveLabel = "Back",
                 )
             }
 
@@ -203,10 +202,9 @@ fun App() {
                 ChatScreen(
                     state = state,
                     onSendMessage = viewModel::sendMessage,
-                    onDisconnect = {
-                        viewModel.disconnect()
-                        navController.popBackStack()
-                    },
+                    // The server's chats: leaving keeps the clients connected.
+                    onLeave = { navController.popBackStack() },
+                    leaveLabel = "Back",
                 )
             }
 

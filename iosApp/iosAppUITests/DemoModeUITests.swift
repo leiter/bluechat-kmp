@@ -75,7 +75,7 @@ final class DemoModeUITests: XCTestCase {
         expectText("You said: \"\(text)\"", timeout: replyTimeout)
 
         // Leave the server stopped for the next test.
-        leave(via: "Disconnect", to: serverScreen)
+        leave(via: "Back", to: serverScreen)
         serverScreen.tap()
     }
 
@@ -83,7 +83,7 @@ final class DemoModeUITests: XCTestCase {
     /// (the app is in the foreground), and tapping it opens the chat.
     ///
     /// Uses the server role: leaving a client chat means "Disconnect", which would drop the
-    /// link before the answer comes. Leaving a server chat keeps the client connected.
+    /// link before the answer comes. Leaving a server chat ("Back") keeps the client connected.
     func testNotificationInForegroundOpensChat() throws {
         app.buttons["Server Mode"].tap()
         tapIfExists(app.buttons["Start Server"])
@@ -95,8 +95,8 @@ final class DemoModeUITests: XCTestCase {
         send(text)
 
         // Back to the list: notifications are suppressed only while that chat is on screen.
-        // In a server chat "Disconnect" only leaves the screen; the client stays connected.
-        leave(via: "Disconnect", to: serverScreen)
+        // Leaving a server chat keeps the client connected.
+        leave(via: "Back", to: serverScreen)
         leave(via: "Back", to: chatList)
 
         let banner = notificationBanner(containing: text)
@@ -106,7 +106,9 @@ final class DemoModeUITests: XCTestCase {
         expectText("Sorry for the wait. You asked me to answer later: \"\(text)\"", timeout: 5)
         XCTAssertTrue(app.buttons["Send"].exists, "the notification did not open the chat")
 
-        leave(via: "Disconnect", to: chatList)
+        // The tap opens whichever chat owns the conversation: a server chat ("Back") or a
+        // client chat ("Disconnect").
+        leave(via: app.buttons["Back"].exists ? "Back" : "Disconnect", to: chatList)
         app.buttons["Server Mode"].firstMatch.tap()
         XCTAssertTrue(serverScreen.waitForExistence(timeout: 5))
         serverScreen.tap()
@@ -150,10 +152,9 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(connected.waitForExistence(timeout: 10))
     }
 
-    /// The row in Server Mode's client list. Matched on the transport id, because the list
-    /// does not show the client's display name yet.
+    /// The row in Server Mode's client list, under the name the client announced.
     private func connectedDemoClient() -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "DEMO-CONTACT")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Demo Contact")).firstMatch
     }
 
     private func send(_ text: String) {

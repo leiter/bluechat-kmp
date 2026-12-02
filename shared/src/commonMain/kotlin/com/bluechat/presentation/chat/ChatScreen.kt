@@ -47,8 +47,13 @@ import com.bluechat.util.isSameDay
 fun ChatScreen(
     state: ChatUiState,
     onSendMessage: (String) -> Unit,
-    onDisconnect: () -> Unit,
+    onLeave: () -> Unit,
     onTextChanged: (String) -> Unit = {},
+    /**
+     * The top-left button. "Disconnect" where leaving drops the link (a client chat); "Back"
+     * where it does not (the server's chats, whose clients stay connected).
+     */
+    leaveLabel: String = "Disconnect",
     modifier: Modifier = Modifier,
 ) {
     var messageText by rememberSaveable { mutableStateOf("") }
@@ -85,8 +90,8 @@ fun ChatScreen(
                     }
                 },
                 navigationIcon = {
-                    TextButton(onClick = onDisconnect) {
-                        Text("Disconnect")
+                    TextButton(onClick = onLeave) {
+                        Text(leaveLabel)
                     }
                 },
             )

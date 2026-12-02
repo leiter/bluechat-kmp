@@ -120,8 +120,4 @@ class ServerChatViewModel(
             chatRepository.markMessageAsRead(message.id, Clock.System.now().toEpochMilliseconds())
         }
     }
-
-    fun disconnect() {
-        // Server doesn't disconnect individual clients; just navigate back
-    }
 }

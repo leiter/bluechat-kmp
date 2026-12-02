@@ -60,8 +60,6 @@ class BroadcastChatViewModel(
         }
     }
 
-    fun disconnect() { /* Navigate back */ }
-
     companion object {
         const val BROADCAST_DEVICE_ID = IncomingMessageCoordinator.BROADCAST_DEVICE_ID
     }

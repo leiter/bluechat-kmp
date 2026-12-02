@@ -96,6 +96,24 @@ class PeripheralServerCoreTest {
     // --- Client list ---------------------------------------------------------------------------
 
     @Test
+    fun `a client is listed under the name its profile announces, not the transport name`() = runCore { s ->
+        s.core.clientConnected("alice", alice, name = "Pixel")
+        s.core.frameReceived("bob", bob, clientFrames("hi").first())
+        advanceUntilIdle()
+        assertEquals(listOf("Pixel", null), s.core.connectedClients.value.map { it.name })
+
+        listOf("alice" to "Alice", "bob" to "Bob").forEach { (id, name) ->
+            val profile = Envelope.Profile(senderId = "peer-$id", displayName = name)
+            val handle = if (id == "alice") alice else bob
+            clientCodec.encode(profile, maxFrameSize = 20).forEach { s.core.frameReceived(id, handle, it) }
+        }
+        advanceUntilIdle()
+
+        assertEquals(listOf("Alice", "Bob"), s.core.connectedClients.value.map { it.name })
+        assertEquals(2, s.received.filterIsInstance<PeerMessage.Profile>().size, "profiles still reach the app")
+    }
+
+    @Test
     fun `clients appear once however they are first seen, and leave`() = runCore { s ->
         s.core.clientConnected("alice", alice, name = "Pixel")
         s.core.clientSubscribed("alice", alice)

@@ -65,7 +65,15 @@ internal class PeripheralServerCore<C : Any>(
         suspend fun send(client: C, frame: ByteArray)
     }
 
-    private class Client<C>(val handle: C, val name: String?)
+    /**
+     * [transportName] is whatever the platform knows (Android: the adapter name; iOS: nothing).
+     * [profileName] is what the client announced in its `Profile`, and wins: it is the name
+     * the user chose, and the one the rest of the app shows.
+     */
+    private class Client<C>(val handle: C, val transportName: String?) {
+        var profileName: String? = null
+        val name: String? get() = profileName ?: transportName
+    }
 
     private val clients = linkedMapOf<String, Client<C>>()
 
@@ -121,6 +129,7 @@ internal class PeripheralServerCore<C : Any>(
     fun frameReceived(id: String, handle: C, frame: ByteArray, name: String? = null) = onConfined {
         add(id, handle, name)
         val envelope = codec.decode(id, frame, Clock.System.now().toEpochMilliseconds()) ?: return@onConfined
+        if (envelope is Envelope.Profile) nameClient(id, envelope.displayName)
         _incomingMessages.tryEmit(envelope.toPeerMessage(id))
     }
 
@@ -203,6 +212,14 @@ internal class PeripheralServerCore<C : Any>(
     private fun add(id: String, handle: C, name: String?) {
         if (id in clients) return
         clients[id] = Client(handle, name)
+        publish()
+    }
+
+    private fun nameClient(id: String, displayName: String) {
+        val client = clients[id] ?: return
+        val name = displayName.takeIf { it.isNotBlank() }
+        if (client.profileName == name) return
+        client.profileName = name
         publish()
     }
 
