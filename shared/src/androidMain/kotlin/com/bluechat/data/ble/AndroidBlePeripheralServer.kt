@@ -21,9 +21,6 @@ import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.os.ParcelUuid
 import android.util.Log
-import com.bluechat.data.protocol.Envelope
-import com.bluechat.data.protocol.ProtocolCodec
-import com.bluechat.data.protocol.toPeerMessage
 import com.bluechat.domain.model.ConnectedClient
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.ServerState
@@ -31,31 +28,34 @@ import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BlePeripheralServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.time.Clock
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * GATT server on Android's `BluetoothGattServer` + `BluetoothLeAdvertiser`.
+ *
+ * Only the Bluetooth calls live here. Client tracking, decoding, profile announcements and
+ * sending are [PeripheralServerCore], shared with iOS and covered by tests. Android delivers
+ * GATT callbacks on binder threads, so the core is confined to a serial background dispatcher.
+ */
 @SuppressLint("MissingPermission")
+@OptIn(ExperimentalCoroutinesApi::class)
 class AndroidBlePeripheralServer(
     private val context: Context,
-    appPreferencesParam: AppPreferences,
+    appPreferences: AppPreferences,
 ) : BlePeripheralServer {
 
     companion object {
         private const val TAG = "BlePeripheralServer"
-        private const val DEFAULT_DISPLAY_NAME = "Bluechat"
         private const val DEFAULT_ATT_MTU = 23
         private const val ATT_HEADER_SIZE = 3
         private const val FRAME_PACING_MILLIS = 8L
@@ -64,11 +64,6 @@ class AndroidBlePeripheralServer(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    // Written from a background coroutine, read when advertising starts: must be @Volatile
-    // or the starting thread can observe a stale name.
-    @Volatile
-    private var currentDisplayName: String = DEFAULT_DISPLAY_NAME
 
     /**
      * Whether the last advertising attempt had to drop the device name to fit.
@@ -81,20 +76,12 @@ class AndroidBlePeripheralServer(
     @Volatile
     private var advertiseWithoutDeviceName: Boolean = false
 
-    init {
-        appPreferencesParam.displayName
-            .onEach { currentDisplayName = it }
-            .launchIn(scope)
-    }
-
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val bluetoothAdapter = bluetoothManager.adapter
     private var advertiser: BluetoothLeAdvertiser? = null
+
+    @Volatile
     private var gattServer: BluetoothGattServer? = null
-
-    private val connectedDevices = mutableListOf<BluetoothDevice>()
-
-    private val appPreferences: AppPreferences = appPreferencesParam
 
     private val _lastError = MutableStateFlow<String?>(null)
     override val lastError: StateFlow<String?> = _lastError.asStateFlow()
@@ -102,23 +89,39 @@ class AndroidBlePeripheralServer(
     private val _serverState = MutableStateFlow(ServerState.Idle)
     override val serverState: StateFlow<ServerState> = _serverState.asStateFlow()
 
-    private val _connectedClients = MutableStateFlow<List<ConnectedClient>>(emptyList())
-    override val connectedClients: StateFlow<List<ConnectedClient>> = _connectedClients.asStateFlow()
-
-    private val _incomingMessages = MutableSharedFlow<PeerMessage>(extraBufferCapacity = 64)
-    override val incomingMessages: Flow<PeerMessage> = _incomingMessages.asSharedFlow()
-
-    private val codec = ProtocolCodec(nextMessageId = { nextMessageId++ })
-    private var nextMessageId: Int = 0
-
     /**
      * Negotiated ATT MTU per connected client. Android reports it through [onMtuChanged] only
-     * when the central asks for a change, so absence means the 23-byte default.
+     * when the central asks for a change, so absence means the 23-byte default. Written on
+     * binder threads, read on the core's dispatcher.
      */
-    private val clientMtu = mutableMapOf<String, Int>()
+    private val clientMtu = ConcurrentHashMap<String, Int>()
 
-    private fun maxFrameSizeFor(address: String): Int =
-        (clientMtu[address] ?: DEFAULT_ATT_MTU) - ATT_HEADER_SIZE
+    private val core = PeripheralServerCore(
+        preferences = appPreferences,
+        transport = object : PeripheralServerCore.Transport<BluetoothDevice> {
+            override fun maxFrameSize(client: BluetoothDevice): Int =
+                (clientMtu[client.address] ?: DEFAULT_ATT_MTU) - ATT_HEADER_SIZE
+
+            /**
+             * One notification, then a short pause: back-to-back notifications can outrun the
+             * stack's buffers, and a multi-frame message then loses frames mid-way.
+             */
+            override suspend fun send(client: BluetoothDevice, frame: ByteArray) {
+                val server = gattServer ?: error("The GATT server is not running")
+                val characteristic = server.getService(serviceUuid)?.getCharacteristic(messageCharUuid)
+                    ?: error("The chat service is not published")
+                characteristic.setValue(frame)
+                server.notifyCharacteristicChanged(client, characteristic, false)
+                delay(FRAME_PACING_MILLIS)
+            }
+        },
+        confined = Dispatchers.Default.limitedParallelism(1),
+        scope = scope,
+        reportError = { _lastError.value = it },
+    )
+
+    override val connectedClients: StateFlow<List<ConnectedClient>> = core.connectedClients
+    override val incomingMessages: Flow<PeerMessage> = core.incomingMessages
 
     private fun kotlinUuidToJava(uuid: kotlin.uuid.Uuid): UUID =
         UUID.fromString(uuid.toString())
@@ -133,20 +136,15 @@ class AndroidBlePeripheralServer(
             Log.i(TAG, "onConnectionStateChange device=${device.address} status=$status newState=$newState")
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 if (newState == BluetoothGatt.STATE_CONNECTED) {
-                    connectedDevices.add(device)
-                    updateConnectedClients()
+                    core.clientConnected(device.address, device, device.name)
                 } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
-                    connectedDevices.remove(device)
                     clientMtu.remove(device.address)
-                    codec.forget(device.address)
-                    updateConnectedClients()
+                    core.clientGone(device.address)
                 }
             } else {
                 Log.e(TAG, "Connection state change error: $status")
-                connectedDevices.remove(device)
                 clientMtu.remove(device.address)
-                codec.forget(device.address)
-                updateConnectedClients()
+                core.clientGone(device.address)
             }
         }
 
@@ -182,14 +180,7 @@ class AndroidBlePeripheralServer(
             Log.i(TAG, "onCharacteristicWriteRequest ${characteristic.uuid}")
             if (characteristic.uuid == messageCharUuid) {
                 // One write is one frame; a message may span several.
-                val envelope = codec.decode(
-                    device.address,
-                    value,
-                    Clock.System.now().toEpochMilliseconds(),
-                )
-                if (envelope != null) {
-                    _incomingMessages.tryEmit(envelope.toPeerMessage(device.address))
-                }
+                core.frameReceived(device.address, device, value, device.name)
             }
             if (responseNeeded) {
                 gattServer?.sendResponse(
@@ -222,7 +213,7 @@ class AndroidBlePeripheralServer(
                     value.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)
 
             if (isCccd && enablesNotifications) {
-                scope.launch { announceProfileTo(device) }
+                core.clientSubscribed(device.address, device, device.name)
             }
         }
     }
@@ -259,17 +250,6 @@ class AndroidBlePeripheralServer(
             Log.e(TAG, "Advertising failed: $errorCode - $reason")
             _lastError.value = reason
             _serverState.value = ServerState.Error
-        }
-    }
-
-    private fun updateConnectedClients() {
-        _connectedClients.update {
-            connectedDevices.map { device ->
-                ConnectedClient(
-                    identifier = device.address,
-                    name = device.name,
-                )
-            }
         }
     }
 
@@ -370,68 +350,19 @@ class AndroidBlePeripheralServer(
         advertiser?.stopAdvertising(advertiseCallback)
         gattServer?.close()
         gattServer = null
-        connectedDevices.clear()
-        updateConnectedClients()
+        clientMtu.clear()
+        core.allClientsGone()
         _serverState.value = ServerState.Idle
         // Nothing to restore: the adapter name is no longer touched (B4, defect #7).
     }
 
-    override suspend fun sendToAll(messageId: String, body: String) {
-        for (device in connectedDevices.toList()) {
-            sendEnvelope(device, textEnvelope(messageId, body))
-        }
-    }
+    override suspend fun sendToAll(messageId: String, body: String) = core.sendToAll(messageId, body)
 
-    override suspend fun sendTo(transportId: String, messageId: String, body: String) {
-        val device = connectedDevices.find { it.address == transportId }
-            ?: error("Client $transportId is not connected")
-        sendEnvelope(device, textEnvelope(messageId, body))
-    }
+    override suspend fun sendTo(transportId: String, messageId: String, body: String) =
+        core.sendTo(transportId, messageId, body)
 
-    override suspend fun sendReadReceipt(transportId: String, messageId: String) {
-        val device = connectedDevices.find { it.address == transportId } ?: return
-        sendEnvelope(
-            device,
-            Envelope.ReadReceipt(senderId = appPreferences.localPeerId, messageId = messageId),
-        )
-    }
-
-    private fun textEnvelope(messageId: String, body: String) = Envelope.Text(
-        senderId = appPreferences.localPeerId,
-        messageId = messageId,
-        sentAt = Clock.System.now().toEpochMilliseconds(),
-        body = body,
-    )
-
-    private suspend fun announceProfileTo(device: BluetoothDevice) {
-        sendEnvelope(
-            device,
-            Envelope.Profile(
-                senderId = appPreferences.localPeerId,
-                displayName = currentDisplayName,
-            ),
-        )
-    }
-
-    /**
-     * Notifies [device] with an envelope, split into frames that fit that client's negotiated
-     * MTU. Each notification must be sent on its own; a payload longer than the MTU allows is
-     * silently truncated by the stack, which is what used to cap messages at 20 bytes.
-     */
-    private suspend fun sendEnvelope(device: BluetoothDevice, envelope: Envelope) {
-        val server = gattServer ?: return
-        val service = server.getService(serviceUuid) ?: return
-        val characteristic = service.getCharacteristic(messageCharUuid) ?: return
-
-        val frames = codec.encode(envelope, maxFrameSizeFor(device.address))
-        for (frame in frames) {
-            characteristic.setValue(frame)
-            server.notifyCharacteristicChanged(device, characteristic, false)
-            // Back-to-back notifications can outrun the stack's buffers; a short pause is
-            // enough to keep a multi-frame message from being dropped mid-way.
-            if (frames.size > 1) delay(FRAME_PACING_MILLIS)
-        }
-    }
+    override suspend fun sendReadReceipt(transportId: String, messageId: String) =
+        core.sendReadReceipt(transportId, messageId)
 
     override fun release() {
         stopAdvertising()

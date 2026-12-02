@@ -118,9 +118,12 @@ bluechat-kmp/
 ┌──────────────────────────────▼────────────────────────────────────────┐
 │ Data                                                                  │
 │  commonMain: KableCentralController · protocol/ · Room ChatDatabase · │
-│              repository impls                                         │
+│              repository impls · PeripheralServerCore (server logic) · │
+│              inboundMessages (client frame decoding)                  │
 │  androidMain: AndroidBlePeripheralServer (BluetoothGattServer)        │
 │  iosMain:     IosBlePeripheralServer (CBPeripheralManager)            │
+│  The two platform servers only make Bluetooth calls; all their logic  │
+│  is in PeripheralServerCore, which the e2e tests run as well.         │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -177,14 +180,14 @@ conversation can only be answered through the role that owns the connection.
 | Concern | Android | iOS |
 |---|---|---|
 | Koin init | `BluechatApp.onCreate()` with `androidContext()` | `KoinInit.initKoin()` |
-| DB builder | `Room.databaseBuilder(context, name)` via `AndroidModule` | `Room.databaseBuilder(name)` via `IosModule` |
-| Permissions | Runtime request in `MainActivity`. API 31+ `BLUETOOTH_SCAN/CONNECT/ADVERTISE`, ≤ 30 legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` + location, `POST_NOTIFICATIONS` | `Info.plist` usage strings. No BLE background modes yet (F2) |
+| DB builder | `Room.databaseBuilder(context, name)` via `AndroidModule` | `Room.databaseBuilder(name)` via `IosModule`, file in `Library/Application Support` |
+| Permissions | Runtime request in `MainActivity`. API 31+ `BLUETOOTH_SCAN/CONNECT/ADVERTISE`, ≤ 30 legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` + location, `POST_NOTIFICATIONS` | `Info.plist` usage strings |
 | Transport id | MAC address | CoreBluetooth UUID |
-| Peripheral server | `BluetoothGattServer` + `BluetoothLeAdvertiser` | `CBPeripheralManager` (not device-verified) |
+| Peripheral server | `BluetoothGattServer` + `BluetoothLeAdvertiser`; frames paced 8 ms apart | `CBPeripheralManager`; waits for "ready to update" when the transmit queue is full (not device-verified). Both delegate everything but Bluetooth calls to the common `PeripheralServerCore` |
 | MTU | `requestMtu(517)` | Negotiated by CoreBluetooth |
-| Background | `BluechatService` foreground service | none yet |
+| Background | `BluechatService` foreground service | `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral`; no state restoration (F2) |
 | Preferences | `SharedPreferences` (`bluechat_prefs`) | `NSUserDefaults` |
-| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation (tag = conversation id), tap opens the chat | `IosMessageNotifier`: grouped by `threadIdentifier`; asks for permission at start; tap does not open the chat yet |
+| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation (tag = conversation id), tap opens the chat | `IosMessageNotifier`: grouped by `threadIdentifier`; asks for permission at start; shown in the foreground too; tap opens the chat (`UNUserNotificationCenterDelegate`) |
 
 ## Wire protocol
 
@@ -288,9 +291,13 @@ Automated:
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 88 tests
+./gradlew :shared:testDebugUnitTest                 # 125 tests, incl. e2e over a simulated link
 ./gradlew :shared:compileKotlinIosSimulatorArm64
 ```
+
+`commonTest/.../e2e/TwoPhoneConversationTest` runs complete app stacks against each other over
+`testing/SimulatedBle.kt`, so most of the list below is covered without phones. It cannot
+cover the radio itself, the OS Bluetooth stacks, MTU negotiation or auto-reconnect.
 
 On devices (two phones; there's no BLE in emulators). The procedure and the last results
 are in `device-test-findings.md`:

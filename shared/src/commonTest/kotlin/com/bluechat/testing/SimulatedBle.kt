@@ -1,10 +1,10 @@
 package com.bluechat.testing
 
 import com.bluechat.data.ble.InboundConnection
+import com.bluechat.data.ble.PeripheralServerCore
 import com.bluechat.data.ble.inboundMessages
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
-import com.bluechat.data.protocol.toPeerMessage
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectedClient
 import com.bluechat.domain.model.ConnectionState
@@ -13,13 +13,13 @@ import com.bluechat.domain.model.ServerState
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.BlePeripheralServer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,9 +32,9 @@ import kotlin.time.Clock
  * against each other without a radio.
  *
  * What is real: everything above the transport (coordinator, repositories, ViewModels), the
- * wire format (ProtocolCodec: JSON envelopes split into frames and reassembled), and the
- * client's frame-to-message path, which goes through the same `inboundMessages` helper as
- * KableCentralController.
+ * wire format (ProtocolCodec: JSON envelopes split into frames and reassembled), the server's
+ * logic (the same `PeripheralServerCore` as the Android and iOS servers), and the client's
+ * frame-to-message path (the same `inboundMessages` helper as KableCentralController).
  *
  * What is simulated, and so NOT covered by these tests:
  *  - the radio and the OS Bluetooth stacks (kable, CoreBluetooth, Android's GATT server);
@@ -66,28 +66,47 @@ class SimulatedAir(
         internal set
 }
 
+/**
+ * The server role. All of its logic is the production [PeripheralServerCore]; only the
+ * "radio" ([PeripheralServerCore.Transport]) is simulated.
+ *
+ * @param scope where the core runs. Not `backgroundScope`; see [SimulatedDevice].
+ */
 class SimulatedPeripheralServer(
     private val air: SimulatedAir,
     val address: String,
-    private val prefs: AppPreferences,
+    prefs: AppPreferences,
+    scope: CoroutineScope,
 ) : BlePeripheralServer {
 
     private val _serverState = MutableStateFlow(ServerState.Idle)
     override val serverState: StateFlow<ServerState> = _serverState.asStateFlow()
 
-    private val _connectedClients = MutableStateFlow<List<ConnectedClient>>(emptyList())
-    override val connectedClients: StateFlow<List<ConnectedClient>> = _connectedClients.asStateFlow()
-
-    // Same shape as the real servers: hot, with a buffer, emitted with tryEmit.
-    private val _incomingMessages = MutableSharedFlow<PeerMessage>(extraBufferCapacity = 64)
-    override val incomingMessages: Flow<PeerMessage> = _incomingMessages.asSharedFlow()
-
     private val _lastError = MutableStateFlow<String?>(null)
     override val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-    private var nextMessageId = 0
-    private val codec = ProtocolCodec(nextMessageId = { nextMessageId++ })
-    private val clients = linkedMapOf<String, SimulatedCentral>()
+    private val core = PeripheralServerCore(
+        preferences = prefs,
+        transport = object : PeripheralServerCore.Transport<SimulatedCentral> {
+            override fun maxFrameSize(client: SimulatedCentral) = air.frameSize
+
+            override suspend fun send(client: SimulatedCentral, frame: ByteArray) {
+                air.framesCarried++
+                client.onNotification(frame)
+                delay(air.frameIntervalMillis)
+            }
+        },
+        // Tests run on one thread, so the scope's own dispatcher is a valid confinement.
+        confined = requireNotNull(scope.coroutineContext[CoroutineDispatcher]),
+        scope = scope,
+        reportError = { _lastError.value = it },
+    )
+
+    override val connectedClients: StateFlow<List<ConnectedClient>> = core.connectedClients
+    override val incomingMessages: Flow<PeerMessage> = core.incomingMessages
+
+    /** Clients currently linked, so stopping the server can tell them. */
+    private val linked = mutableMapOf<String, SimulatedCentral>()
 
     override fun startAdvertising() {
         air.advertising[address] = this
@@ -96,73 +115,40 @@ class SimulatedPeripheralServer(
 
     override fun stopAdvertising() {
         air.advertising.remove(address)
-        clients.values.toList().forEach { it.onLinkLost() }
-        clients.keys.forEach(codec::forget)
-        clients.clear()
-        publishClients()
+        linked.values.toList().forEach { it.onLinkLost() }
+        linked.clear()
+        core.allClientsGone()
         _serverState.value = ServerState.Idle
     }
 
     internal fun accept(central: SimulatedCentral) {
-        clients[central.address] = central
-        publishClients()
+        linked[central.address] = central
+        core.clientConnected(central.address, central)
     }
 
-    /** The client enabled notifications: announce who we are, as the real servers do. */
-    internal suspend fun onSubscribed(central: SimulatedCentral) {
-        if (central.address !in clients) return
-        sendEnvelope(
-            central,
-            Envelope.Profile(senderId = prefs.localPeerId, displayName = prefs.displayName.first()),
-        )
+    /** The client enabled notifications (the CCCD write). */
+    internal fun onSubscribed(central: SimulatedCentral) {
+        core.clientSubscribed(central.address, central)
     }
 
     /** One write from a client. One write is one frame. */
-    internal fun onWrite(fromAddress: String, frame: ByteArray) {
+    internal fun onWrite(from: SimulatedCentral, frame: ByteArray) {
         air.framesCarried++
-        val envelope = codec.decode(fromAddress, frame, Clock.System.now().toEpochMilliseconds()) ?: return
-        _incomingMessages.tryEmit(envelope.toPeerMessage(fromAddress))
+        core.frameReceived(from.address, from, frame)
     }
 
     internal fun onClientGone(address: String) {
-        if (clients.remove(address) == null) return
-        codec.forget(address)
-        publishClients()
+        linked.remove(address)
+        core.clientGone(address)
     }
 
-    override suspend fun sendToAll(messageId: String, body: String) {
-        val envelope = textEnvelope(messageId, body)
-        clients.values.toList().forEach { sendEnvelope(it, envelope) }
-    }
+    override suspend fun sendToAll(messageId: String, body: String) = core.sendToAll(messageId, body)
 
-    override suspend fun sendTo(transportId: String, messageId: String, body: String) {
-        val central = clients[transportId] ?: error("Client $transportId is not connected")
-        sendEnvelope(central, textEnvelope(messageId, body))
-    }
+    override suspend fun sendTo(transportId: String, messageId: String, body: String) =
+        core.sendTo(transportId, messageId, body)
 
-    override suspend fun sendReadReceipt(transportId: String, messageId: String) {
-        val central = clients[transportId] ?: return
-        sendEnvelope(central, Envelope.ReadReceipt(senderId = prefs.localPeerId, messageId = messageId))
-    }
-
-    private fun textEnvelope(messageId: String, body: String) = Envelope.Text(
-        senderId = prefs.localPeerId,
-        messageId = messageId,
-        sentAt = Clock.System.now().toEpochMilliseconds(),
-        body = body,
-    )
-
-    private suspend fun sendEnvelope(central: SimulatedCentral, envelope: Envelope) {
-        codec.encode(envelope, air.frameSize).forEach { frame ->
-            air.framesCarried++
-            central.onNotification(frame)
-            delay(air.frameIntervalMillis)
-        }
-    }
-
-    private fun publishClients() {
-        _connectedClients.value = clients.keys.map { ConnectedClient(identifier = it, name = null) }
-    }
+    override suspend fun sendReadReceipt(transportId: String, messageId: String) =
+        core.sendReadReceipt(transportId, messageId)
 
     override fun release() = stopAdvertising()
 }
@@ -279,7 +265,7 @@ class SimulatedCentral(
 
     private suspend fun writeEnvelope(server: SimulatedPeripheralServer, envelope: Envelope) {
         codec.encode(envelope, air.frameSize).forEach { frame ->
-            server.onWrite(address, frame)
+            server.onWrite(this, frame)
             delay(air.frameIntervalMillis)
         }
     }

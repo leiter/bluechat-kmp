@@ -30,7 +30,7 @@ protocol, GATT, schema). Its Part 2 is history.
 | Feature | Android | iOS |
 |---|---|---|
 | Central (scan/connect/chat) | kable — device-verified | kable — compiles, not device-verified |
-| Peripheral / GATT server | `AndroidBlePeripheralServer` (`BluetoothGattServer` + `BluetoothLeAdvertiser`) — device-verified | `IosBlePeripheralServer` (`CBPeripheralManager`) — not device-verified |
+| Peripheral / GATT server | `AndroidBlePeripheralServer` (`BluetoothGattServer` + `BluetoothLeAdvertiser`) — device-verified before the move to `PeripheralServerCore` | `IosBlePeripheralServer` (`CBPeripheralManager`) — not device-verified |
 | MTU negotiation | `MtuNegotiation.android.kt` (`requestMtu(517)`) | `MtuNegotiation.ios.kt` (OS-negotiated) |
 | Background session | `BluechatService` foreground service (`connectedDevice` type) | `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral`; no state restoration, so a terminated app does not relaunch (F2) |
 | Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat | `IosMessageNotifier`: grouped per conversation, shown in the foreground too, tap opens the chat (`UNUserNotificationCenterDelegate`) |
@@ -68,6 +68,11 @@ protocol, GATT, schema). Its Part 2 is history.
   `typing`), split into frames with a 10-byte header (`Frame.kt` documents the layout),
   reassembled by `Reassembler`. Decode UTF-8 only after reassembly. Writes use
   `WriteType.WithResponse`, because the characteristic has no write-without-response.
+- **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,
+  decoding, profile announcements and sending for both servers and the simulated one. The
+  platform servers only translate Bluetooth callbacks into core calls and send one frame
+  (`PeripheralServerCore.Transport`). Put new server behaviour in the core, with a test in
+  `PeripheralServerCoreTest`, not in one platform class.
 - **GATT:** one service, one message characteristic (`BleGattProfile`). Notifications
   require the standard CCCD `0x2902`. The custom descriptor alone is not enough (defect #3).
 - **Conversations** are derived from messages. The `conversations` table holds only

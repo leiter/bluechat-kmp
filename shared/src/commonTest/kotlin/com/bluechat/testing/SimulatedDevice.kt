@@ -46,7 +46,7 @@ class SimulatedDevice(
     val visibility = ConversationVisibility()
 
     val client = SimulatedCentral(air, address, prefs, scope)
-    val server = SimulatedPeripheralServer(air, address, prefs)
+    val server = SimulatedPeripheralServer(air, address, prefs, scope)
 
     init {
         IncomingMessageCoordinator(
