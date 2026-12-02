@@ -279,4 +279,16 @@ class KableCentralControllerTest {
         assertEquals(ConnectionState.Disconnected, s.controller.connectionState.value)
         assertFailsWith<IllegalStateException> { s.controller.send("m1", "nobody there") }
     }
+
+    @Test
+    fun `scan failures are explained in words the user can act on`() = runController { s ->
+        // kable's own messages on iOS, which carry no type to match on.
+        val unauthorized = IllegalStateException("Application isn't authorized to use the Bluetooth low energy role")
+        val unsupported = IllegalStateException("This device doesn't support the Bluetooth low energy central or client role")
+        val other = RuntimeException("Scanning too frequently")
+
+        assertTrue("not allowed" in s.controller.describeScanFailure(unauthorized))
+        assertTrue("does not support" in s.controller.describeScanFailure(unsupported))
+        assertEquals("Scan failed: Scanning too frequently", s.controller.describeScanFailure(other))
+    }
 }
