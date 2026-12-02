@@ -101,7 +101,7 @@ test phones, the current schema becomes v1 and a real migration chain starts. Se
 
 **Test behaviour between two phones:** add a case to `commonTest/.../e2e/TwoPhoneConversationTest`.
 `testing/SimulatedDevice` is a full app stack (real coordinator, repositories and ViewModels over
-in-memory DAOs) and `testing/SimulatedBle` links devices with the real wire format. Give devices a
+in-memory DAOs) and `data/ble/simulated/SimulatedBle` (commonMain) links devices with the real wire format. Give devices a
 scope on the test scheduler, not `backgroundScope`, which `advanceUntilIdle()` does not drain.
 A passing e2e test still does not prove the radio side; say so.
 

@@ -3,7 +3,7 @@ package com.bluechat.e2e
 import com.bluechat.domain.messaging.IncomingMessageCoordinator.Companion.BROADCAST_DEVICE_ID
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.testing.ShownNotification
-import com.bluechat.testing.SimulatedAir
+import com.bluechat.data.ble.simulated.SimulatedAir
 import com.bluechat.testing.SimulatedDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
  * Two complete app stacks talking over [SimulatedAir]: Alice connects as a client to Bob, who
  * runs Server Mode. Everything above the radio is production code -- coordinator,
  * repositories, ViewModels, the wire format -- so these cover what used to be checkable only
- * on two phones. What they cannot cover is listed at the top of `SimulatedBle.kt`.
+ * on two phones. What they cannot cover is listed at the top of `data/ble/simulated/SimulatedBle.kt`.
  *
  * Frames are 20 bytes (the default ATT MTU) unless a test says otherwise, so almost every
  * envelope here spans several frames.

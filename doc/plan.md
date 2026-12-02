@@ -296,7 +296,7 @@ Automated:
 ```
 
 `commonTest/.../e2e/TwoPhoneConversationTest` runs complete app stacks against each other over
-`testing/SimulatedBle.kt`, so most of the list below is covered without phones. It cannot
+`data/ble/simulated/SimulatedBle.kt` (commonMain), so most of the list below is covered without phones. It cannot
 cover the radio itself, the OS Bluetooth stacks, MTU negotiation or auto-reconnect.
 
 On devices (two phones; there's no BLE in emulators). The procedure and the last results

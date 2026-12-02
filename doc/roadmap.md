@@ -288,7 +288,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
   Contacts, Conversations, Device and ServerChat ViewModels. They use hand-written fakes,
   kotlinx-coroutines-test and Turbine.
   **End-to-end over a simulated link (2026-12-02):** `e2e/TwoPhoneConversationTest` runs two
-  or three complete app stacks against each other over `testing/SimulatedBle.kt`, with the
+  or three complete app stacks against each other over `data/ble/simulated/SimulatedBle.kt` (commonMain), with the
   production coordinator, repositories (over in-memory DAOs that mirror the SQL), ViewModels
   and wire format. It covers delivery and identity, long multi-frame messages both ways, read
   receipts, notifications (on-screen, muted, blocked), the outbox, disconnects and the group

@@ -1,5 +1,8 @@
 package com.bluechat.testing
 
+import com.bluechat.data.ble.simulated.SimulatedAir
+import com.bluechat.data.ble.simulated.SimulatedCentral
+import com.bluechat.data.ble.simulated.SimulatedPeripheralServer
 import com.bluechat.data.repository.ChatRepositoryImpl
 import com.bluechat.data.repository.ContactRepositoryImpl
 import com.bluechat.data.repository.MessageQueueRepositoryImpl
@@ -9,6 +12,7 @@ import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.server.BroadcastChatViewModel
 import com.bluechat.presentation.server.ServerChatViewModel
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -46,7 +50,15 @@ class SimulatedDevice(
     val visibility = ConversationVisibility()
 
     val client = SimulatedCentral(air, address, prefs, scope)
-    val server = SimulatedPeripheralServer(air, address, prefs, scope)
+    val server = SimulatedPeripheralServer(
+        air = air,
+        address = address,
+        prefs = prefs,
+        scope = scope,
+        // Tests run on one thread, so the scope's own dispatcher is a valid confinement.
+        confined = requireNotNull(scope.coroutineContext[CoroutineDispatcher]),
+        advertisedName = name,
+    )
 
     init {
         IncomingMessageCoordinator(

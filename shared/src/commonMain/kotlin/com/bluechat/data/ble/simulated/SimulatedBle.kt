@@ -1,4 +1,4 @@
-package com.bluechat.testing
+package com.bluechat.data.ble.simulated
 
 import com.bluechat.data.ble.InboundConnection
 import com.bluechat.data.ble.PeripheralServerCore
@@ -28,8 +28,9 @@ import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
 /*
- * An in-memory Bluetooth link, for end-to-end tests that run two or more complete app stacks
- * against each other without a radio.
+ * An in-memory Bluetooth link. Two uses: end-to-end tests that run two or more complete app
+ * stacks against each other without a radio (commonTest/e2e), and demo mode, which lets the
+ * app run in a simulator or emulator, where there is no Bluetooth.
  *
  * What is real: everything above the transport (coordinator, repositories, ViewModels), the
  * wire format (ProtocolCodec: JSON envelopes split into frames and reassembled), the server's
@@ -70,13 +71,18 @@ class SimulatedAir(
  * The server role. All of its logic is the production [PeripheralServerCore]; only the
  * "radio" ([PeripheralServerCore.Transport]) is simulated.
  *
- * @param scope where the core runs. Not `backgroundScope`; see [SimulatedDevice].
+ * @param scope where the core runs. In tests, not `backgroundScope`, which
+ *   `advanceUntilIdle()` does not drain.
+ * @param confined a single-threaded dispatcher for the core's state (see [PeripheralServerCore]).
+ * @param advertisedName the name a scanning client sees, as a real scan response carries one.
  */
 class SimulatedPeripheralServer(
     private val air: SimulatedAir,
     val address: String,
     prefs: AppPreferences,
     scope: CoroutineScope,
+    confined: CoroutineDispatcher,
+    val advertisedName: String? = null,
 ) : BlePeripheralServer {
 
     private val _serverState = MutableStateFlow(ServerState.Idle)
@@ -96,8 +102,7 @@ class SimulatedPeripheralServer(
                 delay(air.frameIntervalMillis)
             }
         },
-        // Tests run on one thread, so the scope's own dispatcher is a valid confinement.
-        confined = requireNotNull(scope.coroutineContext[CoroutineDispatcher]),
+        confined = confined,
         scope = scope,
         reportError = { _lastError.value = it },
     )
@@ -155,7 +160,7 @@ class SimulatedPeripheralServer(
 
 /**
  * @param scope runs the single frame-decoding collector, as `KableCentralController`'s own
- *   scope does. Not `backgroundScope`; see [SimulatedDevice].
+ *   scope does. In tests, not `backgroundScope`; see [SimulatedPeripheralServer].
  */
 class SimulatedCentral(
     private val air: SimulatedAir,
@@ -279,8 +284,8 @@ class SimulatedCentral(
 
     private fun refreshScan() {
         val now = Clock.System.now().toEpochMilliseconds()
-        _scannedDevices.value = air.advertising.keys.map {
-            BleDevice(identifier = it, name = null, rssi = -50, lastSeenAt = now)
+        _scannedDevices.value = air.advertising.values.map {
+            BleDevice(identifier = it.address, name = it.advertisedName, rssi = -50, lastSeenAt = now)
         }
     }
 
