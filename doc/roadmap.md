@@ -4,8 +4,18 @@
 (`dev` was merged into `main` on 2026-11-18)
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
-B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02). **Next:**
-verify E4/B5/C3 on two phones, then F2 on an iPhone/iPad.
+B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02).
+
+E4, B5, C3 and C2 were **verified on two phones on 2026-11-19**. That run found two new
+defects (`device-test-findings.md`): **#15**, server→client messaging broken because the GATT
+server never receives `onMtuChanged` — **fixed and re-verified the same day**, and carried
+forward into `PeripheralServerCore` when the server logic was shared (2026-12-02); and
+**#16**, a disconnect/reconnect leaving a link both ends report as up with nothing crossing —
+**open**.
+
+**Next: #16**, then F2 on an iPhone/iPad. The `PeripheralServerCore` move (2026-12-02) has
+not been re-verified on two phones.
+
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 
 **Starting point:** BLE messaging works end to end on Android — discovery, connect, both

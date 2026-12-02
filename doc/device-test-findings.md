@@ -16,6 +16,11 @@ group broadcast → notifications → persistence across restarts.
 
 Five further defects remain open. They are listed below in priority order.
 
+> **Status, 2026-11-19:** #1–#14 are all fixed. #12 was closed by B5 (scan results age out)
+> and #14 by C2 (only the server role mirrors into `broadcast`). Two **new** defects, **#15**
+> and **#16**, were found the same day while verifying E4/B5/C3 on two phones — see the
+> section at the end. **#15 is fixed and re-verified on device**; **#16 is open.**
+
 ---
 
 ## Fixed (commit `f738853`)
@@ -281,10 +286,108 @@ updated nothing. Phase 9 never hit this because it only ever implemented the cli
 
 **Re-verified:** the round trip in the table above only passes with this fix.
 
-### 14. Inbound messages are still mirrored into `broadcast` on the client — OPEN, by design for now
+### 14. Inbound messages are still mirrored into `broadcast` on the client — FIXED (C2, 2026-11-18)
 
 A message received by the *client* is stored twice: once under the peer's conversation and once
 under `broadcast`. That mirroring exists so Server Mode's Group Chat shows the whole
 conversation, but the client has no Group Chat screen, so on that side it is pure duplication.
 Confirmed during merge testing; unchanged behaviour, not a merge regression. It is one of the
 open decisions listed against Phase C.
+
+**Fix (C2, 2026-11-18).** `IncomingMessageCoordinator` now tags each inbound message with the
+role it arrived on (`Role.SERVER` / `Role.CLIENT`) and mirrors into `broadcast` only for the
+server role. Making the chat list the home screen forced this: the duplicate row was harmless
+while the client had no screen that showed it, but the derived chat list would have rendered it
+as a phantom "Group Chat" conversation on a device with no group. Verified by unit tests; not
+re-checked on a phone.
+
+---
+
+## Found verifying E4 / B5 / C3 on two phones (2026-11-19)
+
+**Devices:** Pixel 7a — Android 17 / SDK 37 (server role) · Pixel 2 — Android 11 / SDK 30
+(client role). Build: `dev` at `0eb7cc5`, both installed from the same APK after `pm clear`.
+
+### 15. The GATT server never learns the negotiated MTU — server→client text never arrives — FIXED (2026-11-19)
+
+**What was seen.** Client→server messaging works. Server→client messaging does not: a reply
+typed on the server's chat screen is persisted, marked **Sent**, and never reaches the client.
+Reproduced with a two-character message, so it is not a long-payload problem. No error is
+raised anywhere: `sendTo` finds the device, `notifyCharacteristicChanged` is called, the
+status goes to `Sent`.
+
+**Evidence.** Across the whole session, `AndroidBlePeripheralServer.onMtuChanged` **never
+fired** — the only `BlePeripheralServer` lines are `Advertising started successfully`, one
+`onConnectionStateChange`, and the inbound `onCharacteristicWriteRequest`s. Meanwhile the
+central's side logs `onConfigureMTU() - Device=E8:D5:2B:72:7C:5A mtu=517 status=0`, so the
+negotiation itself succeeds.
+
+The comment on `clientMtu` says "Android reports it through `onMtuChanged` only when the
+central asks for a change, so absence means the 23-byte default". The central *did* ask, and
+the callback still did not arrive. The consequence is that `maxFrameSizeFor` returns
+`23 - 3 = 20` bytes, and after the 10-byte frame header that is **10 payload bytes per
+notification**. Android 17 runs the Rust GATT stack (`bluetooth_private_gatt::gatt::ffi` in
+the log), which is the likely reason the server-side callback is not delivered.
+
+**Not fully explained.** Two shorter envelopes *do* get through on the same path at the same
+frame size: the `profile` announcement (the client learns the name "SevenA" over GATT, not
+from the advertisement) and C3's `read` receipts (two of the client's messages reached
+`Read`). Why ~9–11 frames survive and ~13 do not is a hypothesis — frame loss under 8 ms
+pacing — that has not been measured. What is certain is that the server is framing at the
+23-byte default rather than the negotiated 517.
+
+**Fix (2026-11-19), three parts, all in `AndroidBlePeripheralServer`.**
+
+1. **Learn the MTU from the traffic instead of only from the callback.** The client sizes its
+   own writes to the MTU it negotiated, so an inbound frame of *n* bytes proves the link
+   carries at least `n + 3`. `learnMtuFromWrite` raises `clientMtu` to that, and only ever
+   upwards — it is a bound observed to work in the other direction, never a guess.
+   `onMtuChanged` is kept for the platforms where it does arrive. On device the assumed MTU
+   now climbs 23 → 103 → 169 within seconds of connecting.
+2. **Send each frame with the API 33+ call and wait for the acknowledgement.**
+   `notifyCharacteristicChanged(device, characteristic, confirm, value)` takes the payload as
+   an argument and returns a status, so a refused notification is visible; the pre-33 path
+   keeps `setValue` plus the boolean call. Each frame then waits for
+   `onNotificationSent` before the next is sent, and sends are serialised so only one
+   notification is in flight per server. That replaces the fixed 8 ms pause, which only
+   guessed at when the stack was ready and is how frames went missing mid-message.
+3. **Fail loudly.** `sendEnvelope` throws instead of returning, `sendTo` throws when the
+   address is not in `connectedDevices`, and the profile announcement logs its own failures
+   (the project's defect-#5 rule). Receipts and group sends stay best-effort and only log.
+
+**Re-verified on device (2026-11-19).** Client→server and server→client both work, including
+an 80-character reply that spans several frames. The profile announcement now succeeds —
+previously it was sent at the 23-byte default before any inbound write had raised the MTU,
+and its loss split the client's history across two conversations (one keyed on the MAC, one
+on the peer id). Both ends now hold a single conversation keyed on the peer id, and C3
+receipts show `✓✓`.
+
+**Carried over the `PeripheralServerCore` move (2026-12-02).** The refactor that pulled the
+server logic into the shared core was branched before this fix and reintroduced both halves of
+the defect — `onMtuChanged` as the only MTU source, and a fixed 8 ms pause instead of the
+acknowledgement. Resolving that merge re-applied the fix on top of the new structure: the MTU
+inference and the ACK-paced `notifyFrame` live in `AndroidBlePeripheralServer`, serialisation
+is now the core's own send lock, and parts 3's "fail loudly" is the core's `Mode.Required`.
+Compiles and the 125 commonTest tests pass; **not re-verified on two phones since the move.**
+
+**What the fix does not cover.** A send to a peer the server *wrongly believes* is connected
+still reports `Sent`: with the client disconnected, the server took the notification without
+complaint because it had never been told the client was gone. That is **#16**, not #15 — the
+honesty added here extends only to failures the stack actually reports.
+
+### 16. After a client disconnect and reconnect, the link is a zombie — OPEN
+
+**What was seen.** Tapping **Disconnect** on the client and reconnecting to the same server
+from the picker leaves both sides *believing* they are connected — the client shows the chat
+screen, the server still shows "Connected Clients (1)" — while **nothing flows in either
+direction**. A message sent from the client after reconnecting stays at `…` (Sending) and
+never resolves.
+
+**Evidence.** The server logged `onConnectionStateChange` exactly once, for the original
+connection. Neither the disconnect nor the reconnect produced a callback, and no
+`onCharacteristicWriteRequest` arrived after the reconnect. On the client side the reconnect
+looks healthy: `configureMTU(517) status=0` and RSSI polling continues every 2 s.
+
+This was found while investigating #15 and has not been isolated further. It is separate from
+#15: #15 is one direction failing on a live link, #16 is both directions failing on a link
+both ends still report as up.
