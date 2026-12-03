@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.bluechat.presentation.components.BackButton
 import com.bluechat.presentation.components.BannerTone
@@ -140,6 +141,10 @@ private fun DeviceList(
     onToggleFavourite: (contactId: String) -> Unit,
 ) {
     val divider = @Composable { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
+    // Rows are tagged for the UI tests: on a wide screen the chat list beside this one shows
+    // the same names, so they look for a row with this identifier. (Tagging the list does
+    // not help: iOS sees the rows as its siblings, not its children.)
+    val rowTag = Modifier.testTag(PICKER_ROW_TAG)
     LazyColumn {
         if (state.favouriteContacts.isNotEmpty()) {
             item { SectionHeader("Favourites") }
@@ -151,6 +156,7 @@ private fun DeviceList(
                     isInRange = state.knownByTransportId.containsKey(contact.lastTransportId),
                     onClick = { onDeviceClicked(contact.lastTransportId) },
                     onFavouriteClick = { onToggleFavourite(contact.contactId) },
+                    modifier = rowTag,
                 )
                 divider()
             }
@@ -169,8 +175,12 @@ private fun DeviceList(
                 // to mean anything, and we do not have one until they have announced
                 // themselves -- so the affordance only appears once we do.
                 onFavoriteClick = contact?.let { { onToggleFavourite(it.contactId) } },
+                modifier = rowTag,
             )
             divider()
         }
     }
 }
+
+/** The accessibility identifier of each row in the picker on iOS (Compose maps test tags to it). */
+const val PICKER_ROW_TAG = "pickerRow"

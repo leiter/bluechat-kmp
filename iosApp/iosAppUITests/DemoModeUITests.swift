@@ -134,6 +134,24 @@ final class DemoModeUITests: XCTestCase {
         expectText("Sorry for the wait. You asked me to answer later: \"\(text)\"", timeout: 5)
     }
 
+    /// iPad: the list stays beside the open chat, marks it as selected, and the right pane
+    /// empties again when the chat is left.
+    func testTwoPaneKeepsListBesideChat() throws {
+        try XCTSkipUnless(isTwoPane, "two panes only on wide screens")
+        openChatWithDemoContact()
+
+        XCTAssertTrue(app.staticTexts["Chats"].exists, "the list left the screen when the chat opened")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Demo Contact")).firstMatch
+        XCTAssertTrue(row.exists, "no list row for the open chat")
+        XCTAssertTrue(row.isSelected, "the open chat is not marked in the list")
+
+        // Opened from the picker, so leaving returns there first, as on a phone; one more
+        // Back empties the right pane.
+        leave(via: "Disconnect", to: app.staticTexts["New chat"])
+        leave(via: "Back", to: chatList)
+        XCTAssertTrue(app.staticTexts["Chats"].exists)
+    }
+
     // MARK: - Steps
 
     private func openChatWithDemoContact() {
@@ -141,8 +159,12 @@ final class DemoModeUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New chat")).firstMatch.tap()
         tapIfExists(app.buttons["Start Scan"])
 
-        // The contact may be listed twice (favourite and nearby); either opens the same chat.
-        let contact = app.staticTexts["Demo Contact"].firstMatch
+        // A picker row ("pickerRow"): on an iPad the chat list beside it shows the same name,
+        // and tapping that opens the existing conversation instead. The contact may be listed
+        // twice in the picker (favourite and nearby); either opens the same chat.
+        let contact = app.buttons
+            .matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "pickerRow", "Demo Contact"))
+            .firstMatch
         XCTAssertTrue(contact.waitForExistence(timeout: 10), "scan did not find the demo contact")
         contact.tap()
 
@@ -172,15 +194,25 @@ final class DemoModeUITests: XCTestCase {
     private func leave(via label: String, to next: XCUIElement) {
         let button = app.buttons[label].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(label) button")
-        // Exists is not enough: while the screen slides in, the button is still partly off
-        // screen and the tap fails ("not hittable").
+        // Exists is not enough: right after a screen change the button can still be partly
+        // off screen, and the tap fails ("not hittable").
         let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: button)
         XCTAssertEqual(XCTWaiter().wait(for: [hittable], timeout: 5), .completed, "\(label) never became tappable")
         button.tap()
         XCTAssertTrue(next.waitForExistence(timeout: 5), "\(label) did not lead to \(next)")
     }
 
-    private var chatList: XCUIElement { app.staticTexts["Chats"] }
+    /// On an iPhone the list is a screen of its own. On an iPad it is always on the left, so
+    /// "back at the list" means the right pane has nothing open.
+    private var chatList: XCUIElement {
+        // Matched by label: a heading reaches iOS as "Other", not as static text.
+        isTwoPane
+            ? app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "No chat open")).firstMatch
+            : app.staticTexts["Chats"]
+    }
+
+    /// Every iPad width the simulators offer is past the app's 700 pt two-pane threshold.
+    private var isTwoPane: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     private var serverScreen: XCUIElement { app.buttons["Stop Server"] }
 
     /// A message bubble is one accessibility element whose label is the whole sentence

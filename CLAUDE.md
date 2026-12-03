@@ -31,7 +31,7 @@ protocol, GATT, schema). Its Part 2 is history.
   contact (`shared/.../demo/`). Use it to click through UI and notification flows in a
   simulator. Like the e2e tests, it does not verify anything about the radio.
 - **iOS UI tests** (`iosApp/iosAppUITests`, XCUITest, shared scheme `iosApp`) drive the app in
-  demo mode: `xcodebuild test -scheme iosApp -destination 'id=<simulator>'`. Compose exposes
+  demo mode, on an iPhone and an iPad simulator: `xcodebuild test -scheme iosApp -destination 'id=<simulator>'`. Compose exposes
   its semantics to them: a `TextField` shows up as a text view labelled by its placeholder,
   and an icon-only button needs a `contentDescription` to be findable (and readable by
   VoiceOver). The database persists between runs, so tests wait for their own unique text.
@@ -136,6 +136,14 @@ test phones, the current schema becomes v1 and a real migration chain starts. Se
 - On iOS an `ExtendedFloatingActionButton`'s text does not reach the accessibility label: name
   it with `semantics { contentDescription }`. Message bubbles are one element whose label is the
   whole sentence, so the UI tests match message text with `CONTAINS`.
+- **iOS keyboard:** `MainViewController` sets `onFocusBehavior = DoNothing`, because the chat
+  makes room with `imePadding`. The default (`FocusableAboveKeyboard`) pushed the whole window
+  up as well, so the top bars were half off screen while typing and "Back" could not be tapped.
+- **iPad UI tests:** the list stays visible beside every screen, so a name can be on screen
+  twice. Picker rows carry the test tag `pickerRow` (an accessibility identifier on iOS). iOS
+  sees a flat tree, so tagging a container does not scope a query. A text marked as a
+  `heading()` reaches iOS as "Other", not static text: match it by label. Run the UI tests on
+  the iPhone *and* the iPad simulator (`testTwoPaneKeepsListBesideChat` runs only on the iPad).
 - Wide screens (≥ 700 dp) show two panes; see "Navigation routes" in `doc/plan.md`. Open things
   from the list with `popUpTo(Routes.CONVERSATIONS)` so they replace the right pane.
 
