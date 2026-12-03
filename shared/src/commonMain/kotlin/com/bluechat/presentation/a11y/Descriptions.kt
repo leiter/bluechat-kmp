@@ -1,0 +1,61 @@
+package com.bluechat.presentation.a11y
+
+import com.bluechat.domain.model.ChatMessage
+import com.bluechat.domain.model.ConnectionState
+import com.bluechat.domain.model.DeliveryStatus
+import com.bluechat.domain.model.ServerState
+import com.bluechat.util.SignalStrength
+
+/*
+ * What screen readers (TalkBack, VoiceOver) say for things that are drawn rather than
+ * written: a coloured dot, a tick, a bubble's side of the screen. Plain functions, so the
+ * wording is unit-tested (DescriptionsTest) and the same on both platforms.
+ */
+
+/** The words for a delivery state, spoken always and shown next to the icon where it matters. */
+fun deliveryStatusLabel(status: DeliveryStatus): String = when (status) {
+    DeliveryStatus.Queued -> "Queued"
+    DeliveryStatus.Sending -> "Sending"
+    DeliveryStatus.Sent -> "Sent"
+    DeliveryStatus.Delivered -> "Delivered"
+    DeliveryStatus.Read -> "Read"
+    DeliveryStatus.Failed -> "Failed"
+}
+
+/**
+ * One message as a single spoken unit: who, when, what, and for our own messages how far it
+ * got. The bubble's colour and side say "you" and the ticks say "read" only to sighted users.
+ *
+ * [time] is already formatted (empty when the message has no timestamp), which keeps this
+ * free of the platform clock.
+ */
+fun describeMessage(message: ChatMessage, senderName: String?, time: String): String = buildString {
+    append(if (message.isFromLocalUser) "You" else senderName?.takeIf { it.isNotBlank() } ?: "Them")
+    if (time.isNotEmpty()) append(", ").append(time)
+    append(": ").append(message.message)
+    if (message.isFromLocalUser) append(". ").append(deliveryStatusLabel(message.deliveryStatus)).append('.')
+}
+
+fun connectionStateLabel(state: ConnectionState): String = when (state) {
+    ConnectionState.Connected -> "Connected"
+    ConnectionState.Connecting -> "Connecting…"
+    ConnectionState.Disconnecting -> "Disconnecting…"
+    ConnectionState.Reconnecting -> "Reconnecting…"
+    ConnectionState.Disconnected -> "Not connected"
+}
+
+fun serverStateLabel(state: ServerState): String = when (state) {
+    ServerState.Advertising -> "Running: others can find you"
+    ServerState.Error -> "Stopped by an error"
+    ServerState.Idle -> "Stopped"
+}
+
+fun signalStrengthLabel(strength: SignalStrength): String = when (strength) {
+    SignalStrength.Excellent -> "Signal excellent"
+    SignalStrength.Good -> "Signal good"
+    SignalStrength.Fair -> "Signal fair"
+    SignalStrength.Poor -> "Signal poor"
+    SignalStrength.None -> "No signal"
+}
+
+fun unreadLabel(count: Int): String = if (count == 1) "1 unread message" else "$count unread messages"

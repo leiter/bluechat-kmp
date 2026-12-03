@@ -37,6 +37,19 @@ auto-reconnect clears the client's error (it outlived the reconnect in the banne
 failures are logged raw (`Bluechat/Central`), and both servers use the same Bluetooth-off
 wording. Tested by unit, e2e and iOS UI tests only: **none of it has run on a phone.**
 
+**UI: theme, accessibility, components, iPad (2026-12-03, branch `ui-a11y-theme`):** light and
+dark colour schemes complete for every Material 3 role, with bubble, status, star and warning
+colours of our own, all checked for WCAG contrast by `ThemeContrastTest` (4.5:1 text, 3:1
+graphics); the brand hues stay. Material icons replace the emoji. Screen-reader support: every
+icon button named, a message bubble read as one sentence ("You, 10:42: Hello. Read."), status
+never by colour alone, headings, live regions for banners, row menus also offered as custom
+actions, radio/switch rows as single controls. Screens are split into the components they
+show (`ChatTopBar`, `MessageList`, `MessageComposer`, `ConversationRow`, `ContactRow`, …;
+shared ones in `presentation/components/`). From 700 dp wide (iPad, tablets, landscape) the
+chat list stays on the left and everything opens beside it; the iPad app now allows Split
+View and Slide Over. Verified by unit tests (170) and the iOS UI tests on the iPhone
+simulator, and by looking at it on the iPad simulator; not on a device.
+
 **Next: re-test the robustness batch on two phones**, using the checklist in
 `device-test-findings.md` ("Pending re-test"). It changes none of #16–#19's code, but every
 server send, the session service start and the chat list run through it, so the two-minute
@@ -319,7 +332,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 159 tests, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 170 tests, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -558,3 +571,18 @@ One wording bug worth recording, caught on device: the dialog reassured the user
 contact "stays in your contacts" unconditionally -- including for exactly the orphaned
 conversation whose contact had already been deleted, which is the case where the title is a raw
 id. It now checks `isKnownContact` and says the peer is not in contacts instead.
+
+### UI — brand hues kept, contrast tested, Material icons, two panes from 700 dp (decided 2026-12-03)
+
+- **Colours:** old rose, vanilla, slate grey and plum stay the brand, but every Material 3 role
+  now has a value in light and dark, plus app colours for what Material has no role for
+  (bubbles, status, star, warning). The tests check the contrast, not a style guide:
+  `ThemeContrastTest` fails a pair under 4.5:1 (text) or 3:1 (graphics). It moved dark
+  `primary` a shade lighter than old rose, which read at only 4.3:1 on dialogs.
+- **Icons:** `material-icons-extended` instead of emoji. Emoji look different per platform,
+  cannot be tinted for contrast, and needed hand-written labels anyway. The artifact is large,
+  but R8 and the Kotlin/Native linker keep only the icons used.
+- **Two panes** from 700 dp rather than Material's 840: iPad portrait (744–834 dp) gets the
+  list beside the chat, as do tablets and phones in landscape. One NavHost serves both
+  layouts, so a window resize never loses the open screen. The iPad app allows Split View;
+  iPhone stays portrait-only.

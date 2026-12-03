@@ -137,7 +137,7 @@ final class DemoModeUITests: XCTestCase {
     // MARK: - Steps
 
     private func openChatWithDemoContact() {
-        // The button reads "New chat, +": the label of its text plus its icon.
+        // The floating button's label is its text; the icon is decorative.
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New chat")).firstMatch.tap()
         tapIfExists(app.buttons["Start Scan"])
 
@@ -172,6 +172,10 @@ final class DemoModeUITests: XCTestCase {
     private func leave(via label: String, to next: XCUIElement) {
         let button = app.buttons[label].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(label) button")
+        // Exists is not enough: while the screen slides in, the button is still partly off
+        // screen and the tap fails ("not hittable").
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: button)
+        XCTAssertEqual(XCTWaiter().wait(for: [hittable], timeout: 5), .completed, "\(label) never became tappable")
         button.tap()
         XCTAssertTrue(next.waitForExistence(timeout: 5), "\(label) did not lead to \(next)")
     }
@@ -179,9 +183,11 @@ final class DemoModeUITests: XCTestCase {
     private var chatList: XCUIElement { app.staticTexts["Chats"] }
     private var serverScreen: XCUIElement { app.buttons["Stop Server"] }
 
+    /// A message bubble is one accessibility element whose label is the whole sentence
+    /// ("You, 10:42: Hello. Read."), so this looks for the text inside a label.
     private func expectText(_ text: String, timeout: TimeInterval) {
         let element = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", text)).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         XCTAssertTrue(element.waitForExistence(timeout: timeout), "did not see: \(text)")
     }
 

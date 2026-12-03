@@ -1,25 +1,43 @@
 package com.bluechat
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.coerceIn
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.bluechat.domain.repository.ThemePreference
+import androidx.savedstate.read
 import com.bluechat.domain.model.Conversation
+import com.bluechat.domain.repository.ThemePreference
 import com.bluechat.presentation.chat.ChatScreen
+import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.contacts.ContactsScreen
 import com.bluechat.presentation.contacts.ContactsViewModel
-import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.conversations.ConversationsScreen
+import com.bluechat.presentation.conversations.ConversationsUiState
 import com.bluechat.presentation.conversations.ConversationsViewModel
+import com.bluechat.presentation.conversations.NoChatOpen
 import com.bluechat.presentation.device.DeviceScreen
 import com.bluechat.presentation.device.DeviceViewModel
 import com.bluechat.presentation.navigation.ConversationDeepLinks
+import com.bluechat.presentation.navigation.Routes
 import com.bluechat.presentation.server.BroadcastChatViewModel
 import com.bluechat.presentation.server.ServerChatViewModel
 import com.bluechat.presentation.server.ServerScreen
@@ -29,8 +47,10 @@ import com.bluechat.presentation.settings.SettingsViewModel
 import com.bluechat.ui.theme.BluechatTheme
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
-import androidx.savedstate.read
 import org.koin.core.parameter.parametersOf
+
+/** From this width on, the chat list stays on the left and everything else opens beside it. */
+private val TWO_PANE_MIN_WIDTH = 700.dp
 
 @Composable
 fun App() {
@@ -48,198 +68,253 @@ fun App() {
         val deepLinks = koinInject<ConversationDeepLinks>()
         val pendingDeepLink by deepLinks.pending.collectAsStateWithLifecycle()
 
-        // E4: a tapped notification first returns to the chat list, which then opens the
-        // conversation itself (below), so it picks the client or server screen exactly as a
-        // tap in the list would.
-        LaunchedEffect(pendingDeepLink) {
-            if (pendingDeepLink != null) navController.popBackStack("conversations", inclusive = false)
+        // Hoisted out of the NavHost: on a wide screen the list is not a destination but a
+        // pane beside them all, and it has to be the same list (archive view, dismissed
+        // error) when the window narrows and it becomes the start destination again.
+        val conversationsViewModel = koinViewModel<ConversationsViewModel>()
+        val conversationsState by conversationsViewModel.state.collectAsStateWithLifecycle()
+
+        val backStackEntry by navController.currentBackStackEntryAsState()
+        val selectedConversationId = backStackEntry?.let { entry ->
+            val route = entry.destination.route
+            val argument = entry.arguments?.read {
+                getStringOrNull(Routes.CHAT_ARG) ?: getStringOrNull(Routes.SERVER_CHAT_ARG)
+            }
+            Routes.selectedConversationId(route, argument, conversationsState.conversations)
         }
 
-        // C2: the app opens on conversations, not on a Bluetooth scanner. Finding a device is
-        // now a deliberate step ("New chat") rather than the first thing the app demands.
-        NavHost(navController = navController, startDestination = "conversations") {
-            composable("conversations") {
-                val viewModel = koinViewModel<ConversationsViewModel>()
-                val state by viewModel.state.collectAsStateWithLifecycle()
-                // B5: scan for nearby contacts only while this screen is in front.
-                LifecycleResumeEffect(viewModel) {
-                    viewModel.onVisibilityChanged(true)
-                    onPauseOrDispose { viewModel.onVisibilityChanged(false) }
-                }
+        // Everything opened from the list replaces whatever was open, rather than stacking on
+        // it: in two panes the list is always there to choose from. In one pane the list is
+        // only visible at the bottom of the stack, so this changes nothing there.
+        val showFromList: (String) -> Unit = { route ->
+            navController.navigate(route) {
+                popUpTo(Routes.CONVERSATIONS)
+                launchSingleTop = true
+            }
+        }
+        // A conversation is history, so it opens whether or not the peer is in range. The chat
+        // screen reports the live connection state, and the outbox holds anything sent while
+        // disconnected. Which screen (client or server role) comes from the contact (#19).
+        val openConversation: (Conversation) -> Unit = { conversation ->
+            showFromList(Routes.forConversation(conversation, conversationsState.isServerSide(conversation)))
+        }
 
-                val openConversation: (Conversation) -> Unit = { conversation ->
-                        // A conversation is history, so it opens whether or not the peer is in
-                        // range. The chat screen is what reports the live connection state, and
-                        // the outbox is what holds anything sent while disconnected.
-                        when {
-                            conversation.isGroup ->
-                                navController.navigate("server/broadcast")
+        // E4: a tapped notification first returns to the list, then opens the conversation
+        // exactly as a tap in the list would. Waits for the first database read, so a cold
+        // start from a notification still finds it.
+        LaunchedEffect(pendingDeepLink) {
+            if (pendingDeepLink != null) navController.popBackStack(Routes.CONVERSATIONS, inclusive = false)
+        }
+        LaunchedEffect(pendingDeepLink, conversationsState.isLoaded) {
+            val id = pendingDeepLink ?: return@LaunchedEffect
+            if (!conversationsState.isLoaded) return@LaunchedEffect
+            deepLinks.consume(id)
+            conversationsState.conversations.find { it.conversationId == id }?.let(openConversation)
+        }
 
-                            // A peer that dialled *us* is reachable only through the
-                            // peripheral role, so it has to open the server's chat screen --
-                            // keyed on the transport address, which is what that screen
-                            // sends on. Opening the client screen here would render the
-                            // history correctly and then fail every reply, because the
-                            // central-role connection does not exist. Which role that is comes
-                            // from the contact, not from who happens to be connected: reading
-                            // it off the live list sent a client of ours that had stepped away
-                            // to the client screen, where replies queued forever (#19).
-                            state.isServerSide(conversation) ->
-                                navController.navigate("server/chat/${conversation.peerTransportId}")
+        val conversationsPane: @Composable () -> Unit = {
+            ConversationsPane(
+                viewModel = conversationsViewModel,
+                state = conversationsState,
+                selectedConversationId = selectedConversationId,
+                onOpen = openConversation,
+                onShow = showFromList,
+            )
+        }
 
-                            else ->
-                                navController.navigate("chat/${conversation.conversationId}")
+        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints {
+                val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH
+                val listWidth = (maxWidth * 0.4f).coerceIn(300.dp, 400.dp)
+                Row {
+                    if (twoPane) {
+                        Box(Modifier.width(listWidth).fillMaxHeight()) {
+                            conversationsPane()
                         }
+                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    // The same NavHost, at the same place in the composition, in both layouts:
+                    // resizing the window (Split View on an iPad, a foldable) keeps the back
+                    // stack. Only what the bottom destination draws changes.
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        AppNavHost(
+                            navController = navController,
+                            twoPane = twoPane,
+                            conversationsPane = conversationsPane,
+                            settingsViewModel = settingsViewModel,
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
 
-                // Waits for the first database read, so a cold start from a notification
-                // still finds the conversation.
-                LaunchedEffect(pendingDeepLink, state.isLoaded) {
-                    val id = pendingDeepLink ?: return@LaunchedEffect
-                    if (!state.isLoaded) return@LaunchedEffect
-                    deepLinks.consume(id)
-                    state.conversations.find { it.conversationId == id }?.let(openConversation)
-                }
+@Composable
+private fun ConversationsPane(
+    viewModel: ConversationsViewModel,
+    state: ConversationsUiState,
+    selectedConversationId: String?,
+    onOpen: (Conversation) -> Unit,
+    onShow: (String) -> Unit,
+) {
+    // B5: scan for nearby contacts only while the list is on screen. As a destination that is
+    // while it is the top of the stack; as a pane, while the app is in the foreground.
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onVisibilityChanged(true)
+        onPauseOrDispose { viewModel.onVisibilityChanged(false) }
+    }
 
-                ConversationsScreen(
-                    state = state,
-                    onConversationClicked = openConversation,
-                    onNewChat = { navController.navigate("devices") },
-                    onTogglePinned = viewModel::togglePinned,
-                    onToggleMuted = viewModel::toggleMuted,
-                    onSetArchived = viewModel::setArchived,
-                    onDelete = viewModel::delete,
-                    onToggleShowArchived = viewModel::toggleShowArchived,
-                    onContacts = { navController.navigate("contacts") },
-                    onServerMode = { navController.navigate("server") },
-                    onSettingsClicked = { navController.navigate("settings") },
-                    onDismissError = viewModel::dismissError,
-                )
+    ConversationsScreen(
+        state = state,
+        onConversationClicked = onOpen,
+        onNewChat = { onShow(Routes.DEVICES) },
+        onTogglePinned = viewModel::togglePinned,
+        onToggleMuted = viewModel::toggleMuted,
+        onSetArchived = viewModel::setArchived,
+        onDelete = viewModel::delete,
+        onToggleShowArchived = viewModel::toggleShowArchived,
+        onContacts = { onShow(Routes.CONTACTS) },
+        onServerMode = { onShow(Routes.SERVER) },
+        onSettingsClicked = { onShow(Routes.SETTINGS) },
+        onDismissError = viewModel::dismissError,
+        selectedConversationId = selectedConversationId,
+    )
+}
+
+@Composable
+private fun AppNavHost(
+    navController: NavHostController,
+    twoPane: Boolean,
+    conversationsPane: @Composable () -> Unit,
+    settingsViewModel: SettingsViewModel,
+) {
+    // C2: the app opens on conversations, not on a Bluetooth scanner. Finding a device is a
+    // deliberate step ("New chat") rather than the first thing the app demands.
+    NavHost(navController = navController, startDestination = Routes.CONVERSATIONS) {
+        composable(Routes.CONVERSATIONS) {
+            if (twoPane) {
+                // The list is beside us already; this pane waits for a choice.
+                NoChatOpen()
+            } else {
+                conversationsPane()
+            }
+        }
+
+        composable(Routes.DEVICES) {
+            val viewModel = koinViewModel<DeviceViewModel>()
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            DeviceScreen(
+                state = state,
+                onStartScan = viewModel::startScan,
+                onStopScan = viewModel::stopScan,
+                onDeviceClicked = { deviceId ->
+                    viewModel.connectToDevice(deviceId)
+                    navController.navigate(Routes.chat(deviceId))
+                },
+                onToggleFavourite = viewModel::toggleFavourite,
+                onStartServer = { navController.navigate(Routes.SERVER) },
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(Routes.CHAT) { backStackEntry ->
+            val deviceId = backStackEntry.arguments?.read { getStringOrNull(Routes.CHAT_ARG) } ?: return@composable
+            val viewModel = koinViewModel<ChatViewModel>(parameters = { parametersOf(deviceId) })
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            LifecycleResumeEffect(viewModel) {
+                viewModel.onVisibilityChanged(true)
+                onPauseOrDispose { viewModel.onVisibilityChanged(false) }
             }
 
-            composable("devices") {
-                val viewModel = koinViewModel<DeviceViewModel>()
-                val state by viewModel.state.collectAsStateWithLifecycle()
+            ChatScreen(
+                state = state,
+                onSendMessage = viewModel::sendMessage,
+                onLeave = {
+                    viewModel.disconnect()
+                    navController.popBackStack()
+                },
+                onTextChanged = viewModel::onTextChanged,
+            )
+        }
 
-                DeviceScreen(
-                    state = state,
-                    onStartScan = viewModel::startScan,
-                    onStopScan = viewModel::stopScan,
-                    onDeviceClicked = { deviceId ->
-                        viewModel.connectToDevice(deviceId)
-                        navController.navigate("chat/$deviceId")
-                    },
-                    onToggleFavourite = viewModel::toggleFavourite,
-                    onStartServer = {
-                        navController.navigate("server")
-                    },
-                    onSettingsClicked = {
-                        navController.navigate("settings")
-                    },
-                    onBack = { navController.popBackStack() },
-                )
+        composable(Routes.SERVER) {
+            val viewModel = koinViewModel<ServerViewModel>()
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            ServerScreen(
+                state = state,
+                onStartServer = viewModel::startServer,
+                onStopServer = viewModel::stopServer,
+                onClientClicked = { clientId -> navController.navigate(Routes.serverChat(clientId)) },
+                onGroupChatClicked = { navController.navigate(Routes.BROADCAST) },
+                // Leaving the screen deliberately does NOT stop the server: the foreground
+                // service keeps it advertising in the background. Stopping is an explicit
+                // act, via the button here or the notification action.
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(Routes.SERVER_CHAT) { backStackEntry ->
+            val clientId = backStackEntry.arguments?.read { getStringOrNull(Routes.SERVER_CHAT_ARG) } ?: return@composable
+            val viewModel = koinViewModel<ServerChatViewModel>(parameters = { parametersOf(clientId) })
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            LifecycleResumeEffect(viewModel) {
+                viewModel.onVisibilityChanged(true)
+                onPauseOrDispose { viewModel.onVisibilityChanged(false) }
             }
 
-            composable("chat/{deviceId}") { backStackEntry ->
-                val deviceId = backStackEntry.arguments?.read { getStringOrNull("deviceId") } ?: return@composable
-                val viewModel = koinViewModel<ChatViewModel>(parameters = { parametersOf(deviceId) })
-                val state by viewModel.state.collectAsStateWithLifecycle()
-                LifecycleResumeEffect(viewModel) {
-                    viewModel.onVisibilityChanged(true)
-                    onPauseOrDispose { viewModel.onVisibilityChanged(false) }
-                }
+            ChatScreen(
+                state = state,
+                onSendMessage = viewModel::sendMessage,
+                // The server's chats: leaving keeps the clients connected.
+                onLeave = { navController.popBackStack() },
+                leavesConnection = false,
+            )
+        }
 
-                ChatScreen(
-                    state = state,
-                    onSendMessage = viewModel::sendMessage,
-                    onLeave = {
-                        viewModel.disconnect()
-                        navController.popBackStack()
-                    },
-                    onTextChanged = viewModel::onTextChanged,
-                )
+        composable(Routes.BROADCAST) {
+            val viewModel = koinViewModel<BroadcastChatViewModel>()
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            ChatScreen(
+                state = state,
+                onSendMessage = viewModel::sendMessage,
+                onLeave = { navController.popBackStack() },
+                leavesConnection = false,
+                fallbackTitle = "Group chat",
+            )
+        }
+
+        composable(Routes.CONTACTS) {
+            val viewModel = koinViewModel<ContactsViewModel>()
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            LifecycleResumeEffect(viewModel) {
+                viewModel.onVisibilityChanged(true)
+                onPauseOrDispose { viewModel.onVisibilityChanged(false) }
             }
 
-            composable("server") {
-                val viewModel = koinViewModel<ServerViewModel>()
-                val state by viewModel.state.collectAsStateWithLifecycle()
+            ContactsScreen(
+                state = state,
+                onQueryChanged = viewModel::onQueryChanged,
+                onRename = viewModel::rename,
+                onSetBlocked = viewModel::setBlocked,
+                onSetFavourite = viewModel::setFavourite,
+                onDelete = viewModel::delete,
+                onBack = { navController.popBackStack() },
+            )
+        }
 
-                ServerScreen(
-                    state = state,
-                    onStartServer = viewModel::startServer,
-                    onStopServer = viewModel::stopServer,
-                    onClientClicked = { clientId ->
-                        navController.navigate("server/chat/$clientId")
-                    },
-                    onGroupChatClicked = {
-                        navController.navigate("server/broadcast")
-                    },
-                    // Leaving the screen deliberately does NOT stop the server: the
-                    // foreground service keeps it advertising in the background. Stopping is
-                    // now an explicit act, via the button here or the notification action.
-                    onBack = { navController.popBackStack() },
-                )
-            }
-
-            composable("server/chat/{clientId}") { backStackEntry ->
-                val clientId = backStackEntry.arguments?.read { getStringOrNull("clientId") } ?: return@composable
-                val viewModel = koinViewModel<ServerChatViewModel>(parameters = { parametersOf(clientId) })
-                val state by viewModel.state.collectAsStateWithLifecycle()
-                LifecycleResumeEffect(viewModel) {
-                    viewModel.onVisibilityChanged(true)
-                    onPauseOrDispose { viewModel.onVisibilityChanged(false) }
-                }
-
-                ChatScreen(
-                    state = state,
-                    onSendMessage = viewModel::sendMessage,
-                    // The server's chats: leaving keeps the clients connected.
-                    onLeave = { navController.popBackStack() },
-                    leaveLabel = "Back",
-                )
-            }
-
-            composable("server/broadcast") {
-                val viewModel = koinViewModel<BroadcastChatViewModel>()
-                val state by viewModel.state.collectAsStateWithLifecycle()
-
-                ChatScreen(
-                    state = state,
-                    onSendMessage = viewModel::sendMessage,
-                    // The server's chats: leaving keeps the clients connected.
-                    onLeave = { navController.popBackStack() },
-                    leaveLabel = "Back",
-                )
-            }
-
-            composable("contacts") {
-                val viewModel = koinViewModel<ContactsViewModel>()
-                val state by viewModel.state.collectAsStateWithLifecycle()
-                LifecycleResumeEffect(viewModel) {
-                    viewModel.onVisibilityChanged(true)
-                    onPauseOrDispose { viewModel.onVisibilityChanged(false) }
-                }
-
-                ContactsScreen(
-                    state = state,
-                    onQueryChanged = viewModel::onQueryChanged,
-                    onRename = viewModel::rename,
-                    onSetBlocked = viewModel::setBlocked,
-                    onSetFavourite = viewModel::setFavourite,
-                    onDelete = viewModel::delete,
-                    onBack = { navController.popBackStack() },
-                )
-            }
-
-            composable("settings") {
-                SettingsScreen(
-                    state = settingsState,
-                    onDisplayNameChanged = settingsViewModel::updateDisplayName,
-                    onThemeChanged = settingsViewModel::updateThemePreference,
-                    onDemoModeChanged = settingsViewModel::setDemoMode,
-                    onBack = { navController.popBackStack() },
-                )
-            }
+        composable(Routes.SETTINGS) {
+            val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
+            SettingsScreen(
+                state = settingsState,
+                onDisplayNameChanged = settingsViewModel::updateDisplayName,
+                onThemeChanged = settingsViewModel::updateThemePreference,
+                onDemoModeChanged = settingsViewModel::setDemoMode,
+                onBack = { navController.popBackStack() },
+            )
         }
     }
 }
