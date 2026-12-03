@@ -142,7 +142,9 @@ test phones, the current schema becomes v1 and a real migration chain starts. Se
 - **iPad UI tests:** the list stays visible beside every screen, so a name can be on screen
   twice. Picker rows carry the test tag `pickerRow` (an accessibility identifier on iOS). iOS
   sees a flat tree, so tagging a container does not scope a query. A text marked as a
-  `heading()` reaches iOS as "Other", not static text: match it by label. Run the UI tests on
+  `heading()` reaches iOS as "Other", not static text: match it by label. Every text
+  field, single-line too, is a text view (`app.textViews`), labelled by its label/placeholder
+  plus supporting text. Contact rows carry `contactRow`. Run the UI tests on
   the iPhone *and* the iPad simulator (`testTwoPaneKeepsListBesideChat` runs only on the iPad).
 - Wide screens (≥ 700 dp) show two panes; see "Navigation routes" in `doc/plan.md`. Open things
   from the list with `popUpTo(Routes.CONVERSATIONS)` so they replace the right pane.

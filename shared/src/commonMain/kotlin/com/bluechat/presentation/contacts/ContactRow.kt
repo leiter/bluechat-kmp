@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -121,6 +122,8 @@ fun ContactRow(
             trailingContent = { Icon(Icons.Outlined.MoreVert, contentDescription = null) },
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier
+                // For the UI tests: on an iPad the chat list beside this one shows the same names.
+                .testTag(CONTACT_ROW_TAG)
                 .clickable(onClickLabel = "Options for ${contact.displayName}") { menuOpen = true }
                 .semantics {
                     customActions = actions.map { CustomAccessibilityAction(it.label) { it.run(); true } }
@@ -141,3 +144,6 @@ fun ContactRow(
         }
     }
 }
+
+/** The accessibility identifier of each contact row on iOS (Compose maps test tags to it). */
+const val CONTACT_ROW_TAG = "contactRow"

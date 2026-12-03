@@ -152,7 +152,100 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Chats"].exists)
     }
 
+    // MARK: - Text fields with the keyboard up
+
+    // The app no longer lets iOS move the window for the keyboard (onFocusBehavior =
+    // DoNothing; the chat makes room itself). These check that the other fields stay usable.
+
+    /// Contacts → a contact → Rename: field, Save and Cancel stay reachable while typing.
+    /// Cancels, so the demo contact keeps its name for the other tests.
+    func testRenameDialogUsableWithKeyboard() throws {
+        ensureDemoContactKnown()
+        app.buttons["Contacts"].firstMatch.tap()
+
+        let row = contactRow("Demo Contact")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no contact row")
+        row.tap()
+        let rename = app.buttons["Rename"].firstMatch
+        XCTAssertTrue(rename.waitForExistence(timeout: 5), "no row menu")
+        rename.tap()
+
+        let field = app.textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no name field")
+        field.tap()
+        field.typeText("x")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard")
+
+        assertAboveKeyboard(field, "the name field")
+        assertAboveKeyboard(app.buttons["Save"], "Save")
+        assertAboveKeyboard(app.buttons["Cancel"], "Cancel")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(contactRow("Demo Contact").waitForExistence(timeout: 5), "the rename was not cancelled")
+    }
+
+    /// Contacts → search: the match stays visible and tappable above the keyboard.
+    func testContactSearchUsableWithKeyboard() throws {
+        ensureDemoContactKnown()
+        app.buttons["Contacts"].firstMatch.tap()
+
+        let search = app.textViews.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "no search field")
+        search.tap()
+        search.typeText("Demo")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard")
+
+        let row = contactRow("Demo Contact")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "search did not find the demo contact")
+        assertAboveKeyboard(row, "the matching contact")
+        XCTAssertTrue(app.buttons["Back"].firstMatch.isHittable, "Back is off screen while typing")
+    }
+
+    /// Settings → display name: the field and Back stay reachable while the keyboard is up.
+    /// Does not type, so the stored name is unchanged.
+    func testSettingsFieldUsableWithKeyboard() throws {
+        app.buttons["Settings"].firstMatch.tap()
+
+        let field = app.textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no display name field")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard")
+
+        assertAboveKeyboard(field, "the display name field")
+        XCTAssertTrue(app.buttons["Back"].firstMatch.isHittable, "Back is off screen while typing")
+        leave(via: "Back", to: chatList)
+    }
+
     // MARK: - Steps
+
+    /// The contacts screen needs the demo contact, which exists once a chat with it has run.
+    /// A fresh simulator has none, so connect once and leave.
+    private func ensureDemoContactKnown() {
+        app.buttons["Contacts"].firstMatch.tap()
+        let known = contactRow("Demo Contact").waitForExistence(timeout: 3)
+        leave(via: "Back", to: chatList)
+        if known { return }
+        openChatWithDemoContact()
+        leave(via: "Disconnect", to: app.staticTexts["New chat"]) // back to the picker
+        leave(via: "Back", to: chatList)
+    }
+
+    /// Tappable and entirely above the keyboard: isHittable alone does not promise the
+    /// keyboard is not covering part of it.
+    private func assertAboveKeyboard(_ element: XCUIElement, _ name: String) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(element.isHittable, "\(name) cannot be tapped")
+        XCTAssertLessThanOrEqual(
+            element.frame.maxY, keyboard.frame.minY,
+            "\(name) reaches under the keyboard (\(element.frame) vs \(keyboard.frame))"
+        )
+    }
+
+    /// A row in Contacts (not the chat list beside it on an iPad).
+    private func contactRow(_ name: String) -> XCUIElement {
+        app.buttons
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "contactRow", name))
+            .firstMatch
+    }
 
     private func openChatWithDemoContact() {
         // The floating button's label is its text; the icon is decorative.
