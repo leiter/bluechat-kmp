@@ -60,6 +60,17 @@ minutes still needs a manual reconnect once the server is back (#17).
 
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 
+**Proposed next phase (design only, 2026-12-03):**
+[`design-identity-conversations.md`](design-identity-conversations.md) covers:
+- protocol versions and capabilities;
+- conversation ids of their own (several chats per person, several groups, relayed through
+  the host);
+- identity as a key pair with a signed handshake;
+- moving to a new phone;
+- the base for votes, estimation and games.
+
+It is ordered as steps M1–M6, all before F0. Seven decisions are open (its §10).
+
 **Starting point:** BLE messaging works end to end on Android — discovery, connect, both
 directions, group broadcast, notifications and persistence (see
 [`device-test-findings.md`](device-test-findings.md)). What exists is a working BLE transport
@@ -372,6 +383,8 @@ This is what makes the app *feel* like a chat app rather than a demo.
 4. ~~**E4 (notification fixes).**~~ Done (2026-11-18), except direct reply.
 5. **Next:** verify E4, B5 and C3 on two phones (none of them has run on a device yet), then
    F2 (iOS on a device).
+6. **Proposed:** M1–M6 from `design-identity-conversations.md`, then F0. F1 can start once
+   M3 is in.
 
 ---
 

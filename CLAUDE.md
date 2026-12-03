@@ -4,6 +4,9 @@ BLE peer-to-peer chat app. Kotlin Multiplatform with Compose Multiplatform UI, f
 (primary) and iOS. Read `README.md` for setup. For status and decisions, `doc/roadmap.md`
 is the source of truth. `doc/plan.md` Part 1 is the architecture reference (routes, wire
 protocol, GATT, schema). Its Part 2 is history.
+`doc/design-identity-conversations.md` is the *proposed* next phase (identity keys, conversation
+ids, protocol versions, export, interactions). It is not implemented yet; do not describe it as
+existing.
 
 ## Build and verify
 

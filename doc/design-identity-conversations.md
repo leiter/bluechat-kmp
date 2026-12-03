@@ -1,0 +1,398 @@
+# Design: identity, conversations and protocol versions
+
+**Status:** proposal, 2026-12-03. Nothing here is implemented. Open questions are marked
+**Decide** and collected at the end.
+
+**Why now:** three things the app wants next all rest on the same foundations:
+- moving to a new phone (identity and data portability);
+- trusting who is on the other end (F1);
+- chat features such as votes, estimation and games.
+
+Each of them changes what is stored and what goes over the air. Under the current rule
+(*schema changes wipe, never migrate*, see the roadmap's Decisions) that is cheap. After F0,
+when real installs exist and a migration chain starts, it is expensive. **This work belongs
+before F0.**
+
+**Order of the parts:** protocol versions, then conversations, then identity, then
+portability, then the interaction framework. §8 explains the order.
+
+---
+
+## 1. Where we are
+
+| What | Today | Where |
+|---|---|---|
+| Identity | A random UUID per install, created on first launch and never shown | `AndroidAppPreferences` / `IosAppPreferences` → `localPeerId` |
+| Proof of identity | None. `Envelope.Profile(senderId, displayName)` is believed as sent | `KableCentralController`, `PeripheralServerCore` |
+| Conversation | *Is* the peer: the conversation id is the peer id, plus the literal `broadcast` | `ConversationEntity` doc, `ConversationDao.observeSummaries()` (`GROUP BY m.deviceId`) |
+| Messages | `chat_messages.deviceId` holds the peer id (the name is from before peer ids existed). No sender column, no conversation column | `ChatMessageEntity` |
+| Outbox | `pending_messages.deviceId`, the same peer id | `PendingMessageEntity` |
+| Wire | `text`, `profile`, `read`, `typing`. None carries a conversation id | `Envelope.kt` |
+| Old and new builds | An **unknown message type** is dropped silently (`ProtocolCodec.decode` returns `null`). An **unknown field** is ignored (`ignoreUnknownKeys`). No version is exchanged | `ProtocolCodec.kt` |
+| Group | One group per host phone (E3: asymmetric roles). The host sends its own messages to all clients and mirrors what clients send it into its `broadcast` thread. **It relays nothing between clients**, so clients never see each other. A client files the host's group messages under its 1:1 chat with the host | `PeripheralServerCore.sendToAll`, `IncomingMessageCoordinator` (server-role mirror) |
+| Platforms | Android minSdk 24, iOS 16 | `libs.versions.toml`, `project.pbxproj` |
+
+---
+
+## 2. Goals and non-goals
+
+**Goals:**
+1. A peer can tell which build it is talking to, so new features fall back instead of
+   messages silently vanishing.
+2. A conversation has an id of its own. There can be several with the same person, and
+   several groups.
+3. An identity that the device can **prove**, and that is the same value everywhere it is
+   stored.
+4. Moving to a new phone keeps the identity, and with it every contact's history with you.
+   It can keep your own history too.
+5. A base that votes, estimation and games plug into without touching the transport again.
+
+**Non-goals:**
+- **One identity on two devices at the same time.** That is sync: ordering, conflicts and
+  catch-up between your own devices. BLE without a server makes it much harder. Export and
+  import move an identity; they do not share it.
+- **Encryption of message content.** That is F1 and builds on §5. This design leaves room for
+  it without doing it.
+- **Symmetric peers.** E3 stands: a group lives on a host phone in Server Mode.
+- **Relaying through third phones (mesh).**
+
+---
+
+## 3. Protocol versions and capabilities
+
+The smallest part, and the one everything else needs.
+
+```kotlin
+@SerialName("profile")
+data class Profile(
+    override val senderId: String,
+    val displayName: String,
+    val protocol: Int = 1,                     // absent on today's builds, read as 1
+    val capabilities: Set<String> = emptySet(),
+) : Envelope
+```
+
+- `protocol` changes only when a change would be **misread** by an older build, not when
+  something is merely added.
+- `capabilities` names what this build can receive, for example `conversations`, `signed`,
+  `interaction.vote` and `interaction.estimate`.
+- **Store them per contact** (`contacts.protocol`, `contacts.capabilities`), because sending
+  is often decided while the peer is offline (the outbox).
+- **Rule:** never send something to a peer that has not announced it can receive it. Send a
+  readable fallback instead: a vote goes to an old build as the text "📊 Vote: Pizza
+  tonight? (update Bluechat to answer)", or the action is unavailable. This matters most for
+  §4, because an old build *ignores* an unknown `conversationId` field and would file the
+  message in the 1:1 chat without complaint.
+- The demo contact and `SimulatedBle` announce the current set, so the UI tests and e2e tests
+  exercise the new paths. Add an e2e case with an "old build" device that announces nothing.
+
+---
+
+## 4. Conversations with an id of their own
+
+### 4.1 Kinds and ids
+
+| Kind | Id | Who creates it |
+|---|---|---|
+| `direct`: *the* chat with a person, what exists today | Derived, so both sides know it without a message: `"d:" + hash(sort(peerA, peerB))` | Nobody; it exists once there is a message |
+| `topic`: an extra chat with the same person ("Holiday planning") | Random UUID | Either side; announced with `conversation` (§4.3) |
+| `group`: several people, hosted by a phone in Server Mode | Random UUID | The host |
+
+- The existing `broadcast` thread becomes one `group` with a real id. A host can then have
+  several groups ("Team", "Family") on one advertisement, each with its own members.
+- **Decide:** whether `topic` is worth having at all, or whether "several conversations with
+  the same person" really means "a group of two". Mechanically a topic is a group whose
+  member list is just those two people. The difference is that either side can create one,
+  not only a host. Recommendation: build `direct` and `group` first; add `topic` only if a
+  use for it appears.
+
+### 4.2 Wire
+
+Every envelope that belongs to a conversation gets an optional id:
+
+```kotlin
+data class Text(senderId, messageId, sentAt, body, val conversationId: String? = null)
+data class ReadReceipt(senderId, messageId, val conversationId: String? = null)
+data class Typing(senderId, isTyping, val conversationId: String? = null)
+```
+
+- `null` means the `direct` chat with the sender. That is exactly what today's builds send,
+  so they stay compatible in both directions as long as §3's rule holds.
+- `messageId` stays sender-assigned and becomes unique per `(conversationId, senderId)`,
+  which is what de-duplication uses.
+
+### 4.3 A new envelope for conversation changes
+
+```kotlin
+@SerialName("conversation")
+data class ConversationUpdate(
+    override val senderId: String,
+    val conversationId: String,
+    val kind: String,            // "group" | "topic"
+    val revision: Int,           // increases with every change; a receiver keeps the highest
+    val title: String,
+    val members: List<Member>,   // peer id + name as the owner knows it
+    val ownerId: String,         // the host for a group, the creator for a topic
+) : Envelope
+```
+
+- **Only the owner changes a conversation.** Members can *leave*, which is a message to the
+  owner, who then sends the new revision. This avoids merging concurrent edits, which BLE
+  without a server cannot do well anyway.
+- With §5 in place, the owner signs the update. A relayed copy can then be checked by members
+  who never talked to the owner directly.
+- The owner sends it on change and again whenever a member connects, so a member who was
+  away catches up.
+
+### 4.4 Groups: the host relays
+
+Today clients do not see each other. Proposal:
+
+1. A client sends a group message to the host with the group's `conversationId`.
+2. The host stores it and **forwards the unchanged envelope** to every other connected
+   member. The `senderId` stays the author's (with §5, the author's signature too), so
+   members see who wrote it and the host cannot rewrite it.
+3. Members who are not connected **receive it on their next connection**. The client sends
+   `Sync(conversationId, lastSeenSentAt)`, and the host sends what is newer. This is
+   store-and-forward on the host phone only.
+   **Decide:** include this now, or relay to connected members only and show "only people
+   connected right now get this" (simpler; the gap shows quickly in a real group).
+4. Read receipts in a group go to the host, which counts them. "Read by 3 of 5" becomes
+   possible, and this also settles the deferred *read receipts from the server's Group
+   Chat* item.
+
+`PeripheralServerCore` gets the relay and sync logic, with tests in `PeripheralServerCoreTest`.
+The platform servers do not change: they still send one frame at a time.
+
+### 4.5 Schema
+
+A version bump, which wipes the database as usual:
+
+```
+chat_messages        id, conversationId, senderId, messageUuid, body, sentAt, receivedAt,
+                     deliveryStatus, readAt                     -- deviceId removed
+                     unique (conversationId, senderId, messageUuid)
+conversations        conversationId PK, kind, title?, ownerId?, revision,
+                     createdAt, isPinned, isMuted, isArchived    -- now created eagerly
+conversation_members conversationId, contactId, role            -- PK (conversationId, contactId)
+pending_messages     id, conversationId, recipientId, envelope JSON, createdAt, retryCount
+contacts             + protocol, capabilities                   (+ §5: publicKey via the id)
+```
+
+- **C1 still holds:** preview, last time and unread count are computed, not stored. Only the
+  join changes: messages are grouped by `conversationId`, and the title comes from the
+  conversation, or for `direct` from the other member's contact.
+- **C2 still holds:** the BLE role to use is a property of the *contact*
+  (`lastReachedAsServer`). A conversation reaches its members through their contacts. A group
+  is always reached through its host.
+
+### 4.6 App
+
+- **Routes:** `chat/{conversationId}` for everything, so `CHAT`, `SERVER_CHAT` and `BROADCAST`
+  merge. The screen resolves members to transports. Two of the three chat ViewModels merge
+  into one whose sending depends on the conversation's kind and on its members' roles. This
+  is the "extract sending" refactor that E4 direct reply has been waiting for.
+- **Notifications, deep links, `ConversationVisibility`:** already keyed on a value called
+  `conversationId`; the value changes, the code mostly does not.
+- **Chat list:** one row per conversation. A person with a direct chat and a topic gets two
+  rows. The UI to create topics and groups comes after the plumbing (§8, M4).
+
+---
+
+## 5. Identity as a key pair
+
+### 5.1 The id is the public key
+
+- Each install creates an **Ed25519** key pair on first launch, replacing the random UUID.
+- **The peer id is the public key**, base64url-encoded (43 characters). It is not a separate
+  value that points at a key.
+- With that, every stored peer id already *pins* the key: a contact cannot be quietly
+  replaced by a different key under the same id. A new key is a new contact by construction.
+- The id is 43 characters instead of 36. It stays opaque to the user; a short fingerprint is
+  shown where a person compares keys (§5.4).
+- **Decide:** the public key itself, or a hash of it (shorter, but then the key must travel
+  and be stored next to the id). Recommendation: the key itself, which leaves one value and
+  one place for mistakes.
+
+### 5.2 Handshake: prove it on every connection
+
+Today `Profile` is sent and believed. New flow, both directions, on every connection:
+
+```
+A → B   Hello(protocol, capabilities, peerId = pubKeyA, nonceA)
+B → A   Hello(protocol, capabilities, peerId = pubKeyB, nonceB)
+A → B   Profile(displayName, sig = signA("bluechat-v2" ‖ nonceB ‖ pubKeyB ‖ displayName))
+B → A   Profile(displayName, sig = signB("bluechat-v2" ‖ nonceA ‖ pubKeyA ‖ displayName))
+```
+
+- Each side signs the **other side's fresh nonce**, so a recorded handshake cannot be
+  replayed. Until a valid `Profile` arrives, the link carries nothing else, and the
+  coordinator does not create a contact or store a message.
+- On a GATT link, both the server's writes and the client's notifications belong to one
+  connection, so per-connection authentication is enough for 1:1 messages. **Relayed** group
+  messages (§4.4) are different: the host could forge them, so each one carries its
+  **author's signature** over `(conversationId, messageId, sentAt, body)`.
+- **What this does not stop:** a phone in the middle that relays the whole handshake between
+  two real devices. Stopping that needs a key exchange whose result protects the messages:
+  an ephemeral X25519 exchange signed with the identity key, then ChaCha20-Poly1305. That is
+  F1. The handshake leaves room for it; adding `ephemeralKey` to `Hello` is the start.
+- A peer without the `signed` capability (today's builds) is shown as "unverified". **Decide:**
+  allow unverified peers while only test phones exist and refuse them from F0, or refuse them
+  at once. Recommendation: allow them until F0, with the label.
+
+### 5.3 Key storage and library
+
+- **Library:** Ed25519 is in the Android platform crypto only from API 33, against our
+  minSdk of 24. On iOS, CryptoKit is Swift-only, so Kotlin/Native cannot call it directly.
+  A multiplatform library is therefore the simpler route. Candidates to compare before
+  choosing:
+  - a libsodium binding, which also covers X25519, ChaCha20-Poly1305 and Argon2 (needed by
+    §6 and F1);
+  - `cryptography-kotlin`, depending on its Ed25519 support per platform.
+
+  **Decide** after a spike that signs on both platforms.
+- **Android:** the Keystore cannot hold an Ed25519 key at API 24. The private key is stored
+  encrypted with an AES-GCM key that lives in the Keystore (`EncryptedFile`, or the same done
+  by hand).
+- **iOS:** the Keychain, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so it is not
+  restored onto another device by an iCloud backup. Moving the identity happens only through
+  §6, deliberately.
+
+### 5.4 Seeing whom you talk to
+
+- The contact screen shows a short **fingerprint**: the first bytes of a hash of the key,
+  grouped, for example `3F7A 91C2 0B4E`. Two people side by side can compare it. Scanning a
+  QR code instead can come later.
+- If someone you know shows up with a *different* key under the same name, they appear as a
+  new contact. That is what should happen, so nothing needs designing for it beyond a hint
+  ("You already have a contact named Anna").
+
+---
+
+## 6. Portability: moving to a new phone
+
+### 6.1 What moves
+
+| Bundle | Contents | Use |
+|---|---|---|
+| **Identity** | Key pair, display name | New phone; you are still you to everyone; your history stays behind |
+| **Full** | Identity + contacts (with nicknames, favourites, blocks) + conversations + members + messages | New phone with your history |
+
+- **Decide:** offer both, or only Full. Recommendation: both; Identity-only is small enough
+  to move as a QR code later.
+
+### 6.2 Format
+
+- A file `bluechat-export-<date>.bluechat`, readable on both platforms and independent of the
+  Room schema: a small header (`format: 1`, the creation time, the KDF parameters) and an
+  encrypted body holding JSON.
+  - **Key derivation:** Argon2id from a passphrase the person chooses. A minimum length is
+    enforced, because the file holds the private key.
+  - **Body:** XChaCha20-Poly1305 over the JSON.
+- The JSON has its own version and its own shape, with conversations, members and messages
+  as plain records. A schema version bump therefore never breaks an old export, and an
+  export from Android imports on iOS.
+- **Import only into an empty app**, at first launch or after a reset. Merging into an
+  existing history is sync, which is out of scope.
+
+### 6.3 Transfer and the old phone
+
+- **First:** export through the share sheet (Files, AirDrop, Nearby Share, a USB cable) and
+  import from a file. This adds no new transport.
+- **Later, perhaps:** phone-to-phone over the existing BLE link, using a one-time code shown
+  on the old phone. It is slow for a long history but needs nothing else.
+- **After an export the old phone still holds the key**, and nothing can stop that. The app
+  says so and offers "Remove this identity from this phone". Two live phones with one
+  identity work badly: both answer, and each sees half the messages. That is acceptable
+  as a user error, not as a feature.
+
+---
+
+## 7. The interaction framework (votes, estimation, games)
+
+Only the part that §3–§5 must make room for. Each feature gets its own short design when it
+is built.
+
+```kotlin
+@SerialName("interaction")
+data class Interaction(
+    override val senderId: String,
+    val conversationId: String?,     // same rule as Text
+    val interactionId: String,       // UUID chosen by whoever started it
+    val kind: String,                // "vote", "estimate", "game.<name>"
+    val messageId: String,           // de-duplication, as for Text
+    val event: JsonObject,           // kind-specific: start, answer, reveal, move, close
+) : Envelope
+```
+
+- **State comes from the events**, the same way the chat list comes from messages (C1). Each
+  kind is a pure function from the events received so far to state. It is easy to test with
+  no Bluetooth at all, and every device arrives at the same result.
+- **Storage:** one `interaction_events` table, and the chat shows one card per
+  `interactionId` at the position of its start.
+- **Capabilities** `interaction.<kind>` (§3). An old build gets the text fallback.
+- **Hidden votes (estimation):** if every vote went to every member, everyone could read
+  them before the reveal. Either:
+  - the host holds votes and announces only "4 of 5 voted" until the reveal (simple, but you
+    trust the host); or
+  - each member first sends a hash of `(vote, salt)` and then reveals (no trust needed, two
+    rounds).
+
+  **Decide** when estimation is designed. The 1:1 case has only two people and barely needs
+  hiding.
+- **Games:** turn-based only, with small events (a move, not the whole board) and validated
+  by the same pure function on every device, so a device sending an illegal move is ignored
+  rather than believed. The game is rebuilt from events after a reconnect.
+
+---
+
+## 8. Order of work
+
+Each step builds, passes the tests and can go onto the test phones on its own.
+
+| | Step | Contains | Why here |
+|---|---|---|---|
+| **M1** | Protocol versions | §3: `protocol` and `capabilities` in `Profile`, stored per contact, fallback rule, e2e "old build" case | Small, and every later step depends on it |
+| **M2** | Conversation ids, plumbing only | §4.2, §4.5, §4.6: schema, `conversationId` on the wire, `direct` and the existing group with real ids, merged routes and chat ViewModel. **No new UI**; the app looks the same | The biggest refactor; it is easiest while behaviour does not change. The e2e tests prove it |
+| **M3** | Keys and handshake | §5: spike and library choice, key per install, the id is the public key, signed `Profile`, fingerprint on the contact screen | Changes every stored peer id. That is free under the wipe rule, and must happen before F0 |
+| **M4** | Groups for real | §4.3, §4.4: `ConversationUpdate`, relay through the host, signed relayed messages, several groups, UI to create a group and manage its members; sync if decided | Needs M2 (ids) and M3 (signatures for relayed messages) |
+| **M5** | Export and import | §6: Identity and Full bundles, passphrase, import at first launch | Needs M3 (there is a key to move) and M2 (the shape of the data is final) |
+| **M6** | Interactions | §7, with yes/no votes as the first kind; then estimation, then a game | Needs M1 (capabilities) and M2 (conversation ids); groups (M4) are where votes are most useful |
+
+- **F0 comes after M5.** The schema is then the one that stays, and a migration chain starts
+  from it.
+- **F1** (encryption) can start once M3 is in; it continues the handshake.
+- **The two-phone retest of the robustness batch comes before M1.** All of this runs on that
+  transport.
+
+---
+
+## 9. Testing
+
+- **Unit:** codec round-trips, including old-format input (no `conversationId`, no
+  `protocol`); conversation id derivation (same on both sides); signatures and their
+  rejection (wrong nonce, wrong key, changed name); the interaction reducers.
+- **e2e** (`TwoPhoneConversationTest`, `SimulatedDevice`):
+  - an old build next to a new one;
+  - two conversations with one peer that never mix;
+  - a three-device group through a host, with one member offline for part of it;
+  - a device lying about its id is refused.
+- **`PeripheralServerCoreTest`:** relay, sync and the per-member read count.
+- **iOS UI tests:** the demo contact speaks the new protocol. Add a group created from the
+  host and a vote once M6 exists.
+- **On phones:** none of this proves anything about the radio, as always. The handshake adds
+  a round trip per connection, so measure connect time on the test phones before and after M3.
+
+---
+
+## 10. Decisions needed
+
+| # | Question | Recommendation |
+|---|---|---|
+| D1 | Separate `topic` conversations with one person, or only groups (including a group of two)? | `direct` + `group` first; `topic` only on demand |
+| D2 | Peer id = the public key, or a hash of it? | The key itself |
+| D3 | Group messages to members who are offline: host stores and forwards, or connected members only? | Store and forward on the host, in M4 |
+| D4 | Unverified peers (old builds): allowed with a label until F0, or refused now? | Allowed until F0 |
+| D5 | Export bundles: Identity and Full, or Full only? | Both |
+| D6 | Crypto library | Decided by the M3 spike; libsodium binding is the front runner because it also covers F1 and §6 |
+| D7 | Hidden votes: held by the host, or commit-reveal? | Decide when designing estimation (M6) |
