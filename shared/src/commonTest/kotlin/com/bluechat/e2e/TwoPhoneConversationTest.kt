@@ -141,6 +141,29 @@ class TwoPhoneConversationTest {
         assertEquals("hello everyone", carol.messagesIn(p.bob.peerId).single().message)
     }
 
+    @Test
+    fun `a group message with nobody connected is Failed, not Sent`() = runTest {
+        val p = phones()
+        p.bob.server.startAdvertising()
+        advanceUntilIdle()
+
+        p.bob.groupChat().sendMessage("is anyone there?")
+        advanceUntilIdle()
+
+        assertEquals("Failed", p.bob.messagesIn(BROADCAST_DEVICE_ID).single().deliveryStatus)
+    }
+
+    @Test
+    fun `a group message that reached someone is Sent`() = runTest {
+        val p = phones()
+        connect(p)
+
+        p.bob.groupChat().sendMessage("hello")
+        advanceUntilIdle()
+
+        assertEquals("Sent", p.bob.messagesIn(BROADCAST_DEVICE_ID).single { it.isFromLocalUser }.deliveryStatus)
+    }
+
     // --- Framing: long messages, both directions -----------------------------------------
 
     private val longText = buildString {

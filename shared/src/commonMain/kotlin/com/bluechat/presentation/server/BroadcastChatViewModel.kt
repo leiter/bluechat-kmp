@@ -52,8 +52,12 @@ class BroadcastChatViewModel(
             )
             val id = chatRepository.insertMessage(message)
             try {
-                server.sendToAll(messageId, text)
-                chatRepository.updateMessageStatus(id, DeliveryStatus.Sent)
+                val reached = server.sendToAll(messageId, text)
+                // Nobody connected, or nobody got all of it: that is not "Sent".
+                chatRepository.updateMessageStatus(
+                    id,
+                    if (reached > 0) DeliveryStatus.Sent else DeliveryStatus.Failed,
+                )
             } catch (_: Exception) {
                 chatRepository.updateMessageStatus(id, DeliveryStatus.Failed)
             }

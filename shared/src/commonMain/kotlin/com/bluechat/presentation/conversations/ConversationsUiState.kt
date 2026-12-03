@@ -18,6 +18,11 @@ data class ConversationsUiState(
     /** B5: presence per contact id. Absent means [Presence.NotNearby]. */
     val presence: Map<String, Presence> = emptyMap(),
     val showArchived: Boolean = false,
+    /**
+     * A problem the user should know about although no screen of its own is open: message
+     * intake, the server or the client failed. Null when there is none, or it was dismissed.
+     */
+    val errorMessage: String? = null,
     /** True only once the first database read has arrived, so "empty" is not shown while loading. */
     val isLoaded: Boolean = false,
 ) {

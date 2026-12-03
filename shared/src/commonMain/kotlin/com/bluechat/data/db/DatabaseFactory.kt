@@ -20,10 +20,10 @@ import kotlinx.coroutines.IO
  *
  * TODO(F0, release prep only): this is unconditional, so a **release** build would wipe user data
  *  just as silently as a debug one. The wipe must become debug-only before anything ships.
- *  That needs a build-variant value visible from `commonMain`, which this project cannot
- *  currently express: there is no `buildSrc` or `build-logic`, and Android's `BuildConfig` is
- *  not reachable from common code. The intended shape is a KMP convention plugin that
- *  generates an `isDebug` (or a `BuildVariant` enum) into a common source set, after which:
+ *  The build-variant value this needs now exists: `com.bluechat.util.isDebugBuild` (shared
+ *  library's `BuildConfig.DEBUG` on Android, `Platform.isDebugBinary` on iOS). It is not
+ *  applied here yet, because until the migration chain starts a release build would then
+ *  crash on any schema bump instead of wiping. At F0:
  *
  *    - debug   -> `fallbackToDestructiveMigration`, as now;
  *    - release -> `addMigrations(...)` only, with a **missing migration failing the build**

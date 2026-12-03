@@ -12,6 +12,8 @@ import com.juul.kable.ExperimentalApi
 import com.juul.kable.Peripheral
 import com.juul.kable.Scanner
 import com.juul.kable.State
+import com.juul.kable.UnmetRequirementException
+import com.juul.kable.UnmetRequirementReason
 import com.juul.kable.WriteType
 import com.juul.kable.characteristicOf
 import kotlinx.coroutines.CoroutineScope
@@ -246,7 +248,7 @@ class KableCentralController internal constructor(
             } catch (e: Exception) {
                 // Never swallow this: a failed scan is otherwise indistinguishable from
                 // "no devices nearby", which is extremely hard to diagnose.
-                _lastError.value = "Scan failed: ${e.message ?: e::class.simpleName}"
+                _lastError.value = describeScanFailure(e)
             } finally {
                 // Ends the job, so the next hold starts a fresh scan.
                 pruning.cancel()
@@ -465,6 +467,27 @@ class KableCentralController internal constructor(
             if (abandon(current)) {
                 _lastError.value = "Lost the connection and could not get it back."
             }
+        }
+    }
+
+    /**
+     * kable reports why a scan cannot run, but in its own words; the user needs to know what to
+     * do. Off and location-off come typed; unauthorized and unsupported only as a message.
+     */
+    internal fun describeScanFailure(e: Throwable): String {
+        if (e is UnmetRequirementException) {
+            return when (e.reason) {
+                UnmetRequirementReason.BluetoothDisabled -> "Bluetooth is off. Turn it on to find people nearby."
+                UnmetRequirementReason.LocationServicesDisabled ->
+                    "Location is off. This Android version needs it to scan for Bluetooth devices."
+            }
+        }
+        val message = e.message.orEmpty()
+        return when {
+            "authorized" in message || "permission" in message.lowercase() ->
+                "Bluechat is not allowed to use Bluetooth. Allow it in the system settings."
+            "support" in message -> "This device does not support Bluetooth Low Energy."
+            else -> "Scan failed: ${e.message ?: e::class.simpleName}"
         }
     }
 

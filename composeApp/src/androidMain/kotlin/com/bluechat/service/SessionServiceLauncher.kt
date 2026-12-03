@@ -41,6 +41,14 @@ class SessionServiceLauncher(
     }
 
     private fun launchService() {
+        if (!BluechatService.canRunInForeground(context)) {
+            // Starting it anyway would crash: on Android 14+ startForeground() throws without
+            // a Bluetooth permission, and a started service that never reaches the foreground
+            // is killed with ForegroundServiceDidNotStartInTimeException. The session works
+            // without it, only not in the background.
+            Log.w(TAG, "No Bluetooth permission: not keeping the session alive in the background")
+            return
+        }
         val intent = Intent(context, BluechatService::class.java)
         // Every transition into an active session is the direct result of a tap -- starting the
         // server, or picking a device to connect to -- so the app is in the foreground and the

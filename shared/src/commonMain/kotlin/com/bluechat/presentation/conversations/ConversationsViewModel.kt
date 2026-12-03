@@ -2,6 +2,7 @@ package com.bluechat.presentation.conversations
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bluechat.domain.messaging.MessageIntake
 import com.bluechat.domain.presence.PresenceTracker
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.BlePeripheralServer
@@ -9,6 +10,7 @@ import com.bluechat.domain.repository.ConversationRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -18,18 +20,34 @@ class ConversationsViewModel(
     server: BlePeripheralServer,
     presenceTracker: PresenceTracker,
     private val bleController: BleController,
+    intake: MessageIntake,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ConversationsUiState())
+
+    /**
+     * The newest problem from the parts that run whether or not their screen is open: message
+     * intake first (a lost message is the worst of them), then the server, then the client.
+     * Each of them keeps its error until the next one, so the banner hides an error the user
+     * dismissed until a different one turns up.
+     */
+    private val currentError = combine(intake.lastError, server.lastError, bleController.lastError) { intakeError, serverError, clientError ->
+        intakeError ?: serverError ?: clientError
+    }
+    private val dismissedError = MutableStateFlow<String?>(null)
+    private val error = combine(currentError, dismissedError) { current, dismissed ->
+        current?.takeIf { it != dismissed }
+    }
 
     val state = combine(
         _state,
         conversationRepository.observeAll(),
         conversationRepository.observeTotalUnread(),
         server.connectedClients,
-        presenceTracker.observe(),
-    ) { state, conversations, totalUnread, clients, presence ->
+        combine(presenceTracker.observe(), error, ::Pair),
+    ) { state, conversations, totalUnread, clients, (presence, errorMessage) ->
         state.copy(
+            errorMessage = errorMessage,
             presence = presence,
             conversations = conversations,
             totalUnread = totalUnread,
@@ -50,6 +68,10 @@ class ConversationsViewModel(
     override fun onCleared() {
         // Only this screen's own hold. The controller itself is a singleton and stays alive.
         bleController.setScanHold(SCAN_HOLDER, false)
+    }
+
+    fun dismissError() {
+        viewModelScope.launch { dismissedError.value = currentError.first() }
     }
 
     fun toggleShowArchived() {

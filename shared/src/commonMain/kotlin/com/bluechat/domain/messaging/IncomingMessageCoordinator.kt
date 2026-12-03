@@ -51,7 +51,7 @@ class IncomingMessageCoordinator(
     private val conversationRepository: ConversationRepository,
     private val conversationVisibility: ConversationVisibility,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-) {
+) : MessageIntake {
     private var started = false
 
     private val _lastError = MutableStateFlow<String?>(null)
@@ -59,10 +59,10 @@ class IncomingMessageCoordinator(
     /**
      * The most recent failure to process an inbound message, or `null` if there has been none.
      * The message that failed is lost; later ones are still processed. Kept until the next
-     * failure rather than cleared on success, so a one-off error does not vanish unseen. Not
-     * shown in the UI yet.
+     * failure rather than cleared on success, so a one-off error does not vanish unseen. The
+     * chat list shows it as a banner until the user dismisses it.
      */
-    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+    override val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
     fun start() {
         if (started) return

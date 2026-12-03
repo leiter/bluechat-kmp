@@ -32,6 +32,14 @@ carried forward: the central gives up after five reconnect attempts, so an outag
 ~2 minutes still needs a manual reconnect once the server is back (#17); and a scan failure
 sets `lastError` without logging anything, which cost time to diagnose twice.
 
+**Robustness batch (2026-12-02, merged into `dev` 2026-12-03):** no crash when the Android 14+ session
+service would start without a Bluetooth permission; distinct, actionable messages for Bluetooth
+off / not allowed / unsupported (iOS server and both clients), and one `CBPeripheralManager`
+per iOS server instead of a new one per start; group messages that reached nobody are Failed;
+background errors (message intake, server, client) show as a dismissible banner on the chat
+list; `isDebugBuild` for common code (see F0). Tested by unit, e2e and iOS UI tests; the
+Android service guard and the iOS server changes are not device-verified.
+
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 
 **Starting point:** BLE messaging works end to end on Android — discovery, connect, both
@@ -306,7 +314,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 139 tests, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 146 tests, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -457,11 +465,11 @@ What F0 consists of
 
 **1. The wipe is unconditional, and must not stay that way.** `createDatabase` registers
 `fallbackToDestructiveMigration` for every build, so a **release** APK would erase a real
-user's conversations exactly as silently as a debug one does on the test phones. Making it
-debug-only is not a one-line change: the value has to be visible from `commonMain`, and this
-project has no `buildSrc` or `build-logic`, while Android's `BuildConfig` cannot be reached
-from common code. The intended shape is the project's **first KMP convention plugin**,
-generating an `isDebug` / `BuildVariant` into a common source set, after which:
+user's conversations exactly as silently as a debug one does on the test phones. The value
+this needs, visible from `commonMain`, **exists since 2026-12-02**: `com.bluechat.util.isDebugBuild`
+(the shared library's `BuildConfig.DEBUG` on Android, `Platform.isDebugBinary` on iOS), so no
+convention plugin is needed. It is deliberately not applied to the database yet: before the
+migration chain exists, a release build would crash on a schema bump instead. At F0:
 
 | Variant | Behaviour |
 |---------|-----------|

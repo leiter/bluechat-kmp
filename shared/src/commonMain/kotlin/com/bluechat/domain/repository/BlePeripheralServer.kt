@@ -19,8 +19,14 @@ interface BlePeripheralServer {
     fun startAdvertising()
     fun stopAdvertising()
 
-    /** Sends to every connected client. [messageId] is carried on the wire for de-duplication. */
-    suspend fun sendToAll(messageId: String, body: String)
+    /**
+     * Sends to every connected client. [messageId] is carried on the wire for de-duplication.
+     *
+     * @return how many clients received the whole message. 0 means it reached nobody, which
+     *   the caller must not show as Sent. A client that fails part-way is reported through
+     *   [lastError] and skipped; it is not an error for the rest.
+     */
+    suspend fun sendToAll(messageId: String, body: String): Int
 
     /**
      * Sends to one client, addressed by its transport id.

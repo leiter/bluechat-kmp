@@ -1,5 +1,9 @@
 package com.bluechat.presentation.conversations
 
+import kotlin.test.assertNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import com.bluechat.domain.messaging.MessageIntake
 import app.cash.turbine.test
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.presence.Presence
@@ -51,10 +55,51 @@ class ConversationsViewModelTest {
         server = server,
         presenceTracker = PresenceTracker(bleController, server, contacts, tickMillis = 0),
         bleController = bleController,
+        intake = intake,
     )
+
+    private val intake = object : MessageIntake {
+        override val lastError = MutableStateFlow<String?>(null)
+    }
 
     @AfterTest
     fun tearDown() = Dispatchers.resetMain()
+
+    /** The state as the screen sees it, with something collecting it. */
+    private fun TestScope.shownState(viewModel: ConversationsViewModel): () -> ConversationsUiState {
+        backgroundScope.launch { viewModel.state.collect {} }
+        return {
+            testDispatcher.scheduler.advanceUntilIdle()
+            viewModel.state.value
+        }
+    }
+
+    @Test
+    fun `a failed message intake shows on the chat list, ahead of other errors`() = runTest {
+        val viewModel = createViewModel()
+        val state = shownState(viewModel)
+        assertNull(state().errorMessage)
+
+        server.lastError.value = "Advertising failed"
+        assertEquals("Advertising failed", state().errorMessage)
+
+        intake.lastError.value = "Could not process an incoming message: disk full"
+        assertEquals("Could not process an incoming message: disk full", state().errorMessage)
+    }
+
+    @Test
+    fun `a dismissed error stays hidden until a different one comes`() = runTest {
+        val viewModel = createViewModel()
+        val state = shownState(viewModel)
+        intake.lastError.value = "first problem"
+        assertEquals("first problem", state().errorMessage)
+
+        viewModel.dismissError()
+        assertNull(state().errorMessage)
+
+        intake.lastError.value = "second problem"
+        assertEquals("second problem", state().errorMessage)
+    }
 
     @Test
     fun `the chat list holds the scan only while it is visible`() = runTest {
@@ -396,12 +441,12 @@ class FakePeripheralServer : BlePeripheralServer {
         _connectedClients.value = identifiers.map { ConnectedClient(it, null) }
     }
 
-    override val lastError: StateFlow<String?> = MutableStateFlow(null)
+    override val lastError = MutableStateFlow<String?>(null)
 
     override fun startAdvertising() {}
     override fun stopAdvertising() {}
     override suspend fun sendTo(deviceId: String, messageId: String, body: String) {}
-    override suspend fun sendToAll(messageId: String, body: String) {}
+    override suspend fun sendToAll(messageId: String, body: String) = 0
 
     /** (transportId, messageId) of every read receipt sent. */
     val sentReadReceipts = mutableListOf<Pair<String, String>>()

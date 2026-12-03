@@ -82,6 +82,11 @@ android {
         minSdk = libs.versions.android.minSdk.get().toInt()
     }
 
+    // For BuildConfig.DEBUG, behind isDebugBuild (util/BuildInfo.kt).
+    buildFeatures {
+        buildConfig = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

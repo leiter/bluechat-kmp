@@ -140,11 +140,14 @@ internal class PeripheralServerCore<C : Any>(
         send(id, textEnvelope(messageId, body), Mode.Required)
     }
 
-    suspend fun sendToAll(messageId: String, body: String) {
+    /**
+     * @return how many clients received the whole message: 0 when nobody is connected. One
+     * client leaving or failing part-way is reported and skipped, not an error for the rest.
+     */
+    suspend fun sendToAll(messageId: String, body: String): Int {
         val envelope = textEnvelope(messageId, body)
         val ids = withContext(confined) { clients.keys.toList() }
-        // A client that leaves during the broadcast is skipped, not an error for the rest.
-        ids.forEach { send(it, envelope, Mode.SkipIfGone) }
+        return ids.count { send(it, envelope, Mode.BestEffort) }
     }
 
     /** Best effort: does nothing if [id] is no longer connected. */
@@ -171,9 +174,6 @@ internal class PeripheralServerCore<C : Any>(
         /** A missing client and transport errors both reach the caller. */
         Required,
 
-        /** A client that has left is skipped; transport errors still reach the caller. */
-        SkipIfGone,
-
         /** Nothing reaches the caller; transport errors go to [reportError]. */
         BestEffort,
     }
@@ -183,8 +183,9 @@ internal class PeripheralServerCore<C : Any>(
      * every frame: one that leaves part-way gets nothing more, and in [Mode.Required] the
      * caller hears about it rather than marking a half-sent message Sent.
      */
-    private suspend fun send(id: String, envelope: Envelope, mode: Mode) {
-        try {
+    /** @return whether [id] received every frame. */
+    private suspend fun send(id: String, envelope: Envelope, mode: Mode): Boolean {
+        return try {
             sendLock.withLock {
                 withContext(confined) {
                     val first = clients[id] ?: return@withContext missing(id, mode)
@@ -193,6 +194,7 @@ internal class PeripheralServerCore<C : Any>(
                         val client = clients[id] ?: return@withContext missing(id, mode)
                         transport.send(client.handle, frame)
                     }
+                    true
                 }
             }
         } catch (e: CancellationException) {
@@ -200,11 +202,13 @@ internal class PeripheralServerCore<C : Any>(
         } catch (e: Exception) {
             if (mode != Mode.BestEffort) throw e
             reportError("Could not send to $id: ${e.message ?: e::class.simpleName}")
+            false
         }
     }
 
-    private fun missing(id: String, mode: Mode) {
+    private fun missing(id: String, mode: Mode): Boolean {
         if (mode == Mode.Required) error("Client $id is not connected")
+        return false
     }
 
     // --- Internals, all on [confined]. ---------------------------------------------------------

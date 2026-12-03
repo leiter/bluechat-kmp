@@ -29,7 +29,11 @@ import platform.CoreBluetooth.CBCharacteristic
 import platform.CoreBluetooth.CBCharacteristicPropertyNotify
 import platform.CoreBluetooth.CBCharacteristicPropertyRead
 import platform.CoreBluetooth.CBCharacteristicPropertyWrite
+import platform.CoreBluetooth.CBManagerState
+import platform.CoreBluetooth.CBManagerStatePoweredOff
 import platform.CoreBluetooth.CBManagerStatePoweredOn
+import platform.CoreBluetooth.CBManagerStateUnauthorized
+import platform.CoreBluetooth.CBManagerStateUnsupported
 import platform.CoreBluetooth.CBMutableCharacteristic
 import platform.CoreBluetooth.CBMutableService
 import platform.CoreBluetooth.CBPeripheralManager
@@ -65,6 +69,13 @@ class IosBlePeripheralServer(
 
     // CoreBluetooth components
     private var peripheralManager: CBPeripheralManager? = null
+
+    /**
+     * Whether the user wants the server running. The manager outlives a stop, and CoreBluetooth
+     * reports "powered on" again whenever Bluetooth comes back; without this, turning Bluetooth
+     * off and on restarted a server the user had stopped.
+     */
+    private var wantAdvertising = false
     private var messageCharacteristic: CBMutableCharacteristic? = null
 
     // UUIDs
@@ -115,18 +126,23 @@ class IosBlePeripheralServer(
     private inner class PeripheralManagerDelegate : NSObject(), CBPeripheralManagerDelegateProtocol {
 
         override fun peripheralManagerDidUpdateState(peripheral: CBPeripheralManager) {
-            when (peripheral.state) {
-                CBManagerStatePoweredOn -> {
-                    initService()
-                }
-                else -> {
-                    // CoreBluetooth has dropped every connection and published service, so
-                    // nobody is subscribed any more.
-                    core.allClientsGone()
-                    _lastError.value = "Bluetooth is not powered on"
-                    _serverState.value = ServerState.Error
-                }
+            val state = peripheral.state
+            if (state == CBManagerStatePoweredOn) {
+                if (wantAdvertising) initService()
+                return
             }
+            // Every other state means CoreBluetooth has dropped every connection and published
+            // service, so nobody is subscribed any more.
+            core.allClientsGone()
+            val problem = describeUnavailable(state)
+            if (problem == null) {
+                // Unknown or Resetting: passing states at start-up or while the stack restarts.
+                // Wait for the next update instead of flashing an error.
+                if (_serverState.value == ServerState.Advertising) _serverState.value = ServerState.Idle
+                return
+            }
+            _lastError.value = problem
+            _serverState.value = ServerState.Error
         }
 
         override fun peripheralManager(peripheral: CBPeripheralManager, didAddService: CBService, error: NSError?) {
@@ -219,12 +235,31 @@ class IosBlePeripheralServer(
         peripheralManager?.addService(service)
     }
 
+    /**
+     * One manager for the life of this server. Creating a new one on every start leaked the
+     * previous manager with its published service still attached.
+     */
     override fun startAdvertising() {
-        // Create peripheral manager - it will call delegate when state updates
-        peripheralManager = CBPeripheralManager(delegate = peripheralManagerDelegate, queue = null)
+        wantAdvertising = true
+        _lastError.value = null
+        val manager = peripheralManager
+        if (manager == null) {
+            // Calls peripheralManagerDidUpdateState once it knows the Bluetooth state.
+            peripheralManager = CBPeripheralManager(delegate = peripheralManagerDelegate, queue = null)
+            return
+        }
+        if (manager.state == CBManagerStatePoweredOn) {
+            manager.stopAdvertising()
+            manager.removeAllServices()
+            initService()
+        } else {
+            // The delegate is not told the state again; report it now.
+            peripheralManagerDelegate.peripheralManagerDidUpdateState(manager)
+        }
     }
 
     override fun stopAdvertising() {
+        wantAdvertising = false
         peripheralManager?.stopAdvertising()
         peripheralManager?.removeAllServices()
         core.allClientsGone()
@@ -232,6 +267,18 @@ class IosBlePeripheralServer(
     }
 
     private companion object {
+        /**
+         * What to tell the user about a state in which the server cannot run, or null for the
+         * passing states (Unknown, Resetting) that are not worth an error.
+         */
+        fun describeUnavailable(state: CBManagerState): String? = when (state) {
+            CBManagerStatePoweredOff -> "Bluetooth is off. Turn it on in Control Center or Settings."
+            CBManagerStateUnauthorized ->
+                "Bluechat is not allowed to use Bluetooth. Allow it in Settings → Bluechat → Bluetooth."
+            CBManagerStateUnsupported -> "This device does not support Bluetooth Low Energy."
+            else -> null
+        }
+
         /** ATT default MTU of 23 minus the 3-byte ATT header. */
         const val DEFAULT_MAX_FRAME_SIZE = 20
 

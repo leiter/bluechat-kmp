@@ -113,6 +113,7 @@ fun App() {
                     onContacts = { navController.navigate("contacts") },
                     onServerMode = { navController.navigate("server") },
                     onSettingsClicked = { navController.navigate("settings") },
+                    onDismissError = viewModel::dismissError,
                 )
             }
 

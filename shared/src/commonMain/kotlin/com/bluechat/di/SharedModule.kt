@@ -9,6 +9,7 @@ import com.bluechat.data.repository.ConversationRepositoryImpl
 import com.bluechat.data.repository.MessageQueueRepositoryImpl
 import com.bluechat.data.repository.PeerDirectoryImpl
 import com.bluechat.domain.messaging.IncomingMessageCoordinator
+import com.bluechat.domain.messaging.MessageIntake
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.presence.PresenceTracker
 import com.bluechat.domain.repository.BleController
@@ -56,7 +57,7 @@ val sharedModule = module {
             conversationRepository = get(),
             conversationVisibility = get(),
         )
-    }
+    } bind MessageIntake::class
     singleOf(::ConversationVisibility)
     // Spelled out: singleOf would also try to inject the clock and tick parameters.
     single { PresenceTracker(bleController = get(), server = get(), contactRepository = get()) }

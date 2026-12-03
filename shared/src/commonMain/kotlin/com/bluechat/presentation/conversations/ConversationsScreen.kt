@@ -67,6 +67,7 @@ fun ConversationsScreen(
     onContacts: () -> Unit,
     onServerMode: () -> Unit,
     onSettingsClicked: () -> Unit,
+    onDismissError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var deleting by remember { mutableStateOf<Conversation?>(null) }
@@ -122,6 +123,7 @@ fun ConversationsScreen(
         modifier = modifier,
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            state.errorMessage?.let { ErrorBanner(message = it, onDismiss = onDismissError) }
             if (state.isEmpty) {
                 EmptyState(showArchived = state.showArchived, onNewChat = onNewChat)
             } else {
@@ -331,6 +333,24 @@ private fun EmptyState(showArchived: Boolean, onNewChat: () -> Unit) {
         if (!showArchived) {
             Spacer(Modifier.height(16.dp))
             TextButton(onClick = onNewChat) { Text("New chat") }
+        }
+    }
+}
+
+/** A problem from something running in the background, until the user dismisses it. */
+@Composable
+private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDismiss) { Text("Dismiss") }
         }
     }
 }
