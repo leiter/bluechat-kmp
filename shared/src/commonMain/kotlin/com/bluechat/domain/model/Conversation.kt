@@ -24,6 +24,16 @@ data class Conversation(
      * central-role connection that does not exist.
      */
     val peerTransportId: String?,
+    /**
+     * Which BLE role [peerTransportId] was last reached in: `true` when this peer dialled our
+     * GATT server, so a reply must go out through the peripheral role.
+     *
+     * `null` until a connection with this peer has completed. It is recorded rather than
+     * inferred from whoever is connected right now, because that inference opened the
+     * central-role screen -- which can never reply to a client of ours -- every time the peer
+     * happened to be away (defect #19).
+     */
+    val peerReachedAsServer: Boolean?,
     val isBlocked: Boolean,
     val isPinned: Boolean,
     val isMuted: Boolean,

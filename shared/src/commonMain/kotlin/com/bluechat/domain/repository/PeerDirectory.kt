@@ -14,13 +14,25 @@ import kotlinx.coroutines.flow.Flow
 interface PeerDirectory {
 
     /**
-     * Records that [peerId] is currently reachable at [transportId].
+     * Records that [peerId] is currently reachable at [transportId], in the role given by
+     * [reachedAsServer]: `true` when the packet came up through our GATT server, so this peer
+     * is a client of ours and a reply has to go out through the peripheral role.
+     *
+     * The role is stored rather than inferred later. Both sides announce themselves as soon as
+     * a connection comes up, so this runs on every connection, and the chat list can tell how
+     * to reach a peer even while nobody is connected -- which is exactly when guessing from the
+     * live client list sent the user to a screen that could not send (defect #19).
      *
      * [displayName] is `null` when the caller has no name to offer (a chat message, say, as
      * opposed to an identity announcement). In that case any previously announced name is
      * kept rather than overwritten.
      */
-    suspend fun remember(peerId: String, transportId: String, displayName: String? = null)
+    suspend fun remember(
+        peerId: String,
+        transportId: String,
+        reachedAsServer: Boolean,
+        displayName: String? = null,
+    )
 
     /**
      * The conversation key to use for the peer currently reachable at [transportId]: its stable

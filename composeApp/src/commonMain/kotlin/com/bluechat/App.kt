@@ -80,7 +80,10 @@ fun App() {
                             // keyed on the transport address, which is what that screen
                             // sends on. Opening the client screen here would render the
                             // history correctly and then fail every reply, because the
-                            // central-role connection does not exist.
+                            // central-role connection does not exist. Which role that is comes
+                            // from the contact, not from who happens to be connected: reading
+                            // it off the live list sent a client of ours that had stepped away
+                            // to the client screen, where replies queued forever (#19).
                             state.isServerSide(conversation) ->
                                 navController.navigate("server/chat/${conversation.peerTransportId}")
 

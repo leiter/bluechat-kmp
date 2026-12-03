@@ -29,8 +29,10 @@ import androidx.room.RoomDatabaseConstructor
     ],
     // 7: B1. `peers` grew into `contacts` and `favorite_devices` was dropped into it.
     // 8: C1. `conversations`, holding only per-conversation flags.
+    // 9: #19. `contacts.lastReachedAsServer`, so the chat list knows which role can reach a
+    //    peer without guessing from who is connected at the time.
     // No migrations -- see the schema policy above.
-    version = 8,
+    version = 9,
 )
 @ConstructedBy(ChatDatabaseConstructor::class)
 abstract class ChatDatabase : RoomDatabase() {

@@ -196,7 +196,56 @@ class ConversationsViewModelTest {
     }
 
     @Test
-    fun `a conversation whose peer is not connected to our server is client side`() = runTest {
+    fun `a client of ours stays server side while it is away`() = runTest {
+        // Defect #19: the role used to be read off the live client list, so a client that had
+        // merely stepped away opened the central-role screen -- which has no link to it and
+        // never will, so every reply typed there was queued for a drain that cannot come.
+        repository.set(
+            conversation(
+                "peer-1",
+                peerTransportId = "AA:BB:CC:DD:EE:FF",
+                peerReachedAsServer = true,
+            )
+        )
+        server.setClients()
+        val viewModel = createViewModel()
+
+        viewModel.state.test {
+            awaitItem()
+            testDispatcher.scheduler.advanceUntilIdle()
+            val state = expectMostRecentItem()
+            assertTrue(state.isServerSide(state.visibleConversations.first()))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a peer we dialled stays client side even while it is connected to our server`() = runTest {
+        // Both roles can be live at once. The recorded role is the one that last carried
+        // traffic, so it decides; being in the client list as well does not override it.
+        repository.set(
+            conversation(
+                "peer-1",
+                peerTransportId = "AA:BB:CC:DD:EE:FF",
+                peerReachedAsServer = false,
+            )
+        )
+        server.setClients("AA:BB:CC:DD:EE:FF")
+        val viewModel = createViewModel()
+
+        viewModel.state.test {
+            awaitItem()
+            testDispatcher.scheduler.advanceUntilIdle()
+            val state = expectMostRecentItem()
+            assertFalse(state.isServerSide(state.visibleConversations.first()))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a peer with no recorded role falls back to the live client list`() = runTest {
+        // Only a peer we have never completed a connection with has no role, and then the
+        // live list is the best guess there is.
         repository.set(conversation("peer-1", peerTransportId = "AA:BB:CC:DD:EE:FF"))
         server.setClients()
         val viewModel = createViewModel()
@@ -270,6 +319,7 @@ class ConversationsViewModelTest {
         unreadCount: Int = 0,
         isArchived: Boolean = false,
         peerTransportId: String? = null,
+        peerReachedAsServer: Boolean? = null,
     ) = Conversation(
         conversationId = id,
         title = id,
@@ -280,6 +330,7 @@ class ConversationsViewModelTest {
         isGroup = false,
         isKnownContact = true,
         peerTransportId = peerTransportId,
+        peerReachedAsServer = peerReachedAsServer,
         isBlocked = false,
         isPinned = false,
         isMuted = false,

@@ -41,8 +41,20 @@ data class ConversationsUiState(
         else -> presence[conversation.conversationId] ?: Presence.NotNearby
     }
 
-    /** True when this conversation must be opened on the server's chat screen, not the client's. */
-    fun isServerSide(conversation: Conversation): Boolean =
-        conversation.peerTransportId != null &&
-            conversation.peerTransportId in connectedClientTransportIds
+    /**
+     * True when this conversation must be opened on the server's chat screen, not the client's.
+     *
+     * Decided by the role the peer was last reached in, which is recorded on the contact. Only
+     * a peer we have never completed a connection with has no role yet, and for that one the
+     * live client list is still the best guess available.
+     *
+     * This used to be the live list alone. That is right while the peer is connected and wrong
+     * the rest of the time: a client of ours that had merely stepped away opened the
+     * central-role screen, which has no link to it and never will, so every reply typed there
+     * was queued for a drain that could not come (defect #19).
+     */
+    fun isServerSide(conversation: Conversation): Boolean {
+        val transportId = conversation.peerTransportId ?: return false
+        return conversation.peerReachedAsServer ?: (transportId in connectedClientTransportIds)
+    }
 }

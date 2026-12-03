@@ -15,20 +15,22 @@ as up with nothing crossing) was fixed on 2026-12-02 and **re-verified on two ph
 path. The same run verified the `PeripheralServerCore` move, the outbox, read receipts and
 the server marking a send `Failed` when the client is gone.
 
-That run found three new defects; two are already **fixed and verified on two phones the same
-day**. **#17** — the server never recovered from a Bluetooth off/on cycle and kept claiming
+That run found three new defects, **all three fixed and verified on two phones the same day**.
+**#17** — the server never recovered from a Bluetooth off/on cycle and kept claiming
 "Advertising" with a client connected, the mirror image of #16 — is fixed:
 `AndroidBlePeripheralServer` now watches the adapter state, the callback CoreBluetooth already
 gives iOS. **#18** — a fast reconnect could frame a whole link at the 23-byte default, because
 we read the negotiated MTU from kable state written *after* the call we await returns — is
 fixed by using what `requestMtu` returns, and verified over 22 rapid reconnects, all at the
-full frame size. **#19** is **open**: on the server phone a Chats row opens the client-role
-chat whenever the client is not connected at that instant, and anything typed there queues
-forever, because the conversation's BLE role is inferred from live state instead of recorded.
+full frame size. **#19** — on the server phone a Chats row opened the client-role chat whenever
+the client was not connected at that instant, and anything typed there queued forever — is
+fixed by recording which role last reached a peer on its contact instead of inferring it from
+who is connected, and verified with a `Failed` (not `Queued`) send to an absent client.
 
-**Next: #19**, then F2 on an iPhone/iPad. A follow-up to #17: the central gives up after five
-reconnect attempts, so an outage longer than ~2 minutes still needs a manual reconnect once
-the server is back.
+**Next: F2 on an iPhone/iPad**, the first run of this code on Apple hardware. Two follow-ups
+carried forward: the central gives up after five reconnect attempts, so an outage longer than
+~2 minutes still needs a manual reconnect once the server is back (#17); and a scan failure
+sets `lastError` without logging anything, which cost time to diagnose twice.
 
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 

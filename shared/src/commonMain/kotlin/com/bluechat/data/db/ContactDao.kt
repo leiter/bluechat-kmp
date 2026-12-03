@@ -19,17 +19,21 @@ interface ContactDao {
      * inbound traffic and UI actions run on different coroutines.
      *
      * `COALESCE` is what keeps an announced name from being erased by a later message that
-     * carries no name.
+     * carries no name. [reachedAsServer] is deliberately *not* coalesced: it is a fact about
+     * the connection this packet arrived on, and the most recent one is the only one worth
+     * keeping. A peer that dialled us yesterday and that we dialled today is reachable today
+     * through the central role.
      */
     @Query(
         """
         INSERT INTO contacts (
-            contactId, announcedName, nickname, lastTransportId,
+            contactId, announcedName, nickname, lastTransportId, lastReachedAsServer,
             firstSeenAt, lastSeenAt, isFavourite, isBlocked
         )
-        VALUES (:contactId, :announcedName, NULL, :transportId, :now, :now, 0, 0)
+        VALUES (:contactId, :announcedName, NULL, :transportId, :reachedAsServer, :now, :now, 0, 0)
         ON CONFLICT(contactId) DO UPDATE SET
             lastTransportId = :transportId,
+            lastReachedAsServer = :reachedAsServer,
             lastSeenAt = :now,
             announcedName = COALESCE(:announcedName, announcedName)
         """
@@ -38,6 +42,7 @@ interface ContactDao {
         contactId: String,
         transportId: String,
         announcedName: String?,
+        reachedAsServer: Boolean,
         now: Long,
     )
 

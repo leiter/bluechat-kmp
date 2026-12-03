@@ -44,11 +44,18 @@ class ServerChatViewModel(
         _uiState,
         conversationKey.flatMapLatest(chatRepository::getMessagesForDevice),
         peerDirectory.observeDisplayName(transportId),
-    ) { ui, messages, peerName ->
+        server.connectedClients,
+    ) { ui, messages, peerName, clients ->
         ui.copy(
             messages = messages,
             deviceName = peerName,
-            isConnected = true,
+            // Read from the live client list rather than hardcoded true. Since #19 the chat
+            // list opens this screen for a client of ours whether or not it is connected --
+            // that is the point, because no other screen can reply to one -- so the indicator
+            // has to be able to say "away". [sendMessage] then records a Failed message, which
+            // is honest, instead of the client screen's Queued, which here would be a promise
+            // nothing can keep.
+            isConnected = clients.any { it.identifier == transportId },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
 
@@ -108,8 +115,9 @@ class ServerChatViewModel(
      * Marks every unread inbound message read and sends the client a receipt for each.
      *
      * Marked read even when the receipt cannot go out (client gone), so the unread badge
-     * does not stick. In practice this screen is only reachable for a connected client. A
-     * receipt lost that way leaves the client's message at Sent instead of Read.
+     * does not stick -- which since #19 is the ordinary case, as this screen opens for a client
+     * of ours whether or not it is connected. A receipt lost that way leaves the client's
+     * message at Sent instead of Read.
      */
     private suspend fun acknowledgeUnread() {
         val conversationId = conversationKey.first()

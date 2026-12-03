@@ -68,6 +68,7 @@ private fun ConversationSummaryRow.toDomain(): Conversation {
         isGroup = isGroup,
         isKnownContact = contactId != null,
         peerTransportId = peerTransportId,
+        peerReachedAsServer = peerReachedAsServer,
         isBlocked = isBlocked == true,
         isPinned = isPinned,
         isMuted = isMuted,

@@ -43,6 +43,7 @@ interface ConversationDao {
             c.announcedName AS announcedName,
             c.nickname AS nickname,
             c.lastTransportId AS peerTransportId,
+            c.lastReachedAsServer AS peerReachedAsServer,
             c.isBlocked AS isBlocked,
             COALESCE(v.isPinned, 0) AS isPinned,
             COALESCE(v.isMuted, 0) AS isMuted,

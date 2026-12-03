@@ -77,11 +77,18 @@ class InMemoryContactDao : ContactDao {
     val all: Collection<ContactEntity> get() = rows.value.values
 
     /** Same upsert as the SQL: user-owned columns are never touched, a null name keeps the old one. */
-    override suspend fun touch(contactId: String, transportId: String, announcedName: String?, now: Long) {
+    override suspend fun touch(
+        contactId: String,
+        transportId: String,
+        announcedName: String?,
+        reachedAsServer: Boolean,
+        now: Long,
+    ) {
         rows.update { map ->
             val existing = map[contactId]
             val row = existing?.copy(
                 lastTransportId = transportId,
+                lastReachedAsServer = reachedAsServer,
                 lastSeenAt = now,
                 announcedName = announcedName ?: existing.announcedName,
             ) ?: ContactEntity(
@@ -89,6 +96,7 @@ class InMemoryContactDao : ContactDao {
                 announcedName = announcedName,
                 nickname = null,
                 lastTransportId = transportId,
+                lastReachedAsServer = reachedAsServer,
                 firstSeenAt = now,
                 lastSeenAt = now,
                 isFavourite = false,

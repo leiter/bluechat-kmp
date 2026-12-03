@@ -93,8 +93,9 @@ protocol, GATT, schema). Its Part 2 is history.
 - **GATT:** one service, one message characteristic (`BleGattProfile`). Notifications
   require the standard CCCD `0x2902`. The custom descriptor alone is not enough (defect #3).
 - **Conversations** are derived from messages. The `conversations` table holds only
-  pinned/muted/archived flags. A conversation does **not** record which BLE role owns it: the
-  chat list infers that from the server's live client list, which is defect #19.
+  pinned/muted/archived flags. Which BLE role can reach a peer is recorded on the *contact*,
+  as `lastReachedAsServer`, alongside `lastTransportId` -- not on the conversation, whose table
+  is only for flags the user sets and whose rows are created lazily.
 - **Navigation:** string routes in `composeApp/.../App.kt`. The start destination is
   `conversations`.
 
@@ -171,12 +172,14 @@ bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small state
   nothing re-reads it (defect #18). `requestLargeMtu()` therefore *returns* the agreed MTU and
   `frameSizeFrom` takes the larger of that and the reported maximum. Do not go back to reading
   one source.
-- **A conversation's BLE role is inferred, not stored**, from whether its `peerTransportId` is
-  in the server's live client list. On the server phone a Chats row therefore opens the
-  *client-role* chat whenever that list is momentarily empty, and messages typed there queue
-  forever — the server phone has no central link (defect #19, open). `ServerChatViewModel`
-  never produces `Queued`, so a queued message on the server side is always this. Reach a
-  client through Server Mode → Connected Clients.
+- **Never decide a peer's BLE role from the live client list.** It is right only while the
+  peer is connected, and the chat list has to be right the rest of the time too: a client of
+  ours that had stepped away used to open the *central-role* chat, which has no link to it and
+  never will, so every reply queued forever (defect #19). The role is recorded on the contact
+  when a connection comes up — `IncomingMessageCoordinator` already knows it, both sides
+  announce themselves immediately — and `isServerSide` reads that, falling back to the live
+  list only for a peer we have never connected to. `ServerChatViewModel` never produces
+  `Queued`, so a queued message on the server side still means the wrong screen is open.
 - Android ≤ 11 needs the legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` permissions and Location on to
   scan. Do not remove the legacy manifest entries (defect #1).
 - **Android silently degrades an app that starts more than five scans in 30 seconds** to an

@@ -17,6 +17,7 @@ data class ConversationSummaryRow(
     val announcedName: String?,
     val nickname: String?,
     val peerTransportId: String?,
+    val peerReachedAsServer: Boolean?,
     val isBlocked: Boolean?,
     val isPinned: Boolean,
     val isMuted: Boolean,

@@ -17,10 +17,16 @@ class PeerDirectoryImpl(
     private val dao: ContactDao,
 ) : PeerDirectory {
 
-    override suspend fun remember(peerId: String, transportId: String, displayName: String?) {
+    override suspend fun remember(
+        peerId: String,
+        transportId: String,
+        reachedAsServer: Boolean,
+        displayName: String?,
+    ) {
         dao.touch(
             contactId = peerId,
             transportId = transportId,
+            reachedAsServer = reachedAsServer,
             // NULL leaves any previously announced name in place -- see ContactDao.touch.
             announcedName = displayName?.takeIf { it.isNotBlank() },
             now = Clock.System.now().toEpochMilliseconds(),

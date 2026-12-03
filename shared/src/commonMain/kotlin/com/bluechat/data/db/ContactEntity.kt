@@ -25,6 +25,13 @@ import androidx.room.PrimaryKey
  * [lastTransportId] is the most recent Bluetooth address / CoreBluetooth UUID this contact was
  * seen at. It is expected to change, is indexed because every inbound packet looks a contact up
  * by it, and is explicitly *not* an identity.
+ *
+ * [lastReachedAsServer] is its sibling: *which role* that address was last reached in. The two
+ * BLE roles are asymmetric by decision (E3), so an address alone does not say how to send to a
+ * peer, and the chat list used to guess from whoever happened to be connected at the time --
+ * which opened the wrong screen whenever nobody was (defect #19). `null` means we have never
+ * completed a connection with this contact, which is normal for one that exists only because
+ * it was named in a conversation.
  */
 @Entity(
     tableName = "contacts",
@@ -36,6 +43,7 @@ data class ContactEntity(
     val announcedName: String?,
     val nickname: String?,
     val lastTransportId: String,
+    val lastReachedAsServer: Boolean? = null,
     val firstSeenAt: Long,
     val lastSeenAt: Long,
     val isFavourite: Boolean,

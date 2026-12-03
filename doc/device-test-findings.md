@@ -571,7 +571,7 @@ paths under stress — `connect attempt 1 failed: Disconnect requested` (Disconn
 mid-connect) and `disconnect ... timed out; releasing it anyway`, which then connected at 514
 — and produced no zombie in any of the 22 cycles.
 
-### 19. On the server phone, a Chats row opens the wrong chat screen — OPEN
+### 19. On the server phone, a Chats row opens the wrong chat screen — FIXED AND VERIFIED (2026-12-03)
 
 **Found 2026-12-03**, while verifying #18.
 
@@ -603,13 +603,40 @@ does not anticipate is the list being momentarily empty.
 no role column**, although `CLAUDE.md`'s C2 line claims "a conversation records which BLE role
 owns it".
 
-**Fix, not yet written.** Record the owning role on the conversation — it is known when the
-first message is persisted, and `IncomingMessageCoordinator` already tags inbound messages
-`Role.SERVER` / `Role.CLIENT` for #14 — and route on the stored role, using the live list only
-for a conversation with no role yet. Correct the C2 claim in `CLAUDE.md` at the same time.
+**Fix (2026-12-03): record the role instead of guessing it.** `IncomingMessageCoordinator`
+already carried `Role.SERVER` / `Role.CLIENT` for every inbound packet, so it now passes that
+to `PeerDirectory.remember`, which stores it on the contact as `lastReachedAsServer` — a
+sibling of `lastTransportId`, the two together saying *where* and *how* a peer was last
+reached. Both sides announce themselves as soon as a connection comes up, so this is recorded
+on every connection, not only when a text arrives. `isServerSide` reads it, keeping the live
+client list only as the fallback for a peer we have never completed a connection with:
 
-**Meanwhile**, on the server phone reach a client through **Server Mode → Connected Clients**,
-and treat the chat screen's red dot as "anything typed here will queue".
+```kotlin
+fun isServerSide(conversation: Conversation): Boolean {
+    val transportId = conversation.peerTransportId ?: return false
+    return conversation.peerReachedAsServer ?: (transportId in connectedClientTransportIds)
+}
+```
+
+It went on `contacts` rather than `conversations` deliberately: that table is documented as
+holding only the flags the user sets, and its rows are created lazily, so a role column there
+would be missing for exactly the conversations that need it. Schema 9, no migration, per the
+policy on `ChatDatabase` — installing it wipes both phones.
+
+**Also fixed, because the fix would otherwise lie.** `ServerChatViewModel` hardcoded
+`isConnected = true`. Now that this screen correctly opens for an absent client, that dot would
+have read "connected" with nothing connected, so it now reads the live client list. A send to
+an absent client then becomes `Failed` through `sendTo`'s existing throw — honest — rather than
+the client screen's `Queued`, which here is a promise nothing can keep.
+
+**Verified on two phones (2026-12-03).** With the client disconnected, the 7a's Chats row
+opened the server chat and a message recorded `Failed`; after reconnecting, the next one was
+delivered. The database confirms it: `contacts.lastReachedAsServer = 1`, outbound `sm1` = Read,
+`sm2` (client away) = **Failed**, `sm2a` (reconnected) = Read, and `pending_messages` **empty** —
+nothing was queued on the server phone at any point. 152 unit tests pass, 7 of them new:
+three in `IncomingMessageCoordinatorTest` for the role actually recorded per transport
+(including a peer that swaps sides), three in `ConversationsViewModelTest` for routing while
+away, routing when both roles are live, and the no-role fallback, and two for the indicator.
 
 ## Environmental notes from the 2026-12-03 run — not app bugs
 

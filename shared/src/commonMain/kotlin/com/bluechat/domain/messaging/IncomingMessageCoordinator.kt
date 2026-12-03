@@ -71,8 +71,10 @@ class IncomingMessageCoordinator(
         // Both roles produce the same domain type, so they can share one handler. A device can
         // be acting as server and client at the same time.
         //
-        // The role is carried alongside the message because one decision depends on it: only
-        // the server keeps a group thread. See [handle].
+        // The role is carried alongside the message because two decisions depend on it: only
+        // the server keeps a group thread, and the role a peer was last reached in is recorded
+        // on its contact so the chat list can open a screen that can actually send (#19).
+        // See [handle].
         merge(
             server.incomingMessages.map { it to Role.SERVER },
             bleController.incomingMessages.map { it to Role.CLIENT },
@@ -110,6 +112,7 @@ class IncomingMessageCoordinator(
                 peerDirectory.remember(
                     peerId = message.peerId,
                     transportId = message.transportId,
+                    reachedAsServer = role == Role.SERVER,
                     displayName = message.displayName,
                 )
             }
@@ -134,6 +137,7 @@ class IncomingMessageCoordinator(
                 peerDirectory.remember(
                     peerId = message.peerId,
                     transportId = message.transportId,
+                    reachedAsServer = role == Role.SERVER,
                 )
                 val sender = peerDirectory.contactFor(message.peerId)
 

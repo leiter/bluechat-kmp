@@ -68,6 +68,41 @@ class IncomingMessageCoordinatorTest {
         }
 
     @Test
+    fun `a message through our server records the peer as reached in the server role`() =
+        runTest(UnconfinedTestDispatcher()) {
+            startCoordinator()
+
+            server.emitIncomingMessage(text("alice", "hello"))
+
+            // What the chat list later routes on: alice dialled us, so only the peripheral
+            // role can reply to her, connected right now or not (#19).
+            assertEquals(mapOf("alice" to true), peers.rememberedRoles)
+        }
+
+    @Test
+    fun `a message we received as central records the peer as reached in the client role`() =
+        runTest(UnconfinedTestDispatcher()) {
+            startCoordinator()
+
+            client.emitIncomingMessage(text("bob", "hello"))
+
+            assertEquals(mapOf("bob" to false), peers.rememberedRoles)
+        }
+
+    @Test
+    fun `the role recorded for a peer follows the transport it was last reached on`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // A device can hold both roles at once, and a peer can swap sides between
+            // sessions. The newest connection is the one that can carry a reply, so it wins.
+            startCoordinator()
+
+            server.emitIncomingMessage(text("alice", "as a client of ours"))
+            client.emitIncomingMessage(text("alice", "now we dialled her"))
+
+            assertEquals(mapOf("alice" to false), peers.rememberedRoles)
+        }
+
+    @Test
     fun `messages in one conversation share its notification`() =
         runTest(UnconfinedTestDispatcher()) {
             startCoordinator()
@@ -193,6 +228,7 @@ class IncomingMessageCoordinatorTest {
         isGroup = false,
         isKnownContact = true,
         peerTransportId = null,
+        peerReachedAsServer = null,
         isBlocked = false,
         isPinned = false,
         isMuted = muted,
@@ -218,7 +254,17 @@ private class RecordingNotifier : MessageNotifier {
 private class FakePeerDirectory : PeerDirectory {
     val contacts = mutableMapOf<String, Contact>()
 
-    override suspend fun remember(peerId: String, transportId: String, displayName: String?) {}
+    /** Peer id to the role it was last remembered in, as the contacts table would record it. */
+    val rememberedRoles = mutableMapOf<String, Boolean>()
+
+    override suspend fun remember(
+        peerId: String,
+        transportId: String,
+        reachedAsServer: Boolean,
+        displayName: String?,
+    ) {
+        rememberedRoles[peerId] = reachedAsServer
+    }
     override fun observeConversationKey(transportId: String): Flow<String> = flowOf(transportId)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf(null)
     override suspend fun nameOf(peerId: String): String? = contacts[peerId]?.displayName

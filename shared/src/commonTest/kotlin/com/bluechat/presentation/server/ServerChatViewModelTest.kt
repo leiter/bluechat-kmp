@@ -17,7 +17,9 @@ import kotlinx.coroutines.test.setMain
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import app.cash.turbine.test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -54,6 +56,34 @@ class ServerChatViewModelTest {
         isFromLocalUser = false,
         messageUuid = uuid,
     )
+
+    @Test
+    fun `the indicator says away while the client is not connected`() = runTest {
+        // Since #19 this screen opens for a client of ours whether or not it is connected, so
+        // it must be able to say so. It used to report connected unconditionally.
+        server.setClients()
+        val viewModel = createViewModel()
+
+        viewModel.state.test {
+            awaitItem()
+            dispatcher.scheduler.advanceUntilIdle()
+            assertFalse(expectMostRecentItem().isConnected)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `the indicator says connected while the client is in the server's client list`() = runTest {
+        server.setClients(clientAddress)
+        val viewModel = createViewModel()
+
+        viewModel.state.test {
+            awaitItem()
+            dispatcher.scheduler.advanceUntilIdle()
+            assertTrue(expectMostRecentItem().isConnected)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 
     @Test
     fun `opening the conversation acknowledges and marks read what the client sent`() = runTest {
@@ -105,7 +135,12 @@ class ServerChatViewModelTest {
 
 /** A directory that already knows the one peer on this connection. */
 private class SinglePeerDirectory(private val peerId: String) : PeerDirectory {
-    override suspend fun remember(peerId: String, transportId: String, displayName: String?) {}
+    override suspend fun remember(
+        peerId: String,
+        transportId: String,
+        reachedAsServer: Boolean,
+        displayName: String?,
+    ) {}
     override fun observeConversationKey(transportId: String): Flow<String> = flowOf(peerId)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf("Alice")
     override suspend fun nameOf(peerId: String): String? = "Alice"
