@@ -1,6 +1,7 @@
 package com.bluechat.data.ble
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
@@ -18,7 +19,10 @@ import android.bluetooth.le.AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTIS
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
@@ -50,6 +54,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Only the Bluetooth calls live here. Client tracking, decoding, profile announcements and
  * sending are [PeripheralServerCore], shared with iOS and covered by tests. Android delivers
  * GATT callbacks on binder threads, so the core is confined to a serial background dispatcher.
+ *
+ * **The adapter's state is watched here.** CoreBluetooth hands iOS a
+ * `peripheralManagerDidUpdateState`; Android tells a GATT server nothing at all when the radio
+ * is switched off, and delivers no `onConnectionStateChange` for the clients lost with it. The
+ * server was therefore left advertising nothing, still listing a client, while its UI said
+ * "Advertising" -- and it never came back when the radio did (defect #17). [adapterStateReceiver]
+ * is the missing callback.
  */
 @SuppressLint("MissingPermission")
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -102,6 +113,76 @@ class AndroidBlePeripheralServer(
 
     @Volatile
     private var gattServer: BluetoothGattServer? = null
+
+    /**
+     * Whether the server is *meant* to be running, as last asked through [startAdvertising] /
+     * [stopAdvertising]. It is what tells the radio coming back on whether to re-advertise:
+     * a server the user stopped must stay stopped.
+     */
+    @Volatile
+    private var shouldAdvertise: Boolean = false
+
+    /**
+     * The adapter going off or on. Registered for the server's whole life, not just while
+     * advertising: the off event is precisely what we would otherwise miss.
+     */
+    private val adapterStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> onAdapterOff()
+                BluetoothAdapter.STATE_ON -> onAdapterOn()
+            }
+        }
+    }
+
+    init {
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(adapterStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(adapterStateReceiver, filter)
+        }
+    }
+
+    /**
+     * The radio is gone. The stack has already torn down the advertiser, the GATT server and
+     * every connection, silently, so there is nothing to stop -- only state to tell the truth
+     * about. [shouldAdvertise] is deliberately left alone: it records what the user asked for.
+     */
+    private fun onAdapterOff() {
+        // Both TURNING_OFF and OFF arrive, and a server that was never up needs nothing: act
+        // only while there is still something of ours on the radio.
+        if (gattServer == null && _serverState.value != ServerState.Advertising) return
+        Log.i(TAG, "Bluetooth turned off; releasing the server")
+        releaseRadio()
+        core.allClientsGone()
+        _lastError.value = "Bluetooth is not powered on"
+        _serverState.value = ServerState.Error
+    }
+
+    /** The radio is back. Re-publish and re-advertise, but only if the server should be up. */
+    private fun onAdapterOn() {
+        if (!shouldAdvertise) return
+        Log.i(TAG, "Bluetooth turned on; restarting the server")
+        _lastError.value = null
+        advertiseWithoutDeviceName = false
+        startAdvertisingNow()
+    }
+
+    /**
+     * Drops this process's handles on the radio. Every call is guarded: once the adapter has
+     * gone, the binder on the other side is dead and `close()` throws `DeadObjectException`
+     * (seen on a device while stopping a server after the radio was cycled).
+     */
+    private fun releaseRadio() {
+        runCatching { advertiser?.stopAdvertising(advertiseCallback) }
+        runCatching { gattServer?.close() }
+        advertiser = null
+        gattServer = null
+        clientMtu.clear()
+        notificationAcks.keys.toList().forEach(::failPendingAck)
+    }
 
     private val _lastError = MutableStateFlow<String?>(null)
     override val lastError: StateFlow<String?> = _lastError.asStateFlow()
@@ -362,7 +443,12 @@ class AndroidBlePeripheralServer(
     }
 
     override fun startAdvertising() {
+        // Recorded before the checks below: the user has asked for a server, so a radio that
+        // comes back on later should bring it up, even if it cannot start right now.
+        shouldAdvertise = true
+
         if (!bluetoothAdapter.isEnabled) {
+            _lastError.value = "Bluetooth is not powered on"
             _serverState.value = ServerState.Error
             return
         }
@@ -419,11 +505,8 @@ class AndroidBlePeripheralServer(
     }
 
     override fun stopAdvertising() {
-        advertiser?.stopAdvertising(advertiseCallback)
-        gattServer?.close()
-        gattServer = null
-        clientMtu.clear()
-        notificationAcks.keys.toList().forEach(::failPendingAck)
+        shouldAdvertise = false
+        releaseRadio()
         core.allClientsGone()
         _serverState.value = ServerState.Idle
         // Nothing to restore: the adapter name is no longer touched (B4, defect #7).
@@ -500,6 +583,7 @@ class AndroidBlePeripheralServer(
     }
 
     override fun release() {
+        runCatching { context.unregisterReceiver(adapterStateReceiver) }
         stopAdvertising()
         scope.cancel()
     }

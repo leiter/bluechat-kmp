@@ -155,12 +155,15 @@ bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small state
   status rather than a bare boolean — and waits for the acknowledgement before returning. A
   send that cannot be handed to the stack throws, so the chat screen can mark the message
   `Failed`; before, every send reported `Sent`.
-- **Nothing watches the Bluetooth adapter's state.** There is no
-  `ACTION_STATE_CHANGED` receiver in the project, and `BleSessionMonitor` only observes. Turn
-  the radio off and on under the *server* and it is dead for good while its UI still says
-  "Advertising" with a client connected: the stack drops the advertiser and GATT server, and
-  Android sends no `onConnectionStateChange` for the client lost that way (defect #17, open).
-  Anything that reasons about "are we connected" must not assume a callback will tell it.
+- **The GATT server watches the adapter itself.** Android tells a GATT server *nothing*
+  when the radio is switched off, and sends no `onConnectionStateChange` for the clients lost
+  with it, so the server used to sit there advertising nothing, still listing a client, saying
+  "Advertising" — and never came back (defect #17). `AndroidBlePeripheralServer` registers an
+  `ACTION_STATE_CHANGED` receiver for its whole life: off releases the radio and drops the
+  clients through the core, on re-advertises if `shouldAdvertise`. iOS needs none of this —
+  `peripheralManagerDidUpdateState` already does it. Do not make the server's state depend on
+  a GATT callback arriving. Note the central still gives up after five reconnect attempts, so
+  an outage over ~2 min needs a manual reconnect.
 - **Don't read kable's MTU state right after `requestMtu`.** `onMtuChanged` unblocks the
   channel `requestMtu` awaits *before* it stores the value, so `maximumWriteValueLengthForType`
   can still read `null` and hand back 20 usable bytes — for the life of that link

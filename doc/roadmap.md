@@ -15,13 +15,16 @@ as up with nothing crossing) was fixed on 2026-12-02 and **re-verified on two ph
 path. The same run verified the `PeripheralServerCore` move, the outbox, read receipts and
 the server marking a send `Failed` when the client is gone.
 
-That run found two new defects, both **open**: **#17**, the server never recovers from a
-Bluetooth off/on cycle and keeps claiming "Advertising" with a client connected (no
-adapter-state handling anywhere in the project) — the mirror image of #16; and **#18**, a
-fast reconnect can frame a whole link at the 23-byte default, because we read the negotiated
-MTU from kable state that is written *after* the call we await returns.
+That run found two new defects. **#17** — the server never recovered from a Bluetooth off/on
+cycle and kept claiming "Advertising" with a client connected, the mirror image of #16 — is
+**fixed and verified on two phones the same day**: `AndroidBlePeripheralServer` now watches
+the adapter state, which is the callback CoreBluetooth already gives iOS. **#18** is still
+**open**: a fast reconnect can frame a whole link at the 23-byte default, because we read the
+negotiated MTU from kable state that is written *after* the call we await returns.
 
-**Next: #17**, then #18 (both small and well understood), then F2 on an iPhone/iPad.
+**Next: #18** (small and well understood), then F2 on an iPhone/iPad. A follow-up to #17: the
+central gives up after five reconnect attempts, so an outage longer than ~2 minutes still
+needs a manual reconnect once the server is back.
 
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 

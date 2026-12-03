@@ -451,7 +451,7 @@ remains verified only by `KableCentralControllerTest`.
 Pixel 7a (Android 17, server) + Pixel 2 (Android 11, client), build `41e87bc`. The #16
 verification itself is written up under #16 above.
 
-### 17. The server never recovers from a Bluetooth off/on cycle, and says it has — OPEN
+### 17. The server never recovers from a Bluetooth off/on cycle, and says it has — FIXED AND VERIFIED (2026-12-03)
 
 **Found 2026-12-03**, while testing the write deadline for #16 by turning Bluetooth off on
 the server phone.
@@ -482,13 +482,45 @@ central degrades far better — when the *client's* radio was cycled during the 
 kable surfaced `Bluetooth was STATE_OFF, but STATE_ON was required` and the reconnect loop
 recovered on attempt 5.
 
-**Workaround.** Stop Server, then Start Server.
+**Workaround before the fix.** Stop Server, then Start Server. That path had its own bug:
+`gattServer.close()` threw `DeadObjectException`, because the binder behind the handle dies
+with the adapter.
 
-**Fix, not yet written.** Watch the adapter state (an `ACTION_STATE_CHANGED` receiver on
-Android, `CBManagerState` on iOS, behind one domain-level signal): on OFF, drop every client
-through the core, release the advertiser and GATT server and set `ServerState` to something
-truthful; on ON, re-open and re-advertise if the server was meant to be running. The same
-signal should also tell the client to stop retrying while the radio is off.
+**Fix (2026-12-03), in `AndroidBlePeripheralServer`.** iOS needed nothing: CoreBluetooth
+delivers `peripheralManagerDidUpdateState`, and `IosBlePeripheralServer` already drops its
+clients and re-publishes on it. Android gives a GATT server no such callback, so the receiver
+*is* that callback.
+
+1. A `BluetoothAdapter.ACTION_STATE_CHANGED` receiver, registered for the server's whole life
+   rather than only while advertising -- the off event is the one we were missing.
+2. On off: release the advertiser and GATT server, drop every client through the core, and
+   report `ServerState.Error` with "Bluetooth is not powered on". Both `TURNING_OFF` and `OFF`
+   arrive, so the handler acts only while something of ours is still on the radio.
+3. On on: re-publish and re-advertise, but only if `shouldAdvertise` -- a flag recording what
+   the user last asked for, so a server they stopped stays stopped.
+4. `releaseRadio()` guards every radio call with `runCatching`, for the `DeadObjectException`
+   above.
+
+**Verified on two phones (2026-12-03).** Pixel 7a server, Pixel 2 client, radio cycled on the
+server with the app untouched:
+
+```
+11:29:24  Bluetooth turned off; releasing the server
+11:30:06  Bluetooth turned on; restarting the server
+11:30:06  Advertising started successfully
+11:30:07  onConnectionStateChange ... newState=2
+```
+
+The server screen showed `Error` / "Bluetooth is not powered on" with an empty client list
+while the radio was off -- where before it claimed "Advertising" and one connected client --
+and returned to Advertising by itself. The **client recovered unaided** too: its
+`reconnect attempt 2` was still in flight when the server came back, and it connected at
+`frame size 514` one second later.
+
+**Still open.** The client gives up after five reconnect attempts (~2 min). The 42-second
+outage above fitted inside that budget; a longer one leaves the client needing a manual
+reconnect even once the server is healthy. Making the adapter signal available to the central
+too -- stop retrying while the radio is off, start again when it returns -- is the follow-up.
 
 
 ### 18. A fast reconnect can frame the whole link at the 23-byte default — OPEN
