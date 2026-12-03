@@ -1,13 +1,19 @@
 package com.bluechat.presentation.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -15,14 +21,23 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bluechat.domain.repository.ThemePreference
+import com.bluechat.presentation.components.BackButton
+import com.bluechat.presentation.components.SectionHeader
 
+/**
+ * Profile (the name others see), appearance, and in debug builds the developer section.
+ *
+ * Each choice is one row that is the touch target and the accessible element at once: the
+ * radio buttons and the switch only draw the state, so a screen reader reads "Dark, radio
+ * button, selected, 3 of 3" instead of a label and an unlabelled control.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -37,11 +52,7 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },
-                navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text("Back")
-                    }
-                },
+                navigationIcon = { BackButton(onClick = onBack) },
             )
         },
         modifier = modifier,
@@ -50,51 +61,58 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
-            Text(
-                text = "Display Name",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = state.displayName,
-                onValueChange = onDisplayNameChanged,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Name shown to other devices") },
-            )
+            // A form does not need the width of an iPad in landscape.
+            Column(Modifier.widthIn(max = 600.dp)) {
+                SectionHeader("Profile")
+                OutlinedTextField(
+                    value = state.displayName,
+                    onValueChange = onDisplayNameChanged,
+                    label = { Text("Display name") },
+                    supportingText = { Text("Shown to the people you chat with.") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
 
-            Spacer(Modifier.height(24.dp))
+                SectionHeader("Appearance")
+                ThemeSelector(selected = state.themePreference, onSelected = onThemeChanged)
 
-            Text(
-                text = "Theme",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Spacer(Modifier.height(8.dp))
-
-            ThemePreference.entries.forEach { theme ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onThemeChanged(theme) }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(
-                        selected = state.themePreference == theme,
-                        onClick = { onThemeChanged(theme) },
-                    )
-                    Text(
-                        text = theme.name,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
+                if (state.demoModeAvailable) {
+                    SectionHeader("Developer")
+                    DemoModeSetting(state, onDemoModeChanged)
                 }
             }
+        }
+    }
+}
 
-            if (state.demoModeAvailable) {
-                Spacer(Modifier.height(24.dp))
-                DemoModeSection(state, onDemoModeChanged)
+private fun ThemePreference.label(): String = when (this) {
+    ThemePreference.System -> "System default"
+    ThemePreference.Light -> "Light"
+    ThemePreference.Dark -> "Dark"
+}
+
+/** Three radio rows in one group: announced as a set, one of them selected. */
+@Composable
+private fun ThemeSelector(selected: ThemePreference, onSelected: (ThemePreference) -> Unit) {
+    Column(Modifier.selectableGroup()) {
+        ThemePreference.entries.forEach { theme ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .selectable(
+                        selected = selected == theme,
+                        onClick = { onSelected(theme) },
+                        role = Role.RadioButton,
+                    )
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = selected == theme, onClick = null)
+                Spacer(Modifier.width(16.dp))
+                Text(theme.label(), style = MaterialTheme.typography.bodyLarge)
             }
         }
     }
@@ -102,32 +120,29 @@ fun SettingsScreen(
 
 /** Debug builds only. */
 @Composable
-private fun DemoModeSection(state: SettingsUiState, onDemoModeChanged: (Boolean) -> Unit) {
-    Text(
-        text = "Developer",
-        style = MaterialTheme.typography.titleMedium,
-    )
-    Spacer(Modifier.height(8.dp))
+private fun DemoModeSetting(state: SettingsUiState, onDemoModeChanged: (Boolean) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onDemoModeChanged(!state.demoModeEnabled) }
-            .padding(vertical = 4.dp),
+            .toggleable(
+                value = state.demoModeEnabled,
+                onValueChange = onDemoModeChanged,
+                role = Role.Switch,
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Demo mode")
+            Text("Demo mode", style = MaterialTheme.typography.bodyLarge)
             Text(
                 text = "Simulated Bluetooth with a scripted \"Demo Contact\", for simulators and " +
                     "emulators. Send it \"long\" or \"later\" to test long messages and notifications.",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(
-            checked = state.demoModeEnabled,
-            onCheckedChange = onDemoModeChanged,
-            modifier = Modifier.padding(start = 8.dp),
-        )
+        Spacer(Modifier.width(16.dp))
+        Switch(checked = state.demoModeEnabled, onCheckedChange = null)
     }
     val status = when {
         state.demoModeEnabled != state.demoModeActive -> "Restart the app to apply."
@@ -139,6 +154,7 @@ private fun DemoModeSection(state: SettingsUiState, onDemoModeChanged: (Boolean)
             text = status,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
 }

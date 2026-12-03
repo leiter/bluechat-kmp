@@ -96,8 +96,9 @@ protocol, GATT, schema). Its Part 2 is history.
   pinned/muted/archived flags. Which BLE role can reach a peer is recorded on the *contact*,
   as `lastReachedAsServer`, alongside `lastTransportId` -- not on the conversation, whose table
   is only for flags the user sets and whose rows are created lazily.
-- **Navigation:** string routes in `composeApp/.../App.kt`. The start destination is
-  `conversations`.
+- **Navigation:** string routes (`presentation/navigation/Routes.kt`), wired in
+  `composeApp/.../App.kt`. The start destination is `conversations`; on wide screens the list
+  is a pane beside the NavHost instead.
 
 ## Database rule
 
@@ -117,6 +118,26 @@ test phones, the current schema becomes v1 and a real migration chain starts. Se
 3. Add a `composable("route")` in `App.kt` that calls `koinViewModel<XViewModel>()` and
    `collectAsStateWithLifecycle()`.
 4. Add a ViewModel test in `shared/src/commonTest/` using fakes (see `DeviceViewModelTest`).
+
+**UI conventions** (theme, accessibility, layout):
+- Colours come from `MaterialTheme.colorScheme` or `BluechatTheme.colors` (bubbles, status,
+  star, warning) — never a literal `Color(0x…)` in a screen. A new colour pair goes into
+  `ThemeContrastTest`, which holds text to 4.5:1 and graphics to 3:1 in light and dark.
+- Icons are Material icons (`compose.materialIconsExtended`), not emoji. An icon-only button
+  needs a `contentDescription`; a decorative icon next to text gets `null`.
+- Status is never colour alone: a dot sits next to words (`StatusLabel`), or carries a
+  description. Spoken wording that is not on screen lives in `presentation/a11y/Descriptions.kt`,
+  with tests.
+- Reuse `presentation/components/` (`BackButton`, `StatusBanner`, `EmptyState`,
+  `SectionHeader`, `FavouriteButton`, …). A screen file holds the screen; parts of it that are
+  a distinct thing on screen get their own composable (and file, if they are big).
+- A long-press menu is also offered as `customActions`; a selection row uses
+  `selectable`/`toggleable` with the control's own `onClick = null`.
+- On iOS an `ExtendedFloatingActionButton`'s text does not reach the accessibility label: name
+  it with `semantics { contentDescription }`. Message bubbles are one element whose label is the
+  whole sentence, so the UI tests match message text with `CONTAINS`.
+- Wide screens (≥ 700 dp) show two panes; see "Navigation routes" in `doc/plan.md`. Open things
+  from the list with `popUpTo(Routes.CONVERSATIONS)` so they replace the right pane.
 
 **Test behaviour between two phones:** add a case to `commonTest/.../e2e/TwoPhoneConversationTest`.
 `testing/SimulatedDevice` is a full app stack (real coordinator, repositories and ViewModels over

@@ -1,0 +1,69 @@
+package com.bluechat.presentation.contacts
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.bluechat.domain.model.Contact
+
+/** A local nickname; empty falls back to the name the peer announced. */
+@Composable
+fun RenameDialog(
+    contact: Contact,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf(contact.nickname ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename ${contact.displayName}") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    // Read out with the field, so the fallback is known before typing.
+                    supportingText = {
+                        Text(
+                            contact.announcedName?.takeIf { it.isNotBlank() }
+                                ?.let { "Leave empty to use “$it”, the name they chose." }
+                                ?: "They have not told us a name yet.",
+                        )
+                    },
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(text) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun DeleteContactDialog(contact: Contact, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete ${contact.displayName}?") },
+        // Say what is *not* deleted. Someone tidying a contact list should not have to guess
+        // whether they are about to lose the conversation too.
+        text = { Text("The contact is removed. Your chat history with them is kept.") },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

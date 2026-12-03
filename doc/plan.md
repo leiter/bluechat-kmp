@@ -172,9 +172,16 @@ conversations                     # home: chat list
 └── settings                      # display name, theme
 ```
 
-The chat list chooses between `chat/…` and `server/chat/…` based on the conversation's
-`peerTransportId`, checked against the server's connected clients (decision C2). A
-conversation can only be answered through the role that owns the connection.
+The chat list chooses between `chat/…` and `server/chat/…` from the role recorded on the
+contact (`Routes.forConversation`, defect #19). A conversation can only be answered through
+the role that owns the connection. Route names live in `presentation/navigation/Routes.kt`.
+
+**Two panes from 700 dp** (`App.kt`): the chat list becomes a fixed pane on the left and the
+NavHost fills the right; `conversations` then draws a "No chat open" placeholder. It is the
+same NavHost and back stack in both layouts, so resizing (iPad Split View, a foldable) keeps
+the open screen. Everything opened from the list replaces the right pane
+(`popUpTo(conversations)`) instead of stacking; the open chat is highlighted in the list
+(`Routes.selectedConversationId`). The iPad app no longer sets `UIRequiresFullScreen`.
 
 ## Platform boundaries
 
@@ -297,7 +304,7 @@ Automated:
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 159 tests, incl. e2e over a simulated link
+./gradlew :shared:testDebugUnitTest                 # 170 tests, incl. e2e over a simulated link
 ./gradlew :shared:compileKotlinIosSimulatorArm64
 ```
 

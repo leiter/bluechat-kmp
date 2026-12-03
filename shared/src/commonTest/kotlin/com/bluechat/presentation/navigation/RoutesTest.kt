@@ -1,0 +1,61 @@
+package com.bluechat.presentation.navigation
+
+import com.bluechat.domain.model.Conversation
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class RoutesTest {
+
+    private val group = conversation(Conversation.BROADCAST_ID, isGroup = true)
+    private val client = conversation("peer-1", transportId = "AA:BB")
+    private val server = conversation("peer-2", transportId = "CC:DD")
+    private val all = listOf(group, client, server)
+
+    @Test
+    fun conversationsOpenInTheRoleThatCanReachThem() {
+        assertEquals(Routes.BROADCAST, Routes.forConversation(group, serverSide = false))
+        assertEquals("chat/peer-1", Routes.forConversation(client, serverSide = false))
+        assertEquals("server/chat/CC:DD", Routes.forConversation(server, serverSide = true))
+    }
+
+    @Test
+    fun aServerSidePeerWithoutAddressFallsBackToTheClientChat() {
+        val noAddress = conversation("peer-3", transportId = null)
+        assertEquals("chat/peer-3", Routes.forConversation(noAddress, serverSide = true))
+    }
+
+    @Test
+    fun theOpenChatIsFoundWhicheverIdItWasOpenedWith() {
+        // From the list: keyed on the conversation id.
+        assertEquals("peer-1", Routes.selectedConversationId(Routes.CHAT, "peer-1", all))
+        // From the device picker: keyed on the address.
+        assertEquals("peer-1", Routes.selectedConversationId(Routes.CHAT, "AA:BB", all))
+        assertEquals("peer-2", Routes.selectedConversationId(Routes.SERVER_CHAT, "CC:DD", all))
+        assertEquals(Conversation.BROADCAST_ID, Routes.selectedConversationId(Routes.BROADCAST, null, all))
+    }
+
+    @Test
+    fun nothingIsSelectedOutsideAChat() {
+        assertNull(Routes.selectedConversationId(Routes.SETTINGS, null, all))
+        assertNull(Routes.selectedConversationId(Routes.CONVERSATIONS, null, all))
+        assertNull(Routes.selectedConversationId(Routes.CHAT, "unknown", all))
+    }
+
+    private fun conversation(id: String, isGroup: Boolean = false, transportId: String? = null) = Conversation(
+        conversationId = id,
+        title = id,
+        lastMessageAt = 0L,
+        preview = null,
+        previewIsFromLocalUser = false,
+        unreadCount = 0,
+        isGroup = isGroup,
+        isKnownContact = !isGroup,
+        peerTransportId = transportId,
+        peerReachedAsServer = null,
+        isBlocked = false,
+        isPinned = false,
+        isMuted = false,
+        isArchived = false,
+    )
+}

@@ -13,73 +13,57 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.dp
-import com.bluechat.ui.theme.Vanilla
+import com.bluechat.ui.theme.BluechatTheme
 
+/**
+ * Three pulsing dots in an incoming bubble. Announced once, politely, as "<name> is typing",
+ * because the animation itself means nothing to a screen reader.
+ */
 @Composable
-fun TypingIndicator(
-    modifier: Modifier = Modifier,
-) {
-    val infiniteTransition = rememberInfiniteTransition()
+fun TypingIndicator(senderName: String?, modifier: Modifier = Modifier) {
+    val colors = BluechatTheme.colors
+    val label = "${senderName?.takeIf { it.isNotBlank() } ?: "They"} is typing"
+    val transition = rememberInfiniteTransition()
+    val alphas = listOf(0, 150, 300).map { delay ->
+        val alpha by transition.animateFloat(
+            initialValue = 0.3f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(500, delayMillis = delay), RepeatMode.Reverse),
+        )
+        alpha
+    }
 
-    val dot1Alpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(500),
-            repeatMode = RepeatMode.Reverse,
-        ),
-    )
-
-    val dot2Alpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(500, delayMillis = 150),
-            repeatMode = RepeatMode.Reverse,
-        ),
-    )
-
-    val dot3Alpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(500, delayMillis = 300),
-            repeatMode = RepeatMode.Reverse,
-        ),
-    )
-
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(topStart = 0.dp, topEnd = 15.dp, bottomStart = 15.dp, bottomEnd = 15.dp))
-            .background(Vanilla)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        color = colors.bubbleIncoming,
+        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = label
+            liveRegion = LiveRegionMode.Polite
+        },
     ) {
-        TypingDot(alpha = dot1Alpha)
-        TypingDot(alpha = dot2Alpha)
-        TypingDot(alpha = dot3Alpha)
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            alphas.forEach { TypingDot(alpha = it, color = colors.onBubbleIncoming) }
+        }
     }
 }
 
 @Composable
-private fun TypingDot(
-    alpha: Float,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .size(8.dp)
-            .alpha(alpha)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.onSurfaceVariant),
-    )
+private fun TypingDot(alpha: Float, color: Color) {
+    Box(Modifier.size(8.dp).alpha(alpha).background(color, CircleShape))
 }

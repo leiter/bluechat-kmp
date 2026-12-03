@@ -42,6 +42,10 @@ kotlin {
             implementation(compose.ui)
             @Suppress("DEPRECATION")
             implementation(compose.components.resources)
+            // Real, tintable icons instead of emoji (which differ per platform and cannot be
+            // coloured for contrast). Only the icons used survive R8 and the Kotlin/Native linker.
+            @Suppress("DEPRECATION")
+            implementation(compose.materialIconsExtended)
 
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
