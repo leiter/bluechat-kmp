@@ -547,10 +547,14 @@ class KableCentralController internal constructor(
      */
     private suspend fun onConnected(link: Link) {
         val peripheral = link.peripheral
-        peripheral.requestLargeMtu()
-        val frameSize = runCatching {
+        // What the negotiation agreed, straight from its own result: reading kable's MTU
+        // state here instead raced the callback that fills it, and framed whole links at 20
+        // bytes (defect #18).
+        val negotiatedMtu = peripheral.requestLargeMtu()
+        val reportedMax = runCatching {
             peripheral.maximumWriteValueLengthForType(WriteType.WithResponse)
-        }.getOrNull()?.takeIf { it > 0 } ?: DEFAULT_MAX_FRAME_SIZE
+        }.getOrNull()
+        val frameSize = frameSizeFrom(negotiatedMtu, reportedMax)
         if (_connection.value !== link) return
         maxFrameSize = frameSize
         log("connected to ${link.deviceId}, frame size $frameSize")

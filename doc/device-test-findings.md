@@ -523,7 +523,7 @@ reconnect even once the server is healthy. Making the adapter signal available t
 too -- stop retrying while the radio is off, start again when it returns -- is the follow-up.
 
 
-### 18. A fast reconnect can frame the whole link at the 23-byte default — OPEN
+### 18. A fast reconnect can frame the whole link at the 23-byte default — FIXED AND VERIFIED (2026-12-03)
 
 **Found 2026-12-02**, during the rapid disconnect/reconnect cycles for #16. One reconnect in
 four came up with `connected to …, frame size 20` instead of 514, and stayed that way for
@@ -551,13 +551,65 @@ if (status == GATT_SUCCESS) this.mtu.value = mtu    // (2) updates the state we 
 `mtu.value ?: DEFAULT_ATT_MTU`. When the coroutine resumed by (1) wins the race against the
 binder thread reaching (2), we read `null` and fall back to 20 usable bytes.
 
-**Fix, not yet written.** `AndroidPeripheral.requestMtu` *returns* the negotiated MTU, taken
-from the event itself, so use that return value instead of re-reading a separate state:
-make `Peripheral.requestLargeMtu()` return `Int?` (the Android actual returns what
-`requestMtu` gave, iOS returns null) and have `onConnected` prefer it, falling back to
-`maximumWriteValueLengthForType`. That is race-free and needs no kable change. The link still
-works at 20 bytes — the ACK-paced notify path carries it — it is just ~10 payload bytes per
-frame.
+**Fix (2026-12-03), no kable change needed.** `AndroidPeripheral.requestMtu` *returns* the
+negotiated MTU, taken from the event itself, so that return value cannot race.
+`Peripheral.requestLargeMtu()` now returns `Int?` — the Android actual returns what
+`requestMtu` agreed, iOS returns null because CoreBluetooth negotiates on its own — and
+`frameSizeFrom(negotiatedMtu, reportedMax)` takes the **larger** of the two sources. Both are
+lower bounds that can only be wrong by being too small, which is exactly what the race did,
+so the larger one is right and the ATT default is the floor.
+
+The decision was pulled into that pure function on purpose: the bug lived in a 1 ms window
+against a binder thread and could not be tested where it was. `MtuNegotiationTest` covers it
+in six cases, including the race itself (`negotiatedMtu = 517` while the report still says
+`20` → 514), iOS's null, a peer negotiating downwards, and an MTU at or below the ATT header.
+
+**Verified on two phones (2026-12-03).** 22 connects over rapid disconnect/reconnect cycles,
+**every one at `frame size 514`, none at 20**. At the previously observed rate of about one in
+four, five failures would have been expected. The same run exercised two of #16's defensive
+paths under stress — `connect attempt 1 failed: Disconnect requested` (Disconnect tapped
+mid-connect) and `disconnect ... timed out; releasing it anyway`, which then connected at 514
+— and produced no zombie in any of the 22 cycles.
+
+### 19. On the server phone, a Chats row opens the wrong chat screen — OPEN
+
+**Found 2026-12-03**, while verifying #18.
+
+**What was seen.** On the *server* phone, a message typed into a conversation opened from the
+**Chats** list is stored `Queued` and never sends. It cannot: the client-role `ChatViewModel`
+owns that screen, and the server phone has no central link to that peer and never will, so
+its outbox has nothing to drain into. On the client side the same `Queued` state is harmless
+— it drains on the next connect — which makes the server-side version easy to misread.
+
+`ServerChatViewModel` has no `Queued` path at all (`Sending` → `Sent`/`Failed`), so **a
+`Queued` message on the server phone is always this wrong-door symptom**.
+
+**Root cause.** The role is *inferred from live connection state*, not recorded:
+
+```kotlin
+fun isServerSide(conversation: Conversation): Boolean =
+    conversation.peerTransportId != null &&
+        conversation.peerTransportId in connectedClientTransportIds
+```
+
+If the client is not in the server's list at the instant of the tap — between reconnects, or
+before it has connected — the row falls through to `chat/{id}` instead of
+`server/chat/{transportId}`. `App.kt`'s comment anticipates the consequence exactly ("opening
+the client screen here would render the history correctly and then fail every reply"); what it
+does not anticipate is the list being momentarily empty.
+
+`Conversation` carries only `peerTransportId` ("where this peer was last reachable") and
+`ConversationEntity` stores `conversationId`, `isPinned`, `isMuted`, `isArchived`. **There is
+no role column**, although `CLAUDE.md`'s C2 line claims "a conversation records which BLE role
+owns it".
+
+**Fix, not yet written.** Record the owning role on the conversation — it is known when the
+first message is persisted, and `IncomingMessageCoordinator` already tags inbound messages
+`Role.SERVER` / `Role.CLIENT` for #14 — and route on the stored role, using the live list only
+for a conversation with no role yet. Correct the C2 claim in `CLAUDE.md` at the same time.
+
+**Meanwhile**, on the server phone reach a client through **Server Mode → Connected Clients**,
+and treat the chat screen's red dot as "anything typed here will queue".
 
 ## Environmental notes from the 2026-12-03 run — not app bugs
 

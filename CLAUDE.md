@@ -93,7 +93,8 @@ protocol, GATT, schema). Its Part 2 is history.
 - **GATT:** one service, one message characteristic (`BleGattProfile`). Notifications
   require the standard CCCD `0x2902`. The custom descriptor alone is not enough (defect #3).
 - **Conversations** are derived from messages. The `conversations` table holds only
-  pinned/muted/archived flags. A conversation records which BLE role owns it (C2).
+  pinned/muted/archived flags. A conversation does **not** record which BLE role owns it: the
+  chat list infers that from the server's live client list, which is defect #19.
 - **Navigation:** string routes in `composeApp/.../App.kt`. The start destination is
   `conversations`.
 
@@ -166,8 +167,16 @@ bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small state
   an outage over ~2 min needs a manual reconnect.
 - **Don't read kable's MTU state right after `requestMtu`.** `onMtuChanged` unblocks the
   channel `requestMtu` awaits *before* it stores the value, so `maximumWriteValueLengthForType`
-  can still read `null` and hand back 20 usable bytes — for the life of that link
-  (defect #18, open). Use what `requestMtu` returns.
+  can still read `null` and hand back 20 usable bytes — for the life of that link, since
+  nothing re-reads it (defect #18). `requestLargeMtu()` therefore *returns* the agreed MTU and
+  `frameSizeFrom` takes the larger of that and the reported maximum. Do not go back to reading
+  one source.
+- **A conversation's BLE role is inferred, not stored**, from whether its `peerTransportId` is
+  in the server's live client list. On the server phone a Chats row therefore opens the
+  *client-role* chat whenever that list is momentarily empty, and messages typed there queue
+  forever — the server phone has no central link (defect #19, open). `ServerChatViewModel`
+  never produces `Queued`, so a queued message on the server side is always this. Reach a
+  client through Server Mode → Connected Clients.
 - Android ≤ 11 needs the legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` permissions and Location on to
   scan. Do not remove the legacy manifest entries (defect #1).
 - **Android silently degrades an app that starts more than five scans in 30 seconds** to an
