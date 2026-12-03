@@ -72,6 +72,9 @@ class AndroidBlePeripheralServer(
     companion object {
         private const val TAG = "BlePeripheralServer"
         private const val DEFAULT_ATT_MTU = 23
+
+        /** Same wording as the iOS server's, so both platforms tell the user what to do. */
+        private const val BLUETOOTH_OFF_MESSAGE = "Bluetooth is off. Turn it on to keep the server running."
         private const val ATT_HEADER_SIZE = 3
 
         /**
@@ -157,7 +160,7 @@ class AndroidBlePeripheralServer(
         Log.i(TAG, "Bluetooth turned off; releasing the server")
         releaseRadio()
         core.allClientsGone()
-        _lastError.value = "Bluetooth is not powered on"
+        _lastError.value = BLUETOOTH_OFF_MESSAGE
         _serverState.value = ServerState.Error
     }
 
@@ -448,7 +451,7 @@ class AndroidBlePeripheralServer(
         shouldAdvertise = true
 
         if (!bluetoothAdapter.isEnabled) {
-            _lastError.value = "Bluetooth is not powered on"
+            _lastError.value = BLUETOOTH_OFF_MESSAGE
             _serverState.value = ServerState.Error
             return
         }

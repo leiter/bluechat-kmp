@@ -231,18 +231,22 @@ class KableCentralControllerTest {
         advanceUntilIdle()
         val dead = s.latest
         dead.hangWrites = true
+        // Every value, not only the last: the fake reconnects at once and clears it again.
+        val errors = mutableListOf<String?>()
+        backgroundScope.launch { s.controller.lastError.collect { errors += it } }
 
         val sending = async { runCatching { s.controller.send("m1", "into the void") } }
         advanceTimeBy(KableCentralController.WRITE_TIMEOUT_MILLIS + 1)
         runCurrent()
         assertTrue(sending.await().isFailure, "a write nobody acknowledged must fail, not hang")
-        assertNotNull(s.controller.lastError.value)
+        assertTrue(errors.any { it?.contains("stopped responding") == true }, "no error was shown: $errors")
 
         advanceUntilIdle()
         assertTrue(dead.closed, "the unresponsive link was not released")
         val fresh = s.latest
         assertTrue(fresh !== dead, "no new link was made")
         assertEquals(ConnectionState.Connected, s.controller.connectionState.value)
+        assertNull(s.controller.lastError.value, "the error outlived the reconnect that resolved it")
 
         s.controller.send("m2", "second try")
         assertEquals(listOf("second try"), s.textsOn(fresh))

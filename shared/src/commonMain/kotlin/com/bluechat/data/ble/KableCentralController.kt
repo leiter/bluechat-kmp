@@ -248,6 +248,9 @@ class KableCentralController internal constructor(
             } catch (e: Exception) {
                 // Never swallow this: a failed scan is otherwise indistinguishable from
                 // "no devices nearby", which is extremely hard to diagnose.
+                // Logged raw as well: the message on screen is rewritten for the user, and a
+                // scan failure that left no trace cost time to diagnose twice.
+                log("scan failed: ${e::class.simpleName}: ${e.message}")
                 _lastError.value = describeScanFailure(e)
             } finally {
                 // Ends the job, so the next hold starts a fresh scan.
@@ -453,6 +456,9 @@ class KableCentralController internal constructor(
                     }
                     if (reconnected) {
                         _reconnectAttempt.value = 0
+                        // As a manual connect does: "stopped responding. Reconnecting…" is no
+                        // longer true, and the chat list's banner would otherwise keep it.
+                        _lastError.value = null
                         return@launch
                     }
                 }

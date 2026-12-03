@@ -272,7 +272,7 @@ class IosBlePeripheralServer(
          * passing states (Unknown, Resetting) that are not worth an error.
          */
         fun describeUnavailable(state: CBManagerState): String? = when (state) {
-            CBManagerStatePoweredOff -> "Bluetooth is off. Turn it on in Control Center or Settings."
+            CBManagerStatePoweredOff -> "Bluetooth is off. Turn it on to keep the server running."
             CBManagerStateUnauthorized ->
                 "Bluechat is not allowed to use Bluetooth. Allow it in Settings → Bluechat → Bluetooth."
             CBManagerStateUnsupported -> "This device does not support Bluetooth Low Energy."
