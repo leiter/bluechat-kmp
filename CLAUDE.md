@@ -139,6 +139,10 @@ test phones, the current schema becomes v1 and a real migration chain starts. Se
 - **iOS keyboard:** `MainViewController` sets `onFocusBehavior = DoNothing`, because the chat
   makes room with `imePadding`. The default (`FocusableAboveKeyboard`) pushed the whole window
   up as well, so the top bars were half off screen while typing and "Back" could not be tapped.
+  A tap on the page (not on a control) puts the keyboard away: `Modifier.clearFocusOnTap()`
+  (`ui/modifier/`, ported from newverse) sits once on `App`'s root. A new tappable thing must
+  consume its gesture (`clickable`, `pointerInput` that consumes), or a tap on it closes the
+  keyboard too.
 - **iPad UI tests:** the list stays visible beside every screen, so a name can be on screen
   twice. Picker rows carry the test tag `pickerRow` (an accessibility identifier on iOS). iOS
   sees a flat tree, so tagging a container does not scope a query. A text marked as a

@@ -215,6 +215,43 @@ final class DemoModeUITests: XCTestCase {
         leave(via: "Back", to: chatList)
     }
 
+    /// Chat: Send keeps the keyboard up (it is a tap on something); a tap on a message
+    /// (on the page) puts it away. iOS has no other way to dismiss it.
+    func testTapOnChatDismissesKeyboard() throws {
+        openChatWithDemoContact()
+        let text = "Tap away \(token())"
+        send(text)
+
+        // Send keeps the field focused: the next message is typed straight away, without
+        // tapping the field again.
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 1.5), .timedOut, "Send put the keyboard away")
+        let next = "Right after \(token())"
+        app.typeText(next)
+        app.buttons["Send"].tap()
+        expectText(next, timeout: 5)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "Send put the keyboard away")
+
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text))
+            .firstMatch
+            .tap()
+        expectNoKeyboard()
+    }
+
+    /// Settings: a tap on the title puts the keyboard away, and the field keeps the text.
+    func testTapOnSettingsDismissesKeyboard() throws {
+        app.buttons["Settings"].firstMatch.tap()
+        let field = app.textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no display name field")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard")
+
+        app.staticTexts["Settings"].firstMatch.tap()
+        expectNoKeyboard()
+        leave(via: "Back", to: chatList)
+    }
+
     // MARK: - Steps
 
     /// The contacts screen needs the demo contact, which exists once a chat with it has run.
@@ -227,6 +264,11 @@ final class DemoModeUITests: XCTestCase {
         openChatWithDemoContact()
         leave(via: "Disconnect", to: app.staticTexts["New chat"]) // back to the picker
         leave(via: "Back", to: chatList)
+    }
+
+    private func expectNoKeyboard() {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "the keyboard stayed up")
     }
 
     /// Tappable and entirely above the keyboard: isHittable alone does not promise the

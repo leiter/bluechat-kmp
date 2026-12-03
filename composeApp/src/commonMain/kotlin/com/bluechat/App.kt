@@ -44,6 +44,7 @@ import com.bluechat.presentation.server.ServerScreen
 import com.bluechat.presentation.server.ServerViewModel
 import com.bluechat.presentation.settings.SettingsScreen
 import com.bluechat.presentation.settings.SettingsViewModel
+import com.bluechat.ui.modifier.clearFocusOnTap
 import com.bluechat.ui.theme.BluechatTheme
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -122,7 +123,12 @@ fun App() {
             )
         }
 
-        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            // A tap on the page rather than on something puts the keyboard away: iOS has no
+            // other way to dismiss it. Covers every screen and both panes.
+            modifier = Modifier.fillMaxSize().clearFocusOnTap(),
+        ) {
             BoxWithConstraints {
                 val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH
                 val listWidth = (maxWidth * 0.4f).coerceIn(300.dp, 400.dp)
