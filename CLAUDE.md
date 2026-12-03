@@ -155,8 +155,21 @@ bound in `AndroidModule` / `IosModule`. Use `expect/actual` only for small state
   status rather than a bare boolean — and waits for the acknowledgement before returning. A
   send that cannot be handed to the stack throws, so the chat screen can mark the message
   `Failed`; before, every send reported `Sent`.
+- **Nothing watches the Bluetooth adapter's state.** There is no
+  `ACTION_STATE_CHANGED` receiver in the project, and `BleSessionMonitor` only observes. Turn
+  the radio off and on under the *server* and it is dead for good while its UI still says
+  "Advertising" with a client connected: the stack drops the advertiser and GATT server, and
+  Android sends no `onConnectionStateChange` for the client lost that way (defect #17, open).
+  Anything that reasons about "are we connected" must not assume a callback will tell it.
+- **Don't read kable's MTU state right after `requestMtu`.** `onMtuChanged` unblocks the
+  channel `requestMtu` awaits *before* it stores the value, so `maximumWriteValueLengthForType`
+  can still read `null` and hand back 20 usable bytes — for the life of that link
+  (defect #18, open). Use what `requestMtu` returns.
 - Android ≤ 11 needs the legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` permissions and Location on to
   scan. Do not remove the legacy manifest entries (defect #1).
+- **Android silently degrades an app that starts more than five scans in 30 seconds** to an
+  opportunistic scan: no error, no results. `setScanHold`'s grace period handles normal
+  navigation; when testing, leave the picker open for 30 s before believing "nothing found".
 - Never swallow errors in `catch {}` on BLE flows. Report them through `lastError`
   (defect #5).
 - Bonded Android devices can serve a stale GATT cache, which shows up as "service not found".

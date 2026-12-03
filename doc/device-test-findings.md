@@ -376,7 +376,7 @@ still reports `Sent`: with the client disconnected, the server took the notifica
 complaint because it had never been told the client was gone. That is **#16**, not #15 — the
 honesty added here extends only to failures the stack actually reports.
 
-### 16. After a client disconnect and reconnect, the link is a zombie — FIXED IN CODE, NOT RE-VERIFIED
+### 16. After a client disconnect and reconnect, the link is a zombie — FIXED, RE-VERIFIED ON TWO PHONES (2026-12-03)
 
 **What was seen.** Tapping **Disconnect** on the client and reconnecting to the same server
 from the picker leaves both sides *believing* they are connected — the client shows the chat
@@ -418,9 +418,131 @@ unacknowledged one fails the message (Failed, not Sending) and drops the link, w
 the auto-reconnect on a fresh peripheral. Six tests in `KableCentralControllerTest`, against
 fake kable peripherals; reverting fix 1 or 3 makes them fail.
 
-**Re-verify on two phones.** Disconnect and reconnect quickly, several times; leave the chat
-with the back gesture and reconnect; then send both ways. Collect
-`adb logcat -s Bluechat/Central BlePeripheralServer` on both: the client logs every connect,
-disconnect, dropped link and reconnect, and says when it closes a previous link first. If a
-write ever times out, the zombie is still possible at the stack level, and the log shows
-whether the reconnect recovered it.
+**Re-verified on two phones (2026-12-03).** Pixel 7a (Android 17, server) + Pixel 2
+(Android 11, client), build `41e87bc`. All three causes exercised; no zombie in any of them.
+
+| Cause | What was done | Log evidence |
+|---|---|---|
+| 1. Slow disconnect wiped the next connection | Disconnect → reconnect, several times, as fast as the UI allows | every cycle paired on the server (`newState=0` then `=2`); one reconnect hit `connect attempt 1 failed: Disconnect detected` and the retry connected 1.7 s later |
+| 2. Disconnect ran in the chat's `viewModelScope` | Disconnect from inside the chat screen | clean teardown, server saw it every time |
+| 3. A second connect never closed the first | Back out of the chat **without** disconnecting, then tap the server in the picker again on a live link | `connect … (closing the previous link to … first)` → `connected, frame size 514`, traffic uninterrupted |
+
+The old symptom was unmistakable by contrast: on 2026-11-19 the server logged
+`onConnectionStateChange` exactly **once for the whole session**. On 2026-12-03 every
+disconnect and reconnect produced its pair. Cause 3's re-connect produces *no* server
+callback — correct, because the GATT client is closed and reopened over the same ACL link —
+but writes keep arriving, where before the server went deaf.
+
+Verified alongside, on the same run: #15 again (bidirectional, multi-frame, MTU inference
+climbing 103 → 167 per link), the outbox (messages composed while disconnected are stored
+`Queued`, then drain by themselves within ~1.5 s of the next connect — including one queued
+the previous day, across an app restart), read receipts (✓✓), and **the server marking a send
+`Failed`** when the client is gone, which is part 3 of the #15 fix and had never been seen on
+a device before.
+
+**Not covered.** The 5 s write deadline never fired: the client notices the drop faster than
+a human can type, so the message is stored `Queued` rather than attempted and failed. It
+remains verified only by `KableCentralControllerTest`.
+
+---
+
+## Found verifying the #16 fix on two phones (2026-12-02 and 2026-12-03)
+
+Pixel 7a (Android 17, server) + Pixel 2 (Android 11, client), build `41e87bc`. The #16
+verification itself is written up under #16 above.
+
+### 17. The server never recovers from a Bluetooth off/on cycle, and says it has — OPEN
+
+**Found 2026-12-03**, while testing the write deadline for #16 by turning Bluetooth off on
+the server phone.
+
+**What was seen.** Turning the *server* phone's Bluetooth off and on again leaves
+`AndroidBlePeripheralServer` permanently dead while its UI claims to be healthy:
+
+| Server UI claims | Reality |
+|---|---|
+| "Advertising" | `dumpsys bluetooth_manager`: **zero** ongoing advertising sets |
+| "Connected Clients (1)", `40:4E:36:A1:A6:5A` | the link died minutes earlier; the client logged `dropped: Unknown(status=21)` |
+
+No client can discover the server again, so the client's auto-reconnect loops until it gives
+up (`reconnect attempt 1…5`, all failing) against a server that no longer exists. The app
+process is alive the whole time and logs nothing at all about the radio going away.
+
+**Root cause (from the code).** There is no `BluetoothAdapter.ACTION_STATE_CHANGED` receiver
+anywhere in the project — `STATE_OFF` appears nowhere — and `BleSessionMonitor` is by design
+"a passive observer: it never starts or stops either role". So when the adapter goes off:
+the stack tears down the advertiser and the GATT server; Android delivers **no**
+`onConnectionStateChange` for the client lost that way, so `core.clientGone()` never runs and
+the client list keeps its entry; `_serverState` is only ever written by `startAdvertising`
+and `stopAdvertising`, so it stays `Advertising`. When the adapter returns, nothing re-opens
+the GATT server or restarts advertising.
+
+This is the mirror image of #16: #16 was a client-side zombie, #17 is a server-side one. The
+central degrades far better — when the *client's* radio was cycled during the same session,
+kable surfaced `Bluetooth was STATE_OFF, but STATE_ON was required` and the reconnect loop
+recovered on attempt 5.
+
+**Workaround.** Stop Server, then Start Server.
+
+**Fix, not yet written.** Watch the adapter state (an `ACTION_STATE_CHANGED` receiver on
+Android, `CBManagerState` on iOS, behind one domain-level signal): on OFF, drop every client
+through the core, release the advertiser and GATT server and set `ServerState` to something
+truthful; on ON, re-open and re-advertise if the server was meant to be running. The same
+signal should also tell the client to stop retrying while the radio is off.
+
+
+### 18. A fast reconnect can frame the whole link at the 23-byte default — OPEN
+
+**Found 2026-12-02**, during the rapid disconnect/reconnect cycles for #16. One reconnect in
+four came up with `connected to …, frame size 20` instead of 514, and stayed that way for
+that link's whole life: nothing re-reads the MTU after `onConnected`.
+
+**Evidence.** The negotiation itself *succeeded*; our read of the result raced it.
+
+```
+19:20:42.650  configureMTU() - mtu: 517
+19:20:42.731  onConfigureMTU() - mtu=517 status=0     ← success
+19:20:42.732  connected to …, frame size 20           ← 1 ms later, we use 23 - 3
+```
+
+Healthy connections have ~10 ms between the callback and our read; this one had 1 ms.
+
+**Root cause.** In the pinned kable (`kable-core/src/androidMain/kotlin/gatt/Callback.kt`),
+`onMtuChanged` sends the event to the channel *before* storing it:
+
+```kotlin
+onMtuChanged.trySendOrLog(event)                    // (1) unblocks requestMtu()
+if (status == GATT_SUCCESS) this.mtu.value = mtu    // (2) updates the state we then read
+```
+
+`Connection.requestMtu` awaits that channel, and `maximumWriteValueLengthForType` reads
+`mtu.value ?: DEFAULT_ATT_MTU`. When the coroutine resumed by (1) wins the race against the
+binder thread reaching (2), we read `null` and fall back to 20 usable bytes.
+
+**Fix, not yet written.** `AndroidPeripheral.requestMtu` *returns* the negotiated MTU, taken
+from the event itself, so use that return value instead of re-reading a separate state:
+make `Peripheral.requestLargeMtu()` return `Int?` (the Android actual returns what
+`requestMtu` gave, iOS returns null) and have `onConnected` prefer it, falling back to
+`maximumWriteValueLengthForType`. That is race-free and needs no kable change. The link still
+works at 20 bytes — the ACK-paced notify path carries it — it is just ~10 payload bytes per
+frame.
+
+## Environmental notes from the 2026-12-03 run — not app bugs
+
+- **The picker shows a stale cached name.** The server's row reads `Bluechat`, the adapter
+  name from pre-B4 builds, not `Pixel 7a`. The advertisement carries no name (the 128-bit
+  UUID fills the budget) and the scan response's name was not coming through, so
+  `advertisement.peripheralName ?: advertisement.name` falls back to the OS's cached name for
+  that address. It cost most of a test session: a row that looks like stale history is in fact
+  the live server. Worth fixing cosmetically — the address under the name is what identifies
+  the device.
+- **Android throttles repeated scans silently.** Starting more than five scans in 30 seconds
+  makes Android degrade the app's scan to opportunistic: no error, no results.
+  `setScanHold`'s grace period exists for this, but a tester tapping in and out of the picker
+  defeats it. When a scan finds nothing, leave the picker open and untouched for 30 s before
+  concluding anything.
+- **`svc bluetooth disable` does not work over adb** on Android 11 (`SecurityException: Need
+  BLUETOOTH ADMIN permission`). Toggle the radio by hand.
+- **`sqlite3` is not on the Pixel 2.** Pull the database instead: `run-as com.bluechat cat
+  /data/data/com.bluechat/databases/bluechat.db` (and `.db-wal`, where the recent rows are)
+  and read it on the host.

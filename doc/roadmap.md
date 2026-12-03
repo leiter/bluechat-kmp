@@ -1,22 +1,27 @@
 # Bluechat-KMP — Roadmap to a Standard Chat Application
 
-**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-02, `dev`
+**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-03, `dev`
 (`dev` was merged into `main` on 2026-11-18)
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
 B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02).
 
-E4, B5, C3 and C2 were **verified on two phones on 2026-11-19**. That run found two new
-defects (`device-test-findings.md`): **#15**, server→client messaging broken because the GATT
-server never receives `onMtuChanged` — **fixed and re-verified the same day**, and carried
-forward into `PeripheralServerCore` when the server logic was shared (2026-12-02); and
-**#16**, a disconnect/reconnect leaving a link both ends report as up with nothing crossing —
-**fixed in code on 2026-12-02** (the client's connection lifecycle; see the findings), **not
-yet re-verified on two phones**.
+**#15 and #16 are both fixed and device-verified** (`device-test-findings.md`). #15
+(server→client messaging broken because the GATT server never receives `onMtuChanged`) was
+fixed and re-verified on 2026-11-19, carried into `PeripheralServerCore` on 2026-12-02 and
+re-verified again on 2026-12-03. #16 (a disconnect/reconnect leaving a link both ends report
+as up with nothing crossing) was fixed on 2026-12-02 and **re-verified on two phones on
+2026-12-03**, all three of its causes exercised, including the second-connect-on-a-live-link
+path. The same run verified the `PeripheralServerCore` move, the outbox, read receipts and
+the server marking a send `Failed` when the client is gone.
 
-**Next:** one two-phone session to re-verify #16, the `PeripheralServerCore` move and the
-client names in Server Mode (all 2026-12-02, none device-verified yet); then F2 on an
-iPhone/iPad.
+That run found two new defects, both **open**: **#17**, the server never recovers from a
+Bluetooth off/on cycle and keeps claiming "Advertising" with a client connected (no
+adapter-state handling anywhere in the project) — the mirror image of #16; and **#18**, a
+fast reconnect can frame a whole link at the 23-byte default, because we read the negotiated
+MTU from kable state that is written *after* the call we await returns.
+
+**Next: #17**, then #18 (both small and well understood), then F2 on an iPhone/iPad.
 
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 
