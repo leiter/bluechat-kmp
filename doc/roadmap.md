@@ -27,18 +27,23 @@ the client was not connected at that instant, and anything typed there queued fo
 fixed by recording which role last reached a peer on its contact instead of inferring it from
 who is connected, and verified with a `Failed` (not `Queued`) send to an absent client.
 
-**Next: F2 on an iPhone/iPad**, the first run of this code on Apple hardware. Two follow-ups
-carried forward: the central gives up after five reconnect attempts, so an outage longer than
-~2 minutes still needs a manual reconnect once the server is back (#17); and a scan failure
-sets `lastError` without logging anything, which cost time to diagnose twice.
-
 **Robustness batch (2026-12-02, merged into `dev` 2026-12-03):** no crash when the Android 14+ session
 service would start without a Bluetooth permission; distinct, actionable messages for Bluetooth
 off / not allowed / unsupported (iOS server and both clients), and one `CBPeripheralManager`
 per iOS server instead of a new one per start; group messages that reached nobody are Failed;
 background errors (message intake, server, client) show as a dismissible banner on the chat
-list; `isDebugBuild` for common code (see F0). Tested by unit, e2e and iOS UI tests; the
-Android service guard and the iOS server changes are not device-verified.
+list; `isDebugBuild` for common code (see F0). Three follow-ups on merging: a successful
+auto-reconnect clears the client's error (it outlived the reconnect in the banner), scan
+failures are logged raw (`Bluechat/Central`), and both servers use the same Bluetooth-off
+wording. Tested by unit, e2e and iOS UI tests only: **none of it has run on a phone.**
+
+**Next: re-test the robustness batch on two phones**, using the checklist in
+`device-test-findings.md` ("Pending re-test"). It changes none of #16–#19's code, but every
+server send, the session service start and the chat list run through it, so the two-minute
+regression check at the top of that list comes first. **Then F2 on an iPhone/iPad**, the first
+run of this code on Apple hardware, which also covers the iOS half of the batch. Carried
+forward: the central gives up after five reconnect attempts, so an outage longer than ~2
+minutes still needs a manual reconnect once the server is back (#17).
 
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 
@@ -314,7 +319,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 146 tests, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 159 tests, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server

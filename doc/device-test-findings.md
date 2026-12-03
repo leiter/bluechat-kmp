@@ -16,6 +16,10 @@ group broadcast → notifications → persistence across restarts.
 
 Five further defects remain open. They are listed below in priority order.
 
+> **Status, 2026-12-03:** #1–#19 are all fixed; #15–#19 are verified on two phones. The
+> robustness batch merged after that run is **not**: see "Pending re-test on two phones" near
+> the end, whose two-minute regression check comes before anything else.
+>
 > **Status, 2026-11-19:** #1–#14 are all fixed. #12 was closed by B5 (scan results age out)
 > and #14 by C2 (only the server role mirrors into `broadcast`). Two **new** defects, **#15**
 > and **#16**, were found the same day while verifying E4/B5/C3 on two phones — see the
@@ -637,6 +641,48 @@ nothing was queued on the server phone at any point. 152 unit tests pass, 7 of t
 three in `IncomingMessageCoordinatorTest` for the role actually recorded per transport
 (including a peer that swaps sides), three in `ConversationsViewModelTest` for routing while
 away, routing when both roles are live, and the no-role fallback, and two for the indicator.
+
+## Pending re-test on two phones: the robustness batch (merged 2026-12-03)
+
+Merged into `dev` after the 2026-12-03 run (`427317b`, follow-ups `d683dba`), so **none of it
+has run on a phone yet**. It does not change the code of #16–#19, but it runs on the same
+paths: every server send goes through the changed `PeripheralServerCore.send`, the session
+service now checks a permission before starting, and the chat list's state now also carries
+errors. Covered by unit, e2e and iOS UI tests only. Re-test before building on it:
+
+**Regression check first (about two minutes; confirms nothing verified on 2026-12-03 broke):**
+
+- [ ] Start Server Mode on the 7a; the ongoing "Bluechat is active" notification appears (the
+      service still starts with permissions granted).
+- [ ] Connect from the Pixel 2; send one message each way, and one long multi-frame message
+      server→client (#15 over the changed send path).
+- [ ] Send a group message with the client connected: **Sent**, and it arrives.
+
+**The new behaviour:**
+
+- [ ] **Group message to nobody:** stop the client, send a group message on the server: it
+      shows **Failed**, not Sent.
+- [ ] **Error banner, server:** with the chat list open on the 7a, turn Bluetooth off: a banner
+      reads "Bluetooth is off. Turn it on to keep the server running." Turn it back on: the
+      banner goes once the server advertises again (#17's recovery, now visible).
+- [ ] **Error banner, client:** make a write go unanswered (switch the server's Bluetooth off
+      mid-send, if the timing allows): the banner says the connection stopped responding,
+      and goes away by itself once the auto-reconnect succeeds. This is also the first chance
+      to see #16's 5 s write deadline on a device.
+- [ ] **Dismiss:** a dismissed banner stays away until a *different* error arrives.
+- [ ] **Scan messages:** scan with Bluetooth off (and on the Pixel 2, with Location off): the
+      picker says what to do, and `adb logcat -s Bluechat/Central` shows the raw failure.
+- [ ] **Android 14+ without permission** (only the 7a qualifies): revoke Nearby devices in
+      the app's settings, open the app, start Server Mode: no crash. Logcat shows
+      `SessionServiceLauncher: No Bluetooth permission` and no service starts.
+- [ ] **Demo mode** still shows under Settings → Developer in a debug build
+      (`isDebugBuild` replaced `FLAG_DEBUGGABLE`).
+
+**iOS, with F2** (no Apple hardware yet): Bluetooth off / not allowed in Settings each show
+their own message and no error flashes at start-up; Stop Server, then Bluetooth off and on,
+must leave the server stopped; Start, Stop, Start again must not publish the service twice.
+
+Record the outcome here: tick the boxes, or a new defect with the usual structure.
 
 ## Environmental notes from the 2026-12-03 run — not app bugs
 
