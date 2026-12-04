@@ -103,11 +103,10 @@ data class Profile(
 
 - The existing `broadcast` thread becomes one `group` with a real id. A host can then have
   several groups ("Team", "Family") on one advertisement, each with its own members.
-- **Decide:** whether `topic` is worth having at all, or whether "several conversations with
-  the same person" really means "a group of two". Mechanically a topic is a group whose
-  member list is just those two people. The difference is that either side can create one,
-  not only a host. Recommendation: build `direct` and `group` first; add `topic` only if a
-  use for it appears.
+- **Decided (D1, 2026-12-04): topics are in.** Several chats with the same person, each
+  with a title. Mechanically a topic is a conversation whose member list is those two
+  people. Unlike a group, either side can create one, not only a host. The schema and the
+  wire carry all three kinds from M2. Creating topics in the UI comes in M4, with groups.
 
 ### 4.2 Wire
 
@@ -158,8 +157,8 @@ Today clients do not see each other. Proposal:
 3. Members who are not connected **receive it on their next connection**. The client sends
    `Sync(conversationId, lastSeenSentAt)`, and the host sends what is newer. This is
    store-and-forward on the host phone only.
-   **Decide:** include this now, or relay to connected members only and show "only people
-   connected right now get this" (simpler; the gap shows quickly in a real group).
+   **Decided (D3, 2026-12-04): the host holds group messages for offline members** and
+   sends them on their next connection. Built in M4.
 4. Read receipts in a group go to the host, which counts them. "Read by 3 of 5" becomes
    possible, and this also settles the deferred *read receipts from the server's Group
    Chat* item.
@@ -213,9 +212,8 @@ contacts             + protocol, capabilities                   (+ §5: publicKe
   replaced by a different key under the same id. A new key is a new contact by construction.
 - The id is 43 characters instead of 36. It stays opaque to the user; a short fingerprint is
   shown where a person compares keys (§5.4).
-- **Decide:** the public key itself, or a hash of it (shorter, but then the key must travel
-  and be stored next to the id). Recommendation: the key itself, which leaves one value and
-  one place for mistakes.
+- **Decided (D2, 2026-12-04): the peer id is the public key itself**, not a hash. That leaves
+  one value and one place for mistakes.
 
 ### 5.2 Handshake: prove it on every connection
 
@@ -358,7 +356,7 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 | **M1** | Protocol versions | §3: `protocol` and `capabilities` in `Profile`, stored per contact, fallback rule, e2e "old build" case | Small, and every later step depends on it |
 | **M2** | Conversation ids, plumbing only | §4.2, §4.5, §4.6: schema, `conversationId` on the wire, `direct` and the existing group with real ids, merged routes and chat ViewModel. **No new UI**; the app looks the same | The biggest refactor; it is easiest while behaviour does not change. The e2e tests prove it |
 | **M3** | Keys and handshake | §5: spike and library choice, key per install, the id is the public key, signed `Profile`, fingerprint on the contact screen | Changes every stored peer id. That is free under the wipe rule, and must happen before F0 |
-| **M4** | Groups for real | §4.3, §4.4: `ConversationUpdate`, relay through the host, signed relayed messages, several groups, UI to create a group and manage its members; sync if decided | Needs M2 (ids) and M3 (signatures for relayed messages) |
+| **M4** | Topics and groups for real | §4.3, §4.4: `ConversationUpdate`, topics created by either side, relay through the host, signed relayed messages, several groups, the host holding messages for offline members (D3), UI to create topics and groups and manage members | Needs M2 (ids) and M3 (signatures for relayed messages) |
 | **M5** | Export and import | §6: Identity and Full bundles, passphrase, import at first launch | Needs M3 (there is a key to move) and M2 (the shape of the data is final) |
 | **M6** | Interactions | §7, with yes/no votes as the first kind; then estimation, then a game | Needs M1 (capabilities) and M2 (conversation ids); groups (M4) are where votes are most useful |
 
@@ -388,13 +386,15 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 
 ---
 
-## 10. Decisions needed
+## 10. Decisions
+
+D1–D3 were decided on 2026-12-04 (marked **Decided** below). D4–D7 are still open.
 
 | # | Question | Recommendation |
 |---|---|---|
-| D1 | Separate `topic` conversations with one person, or only groups (including a group of two)? | `direct` + `group` first; `topic` only on demand |
-| D2 | Peer id = the public key, or a hash of it? | The key itself |
-| D3 | Group messages to members who are offline: host stores and forwards, or connected members only? | Store and forward on the host, in M4 |
+| D1 | Separate `topic` conversations with one person, or only groups (including a group of two)? | **Decided: topics are in**, either side can create one; UI in M4 |
+| D2 | Peer id = the public key, or a hash of it? | **Decided: the key itself** |
+| D3 | Group messages to members who are offline: host stores and forwards, or connected members only? | **Decided: the host holds them** and sends them on reconnect; in M4 |
 | D4 | Unverified peers (old builds): allowed with a label until F0, or refused now? | Allowed until F0 |
 | D5 | Export bundles: Identity and Full, or Full only? | Both |
 | D6 | Crypto library | Decided by the M3 spike; libsodium binding is the front runner because it also covers F1 and §6 |

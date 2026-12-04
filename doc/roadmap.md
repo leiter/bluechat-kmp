@@ -82,8 +82,13 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
   advertisement itself needs a phone.
 
 **Next: verify M1 on two phones**, mainly the advertised name in the picker. Check it in both
-directions, and after a rename while the server is advertising. Then M2, which needs decisions
-D1–D3 from §10 of `design-identity-conversations.md`. **F2 on an iPhone/iPad** remains the first
+directions, and after a rename while the server is advertising. Then M2. Decisions D1–D3 were
+made on 2026-12-04:
+- **D1:** topic chats with the same person are in.
+- **D2:** the peer id is the public key itself.
+- **D3:** the host holds group messages for offline members.
+
+See §10 of `design-identity-conversations.md`; D4–D7 are still open. **F2 on an iPhone/iPad** remains the first
 run of this code on Apple hardware and covers the iOS half of the batch. Carried forward: the
 central gives up after five reconnect attempts, so an outage longer than ~2 minutes still needs
 a manual reconnect once the server is back (#17).
