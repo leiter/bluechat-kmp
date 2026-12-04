@@ -46,6 +46,10 @@ interface ContactDao {
         now: Long,
     )
 
+    /** M1: what the peer's build can receive. Replaces, never merges: see PeerDirectory.recordProtocol. */
+    @Query("UPDATE contacts SET protocolVersion = :protocolVersion, capabilities = :capabilities WHERE contactId = :contactId")
+    suspend fun setProtocol(contactId: String, protocolVersion: Int, capabilities: String)
+
     @Query("SELECT * FROM contacts WHERE lastTransportId = :transportId LIMIT 1")
     fun observeByTransportId(transportId: String): Flow<ContactEntity?>
 

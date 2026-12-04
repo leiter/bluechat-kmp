@@ -32,6 +32,9 @@ import androidx.room.PrimaryKey
  * which opened the wrong screen whenever nobody was (defect #19). `null` means we have never
  * completed a connection with this contact, which is normal for one that exists only because
  * it was named in a conversation.
+ *
+ * [protocolVersion] and [capabilities] say what the peer's build can receive (M1), so a sender
+ * can decide while the peer is offline -- the outbox sends long after the decision.
  */
 @Entity(
     tableName = "contacts",
@@ -48,4 +51,11 @@ data class ContactEntity(
     val lastSeenAt: Long,
     val isFavourite: Boolean,
     val isBlocked: Boolean,
+    /**
+     * What the peer's build can receive, from its last profile (M1). Both `null` until a
+     * profile has arrived: a contact named only by a message has told us nothing. See
+     * [CapabilityColumn] for the encoding of [capabilities].
+     */
+    val protocolVersion: Int? = null,
+    val capabilities: String? = null,
 )

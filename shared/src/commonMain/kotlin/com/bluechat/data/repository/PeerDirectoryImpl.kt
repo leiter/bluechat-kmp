@@ -1,7 +1,9 @@
 package com.bluechat.data.repository
 
 import com.bluechat.data.db.ContactDao
+import com.bluechat.data.db.CapabilityColumn
 import com.bluechat.domain.model.Contact
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.repository.PeerDirectory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -30,6 +32,14 @@ class PeerDirectoryImpl(
             // NULL leaves any previously announced name in place -- see ContactDao.touch.
             announcedName = displayName?.takeIf { it.isNotBlank() },
             now = Clock.System.now().toEpochMilliseconds(),
+        )
+    }
+
+    override suspend fun recordProtocol(peerId: String, protocol: PeerProtocol) {
+        dao.setProtocol(
+            contactId = peerId,
+            protocolVersion = protocol.version,
+            capabilities = CapabilityColumn.encode(protocol.capabilities),
         )
     }
 

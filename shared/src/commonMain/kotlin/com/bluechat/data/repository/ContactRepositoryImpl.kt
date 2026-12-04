@@ -1,5 +1,7 @@
 package com.bluechat.data.repository
 
+import com.bluechat.data.db.CapabilityColumn
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.data.db.ContactDao
 import com.bluechat.data.db.ContactEntity
 import com.bluechat.domain.model.Contact
@@ -52,4 +54,5 @@ internal fun ContactEntity.toDomain() = Contact(
     lastSeenAt = lastSeenAt,
     isFavourite = isFavourite,
     isBlocked = isBlocked,
+    protocol = protocolVersion?.let { PeerProtocol(it, CapabilityColumn.decode(capabilities)) },
 )

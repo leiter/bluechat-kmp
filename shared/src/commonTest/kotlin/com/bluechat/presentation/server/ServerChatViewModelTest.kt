@@ -2,6 +2,7 @@ package com.bluechat.presentation.server
 
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.Contact
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.repository.PeerDirectory
 import com.bluechat.presentation.chat.FakeChatRepository
@@ -141,6 +142,7 @@ private class SinglePeerDirectory(private val peerId: String) : PeerDirectory {
         reachedAsServer: Boolean,
         displayName: String?,
     ) {}
+    override suspend fun recordProtocol(peerId: String, protocol: PeerProtocol) = Unit
     override fun observeConversationKey(transportId: String): Flow<String> = flowOf(peerId)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf("Alice")
     override suspend fun nameOf(peerId: String): String? = "Alice"

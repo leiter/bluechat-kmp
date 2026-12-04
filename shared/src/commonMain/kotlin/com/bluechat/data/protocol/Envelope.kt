@@ -1,5 +1,6 @@
 package com.bluechat.data.protocol
 
+import com.bluechat.domain.model.PeerProtocol
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -40,7 +41,24 @@ sealed interface Envelope {
     data class Profile(
         override val senderId: String,
         val displayName: String,
-    ) : Envelope
+        /**
+         * M1. Both default to what a build from before M1 means by sending neither, so an old
+         * profile decodes as [PeerProtocol.LEGACY]. Build an outgoing profile with [announce],
+         * never with these defaults.
+         */
+        val protocol: Int = PeerProtocol.LEGACY.version,
+        val capabilities: Set<String> = PeerProtocol.LEGACY.capabilities,
+    ) : Envelope {
+        companion object {
+            /** Our own profile, announcing what this build can receive. */
+            fun announce(senderId: String, displayName: String) = Profile(
+                senderId = senderId,
+                displayName = displayName,
+                protocol = PeerProtocol.LOCAL.version,
+                capabilities = PeerProtocol.LOCAL.capabilities,
+            )
+        }
+    }
 
     /**
      * Acknowledges that a message was read. Carries the id the sender assigned in [Text], so

@@ -1,5 +1,6 @@
 package com.bluechat.e2e
 
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.messaging.IncomingMessageCoordinator.Companion.BROADCAST_DEVICE_ID
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.testing.ShownNotification
@@ -110,6 +111,18 @@ class TwoPhoneConversationTest {
         val aliceOnBob = assertNotNull(p.bob.contactDao.findById(p.alice.peerId))
         assertEquals("Alice", aliceOnBob.announcedName)
         assertEquals(p.alice.address, aliceOnBob.lastTransportId)
+    }
+
+    @Test
+    fun `both sides learn what the other's build can receive (M1)`() = runTest {
+        val p = phones()
+        connect(p)
+
+        // What a sender checks before using anything newer than version 1, peer offline or not.
+        val bobOnAlice = assertNotNull(p.alice.peerDirectory.contactFor(p.bob.peerId))
+        assertEquals(PeerProtocol.LOCAL, bobOnAlice.protocol)
+        val aliceOnBob = assertNotNull(p.bob.peerDirectory.contactFor(p.alice.peerId))
+        assertEquals(PeerProtocol.LOCAL, aliceOnBob.protocol)
     }
 
     @Test

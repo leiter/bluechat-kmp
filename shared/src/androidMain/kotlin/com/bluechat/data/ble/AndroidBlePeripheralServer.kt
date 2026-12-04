@@ -100,15 +100,19 @@ class AndroidBlePeripheralServer(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
-     * Whether the last advertising attempt had to drop the device name to fit.
+     * Whether the last advertising attempt had to drop the name to fit.
      *
-     * The scan response has its own 31-byte budget, but the phone's Bluetooth name is the
-     * user's and can be any length, so it does not always fit. Rather than refuse to advertise,
-     * we retry without it -- a peer that connects learns who we are from the profile exchange
-     * anyway, so the advertised name is only a hint for first contact.
+     * [AdvertisedName] is sized to fit the scan response exactly, so this should never be
+     * needed. It stays as a safety net for a stack that counts differently: rather than refuse
+     * to advertise, retry without the name -- a peer that connects learns who we are from the
+     * profile exchange anyway, so the advertised name is only a hint for first contact.
      */
     @Volatile
-    private var advertiseWithoutDeviceName: Boolean = false
+    private var advertiseWithoutName: Boolean = false
+
+    /** The display name to advertise (M1); kept current by the collector in `init`. */
+    @Volatile
+    private var advertisedName: String = ""
 
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val bluetoothAdapter = bluetoothManager.adapter
@@ -169,7 +173,7 @@ class AndroidBlePeripheralServer(
         if (!shouldAdvertise) return
         Log.i(TAG, "Bluetooth turned on; restarting the server")
         _lastError.value = null
-        advertiseWithoutDeviceName = false
+        advertiseWithoutName = false
         startAdvertisingNow()
     }
 
@@ -382,12 +386,12 @@ class AndroidBlePeripheralServer(
         }
 
         override fun onStartFailure(errorCode: Int) {
-            // The only thing of variable size left in our payload is the phone's own
-            // Bluetooth name, which the user owns and we will not rename. Retry without it
-            // rather than failing to advertise; peers still learn who we are on connect.
-            if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE && !advertiseWithoutDeviceName) {
-                Log.w(TAG, "Advertisement too large with device name; retrying without it")
-                advertiseWithoutDeviceName = true
+            // The only thing of variable size in our payload is the advertised name. Retry
+            // without it rather than failing to advertise; peers still learn who we are on
+            // connect.
+            if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE && !advertiseWithoutName) {
+                Log.w(TAG, "Advertisement too large with the name; retrying without it")
+                advertiseWithoutName = true
                 scope.launch { startAdvertisingNow() }
                 return
             }
@@ -464,7 +468,7 @@ class AndroidBlePeripheralServer(
 
         // B4: the display name is no longer forced into the advertisement, so there is
         // nothing to wait for before advertising -- see applyDisplayName's removal note below.
-        advertiseWithoutDeviceName = false
+        advertiseWithoutName = false
         startAdvertisingNow()
     }
 
@@ -480,7 +484,11 @@ class AndroidBlePeripheralServer(
 
     private fun startAdvertisingNow() {
         initService()
+        advertise()
+    }
 
+    /** Starts the advertisement alone, the GATT service being up already. */
+    private fun advertise() {
         advertiser = bluetoothAdapter.bluetoothLeAdvertiser
 
         val settings = AdvertiseSettings.Builder()
@@ -490,18 +498,23 @@ class AndroidBlePeripheralServer(
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
             .build()
 
-        // A 128-bit service UUID already eats 18 of the 31 advertisement bytes, so the
-        // device name does not fit alongside it -- anything longer than ~8 characters used
-        // to fail outright with ADVERTISE_FAILED_DATA_TOO_LARGE. Carry the name in the scan
-        // response instead, which gets its own 31-byte budget; Android merges the two for
-        // scanners, so the name still shows up in results.
+        // A 128-bit service UUID already eats 18 of the 31 advertisement bytes, so no name
+        // fits alongside it. The scan response gets its own 31 bytes and carries our display
+        // name as service data (M1, see AdvertisedName). The phone's own Bluetooth name is
+        // not advertised at all any more: it is the user's, often "Pixel 7a", and said
+        // nothing about who is chatting.
         val data = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .addServiceUuid(ParcelUuid(serviceUuid))
             .build()
 
         val scanResponse = AdvertiseData.Builder()
-            .setIncludeDeviceName(!advertiseWithoutDeviceName)
+            .setIncludeDeviceName(false)
+            .apply {
+                if (!advertiseWithoutName) {
+                    addServiceData(ParcelUuid(serviceUuid), AdvertisedName.encode(advertisedName))
+                }
+            }
             .build()
 
         advertiser?.startAdvertising(settings, data, scanResponse, advertiseCallback)
@@ -589,5 +602,21 @@ class AndroidBlePeripheralServer(
         runCatching { context.unregisterReceiver(adapterStateReceiver) }
         stopAdvertising()
         scope.cancel()
+    }
+
+    // Last in the class on purpose: the collector can run at once on another thread, and
+    // everything it touches (`_serverState`, `advertiseCallback`) must be initialised first.
+    init {
+        // A rename in Settings reaches scanners at once, not at the next server start.
+        scope.launch {
+            appPreferences.displayName.collect { name ->
+                if (name == advertisedName) return@collect
+                advertisedName = name
+                if (_serverState.value == ServerState.Advertising) {
+                    runCatching { advertiser?.stopAdvertising(advertiseCallback) }
+                    advertise()
+                }
+            }
+        }
     }
 }

@@ -60,6 +60,9 @@ portability, then the interaction framework. §8 explains the order.
 
 ## 3. Protocol versions and capabilities
 
+**Implemented (M1, 2026-12-04).** See `PeerProtocol`, `Envelope.Profile.announce` and
+`Contact.supports`. The device picker's pre-connect name (`AdvertisedName`) shipped with it.
+
 The smallest part, and the one everything else needs.
 
 ```kotlin

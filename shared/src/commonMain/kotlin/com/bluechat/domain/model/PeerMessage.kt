@@ -27,6 +27,8 @@ sealed interface PeerMessage {
         override val transportId: String,
         override val peerId: String,
         val displayName: String,
+        /** What the peer's build can receive (M1); [PeerProtocol.LEGACY] for a build before M1. */
+        val protocol: PeerProtocol = PeerProtocol.LEGACY,
     ) : PeerMessage
 
     /** The peer has read the message we sent with [messageId]. */

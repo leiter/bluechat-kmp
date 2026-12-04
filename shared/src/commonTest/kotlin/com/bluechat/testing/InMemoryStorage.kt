@@ -77,6 +77,13 @@ class InMemoryContactDao : ContactDao {
     val all: Collection<ContactEntity> get() = rows.value.values
 
     /** Same upsert as the SQL: user-owned columns are never touched, a null name keeps the old one. */
+    override suspend fun setProtocol(contactId: String, protocolVersion: Int, capabilities: String) {
+        rows.update { map ->
+            val existing = map[contactId] ?: return@update map
+            map + (contactId to existing.copy(protocolVersion = protocolVersion, capabilities = capabilities))
+        }
+    }
+
     override suspend fun touch(
         contactId: String,
         transportId: String,

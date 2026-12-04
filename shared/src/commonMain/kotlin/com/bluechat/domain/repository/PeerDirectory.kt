@@ -1,6 +1,7 @@
 package com.bluechat.domain.repository
 
 import com.bluechat.domain.model.Contact
+import com.bluechat.domain.model.PeerProtocol
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -33,6 +34,13 @@ interface PeerDirectory {
         reachedAsServer: Boolean,
         displayName: String? = null,
     )
+
+    /**
+     * Records what [peerId]'s build can receive, from its profile (M1). Called after
+     * [remember], so the contact exists. Every profile replaces what was there: a peer that
+     * went back to an older build must not keep the capabilities of the newer one.
+     */
+    suspend fun recordProtocol(peerId: String, protocol: PeerProtocol)
 
     /**
      * The conversation key to use for the peer currently reachable at [transportId]: its stable

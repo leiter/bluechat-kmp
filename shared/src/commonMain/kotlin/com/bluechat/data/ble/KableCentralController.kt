@@ -291,7 +291,13 @@ class KableCentralController internal constructor(
                             // on showing a name it had stopped advertising -- visible as soon as
                             // B4 stopped renaming the adapter, when a server advertising "Pixel 2"
                             // still listed as "Bluechat" on a phone that had seen the old build.
-                            name = advertisement.peripheralName ?: advertisement.name,
+                            //
+                            // Our own service data comes first (M1): the name a Bluechat server
+                            // advertises for itself, the same on every scan. An iOS server sends
+                            // it as its local name instead, which `peripheralName` reads.
+                            name = AdvertisedName.decode(advertisement.serviceData(BleGattProfile.SERVICE_UUID))
+                                ?: advertisement.peripheralName
+                                ?: advertisement.name,
                             rssi = advertisement.rssi,
                             lastSeenAt = Clock.System.now().toEpochMilliseconds(),
                         )
@@ -646,7 +652,7 @@ class KableCentralController internal constructor(
         runCatching {
             writeEnvelope(
                 link,
-                Envelope.Profile(
+                Envelope.Profile.announce(
                     senderId = appPreferences.localPeerId,
                     displayName = appPreferences.displayName.first(),
                 ),

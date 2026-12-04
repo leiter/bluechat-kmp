@@ -84,6 +84,11 @@ existing.
   while a screen is visible (suppressing notifications, read receipts, presence scanning)
   hangs off `onVisibilityChanged`, which `App.kt` calls from `LifecycleResumeEffect`. A
   ViewModel stays alive with the app in the background.
+- **Never send a peer what its build cannot receive.** Older builds silently drop unknown
+  envelope types and ignore unknown fields. Each profile announces `protocol` and
+  `capabilities` (M1), stored on the contact. Check `Contact.supports(...)` before sending
+  anything newer than version 1, and fall back otherwise. Add a capability to
+  `PeerProtocol.CAPABILITIES` in the same change that teaches this build to receive it.
 - **Wire protocol** (`data/protocol/`): payload = JSON `Envelope` (`text`, `profile`, `read`,
   `typing`), split into frames with a 10-byte header (`Frame.kt` documents the layout),
   reassembled by `Reassembler`. Decode UTF-8 only after reassembly. Writes use
@@ -186,8 +191,9 @@ banner through their `lastError` flows; screens get the coordinator's as `Messag
 
 - **Never rename the phone's Bluetooth adapter.** The display name goes over the wire in
   `Envelope.Profile`. The advertisement carries only the service UUID, because a 128-bit UUID
-  leaves no room for a name in the 31-byte budget. The device's own name, if any, goes in
-  the scan response (defects #7, #9, task B4).
+  leaves no room for a name in the 31-byte budget. Our display name goes in the scan
+  response instead: service data under our UUID on Android, the local name on iOS
+  (`AdvertisedName`, M1; defects #7, #9, task B4).
 - **The GATT *server* does not reliably get `onMtuChanged`.** On Android 17 it never fired,
   although the central's `configureMTU(517)` succeeded, so the server framed every
   notification at the 23-byte default and server→client messages silently vanished

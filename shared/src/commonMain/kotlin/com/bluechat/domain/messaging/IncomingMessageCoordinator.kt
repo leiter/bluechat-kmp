@@ -115,6 +115,7 @@ class IncomingMessageCoordinator(
                     reachedAsServer = role == Role.SERVER,
                     displayName = message.displayName,
                 )
+                peerDirectory.recordProtocol(message.peerId, message.protocol)
             }
 
             is PeerMessage.ReadReceipt -> {

@@ -15,6 +15,7 @@ import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.PeerMessage
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.model.DeliveryStatus
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.ChatRepository
@@ -434,6 +435,7 @@ class FakePeerDirectory(
         displayName: String?,
     ) = Unit
 
+    override suspend fun recordProtocol(peerId: String, protocol: PeerProtocol) = Unit
     override fun observeConversationKey(transportId: String): Flow<String> = flowOf(key)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf(null)
     override suspend fun nameOf(peerId: String): String? = null

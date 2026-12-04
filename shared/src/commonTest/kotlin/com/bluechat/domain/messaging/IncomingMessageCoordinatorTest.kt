@@ -3,6 +3,7 @@ package com.bluechat.domain.messaging
 import com.bluechat.domain.model.Contact
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.PeerMessage
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.notification.MessageNotifier
 import com.bluechat.domain.model.ChatMessage
@@ -65,6 +66,19 @@ class IncomingMessageCoordinatorTest {
 
             assertEquals(listOf(Shown("alice", "Alice", "hello")), notifier.shown)
             assertEquals(listOf("alice"), chatRepository.insertedMessages.map { it.deviceId })
+        }
+
+    @Test
+    fun `a profile records what the peer's build can receive`() =
+        runTest(UnconfinedTestDispatcher()) {
+            startCoordinator()
+            val announced = PeerProtocol(version = 1, capabilities = setOf("conversations"))
+
+            client.emitIncomingMessage(
+                PeerMessage.Profile(transportId = "AA:BB", peerId = "alice", displayName = "Alice", protocol = announced),
+            )
+
+            assertEquals(mapOf("alice" to announced), peers.recordedProtocols)
         }
 
     @Test
@@ -264,6 +278,11 @@ private class FakePeerDirectory : PeerDirectory {
         displayName: String?,
     ) {
         rememberedRoles[peerId] = reachedAsServer
+    }
+    /** Peer id to the protocol its last profile announced. */
+    val recordedProtocols = mutableMapOf<String, PeerProtocol>()
+    override suspend fun recordProtocol(peerId: String, protocol: PeerProtocol) {
+        recordedProtocols[peerId] = protocol
     }
     override fun observeConversationKey(transportId: String): Flow<String> = flowOf(transportId)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf(null)

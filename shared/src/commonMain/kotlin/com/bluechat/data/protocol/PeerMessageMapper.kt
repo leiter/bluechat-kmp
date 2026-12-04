@@ -1,6 +1,7 @@
 package com.bluechat.data.protocol
 
 import com.bluechat.domain.model.PeerMessage
+import com.bluechat.domain.model.PeerProtocol
 
 /** Maps a decoded wire [Envelope] onto the domain type, keeping the wire format in this layer. */
 internal fun Envelope.toPeerMessage(transportId: String): PeerMessage = when (this) {
@@ -16,6 +17,7 @@ internal fun Envelope.toPeerMessage(transportId: String): PeerMessage = when (th
         transportId = transportId,
         peerId = senderId,
         displayName = displayName,
+        protocol = PeerProtocol(protocol, capabilities),
     )
 
     is Envelope.ReadReceipt -> PeerMessage.ReadReceipt(

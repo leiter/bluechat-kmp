@@ -15,6 +15,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -152,11 +153,7 @@ class IosBlePeripheralServer(
                 return
             }
             // Start advertising after service is added
-            val advertisementData = mapOf<Any?, Any?>(
-                platform.CoreBluetooth.CBAdvertisementDataServiceUUIDsKey to listOf(serviceUuid),
-                platform.CoreBluetooth.CBAdvertisementDataLocalNameKey to "BlueChat"
-            )
-            peripheral.startAdvertising(advertisementData)
+            peripheral.startAdvertising(advertisementData())
         }
 
         override fun peripheralManagerDidStartAdvertising(peripheral: CBPeripheralManager, error: NSError?) {
@@ -320,5 +317,39 @@ class IosBlePeripheralServer(
             }
         }
         return bytes
+    }
+
+    /** The display name to advertise (M1); kept current by the collector below. */
+    private var advertisedName: String = ""
+
+    /**
+     * Our service and the display name as the local name (M1). CoreBluetooth cannot advertise
+     * service data, so this is how an iOS server tells a scanner who it is (see
+     * [AdvertisedName]). iOS fits the name into the scan response, shortening it if it must,
+     * and advertises it only while the app is in the foreground.
+     */
+    private fun advertisementData(): Map<Any?, Any?> = buildMap {
+        put(platform.CoreBluetooth.CBAdvertisementDataServiceUUIDsKey, listOf(serviceUuid))
+        advertisedName.trim().takeIf { it.isNotEmpty() }?.let {
+            put(platform.CoreBluetooth.CBAdvertisementDataLocalNameKey, it)
+        }
+    }
+
+    // Last in the class, so everything the collector touches is initialised. `scope` runs on
+    // the main queue, as do the peripheral manager's callbacks, so no state is shared across
+    // threads.
+    init {
+        // A rename in Settings reaches scanners at once, not at the next server start.
+        scope.launch {
+            appPreferences.displayName.collect { name ->
+                if (name == advertisedName) return@collect
+                advertisedName = name
+                val manager = peripheralManager
+                if (manager != null && _serverState.value == ServerState.Advertising) {
+                    manager.stopAdvertising()
+                    manager.startAdvertising(advertisementData())
+                }
+            }
+        }
     }
 }

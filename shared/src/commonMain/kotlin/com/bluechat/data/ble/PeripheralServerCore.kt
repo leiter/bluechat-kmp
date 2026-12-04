@@ -156,7 +156,7 @@ internal class PeripheralServerCore<C : Any>(
     }
 
     private suspend fun announceProfileTo(id: String) {
-        val profile = Envelope.Profile(
+        val profile = Envelope.Profile.announce(
             senderId = preferences.localPeerId,
             displayName = preferences.displayName.first(),
         )

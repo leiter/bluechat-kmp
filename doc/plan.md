@@ -206,11 +206,17 @@ All traffic goes over one GATT characteristic. In both directions a payload is:
    | Type (`@SerialName`) | Fields | Purpose |
    |---|---|---|
    | `text` | `senderId`, `messageId`, `sentAt`, `body` | chat message |
-   | `profile` | `senderId`, `displayName` | identity exchange, sent by both sides on connect |
+   | `profile` | `senderId`, `displayName`, `protocol`, `capabilities` | identity exchange, sent by both sides on connect. `protocol` and `capabilities` (M1) say what the sender's build can receive; absent from builds before M1, read as version 1 with none |
    | `read` | `senderId`, `messageId` | read receipt |
    | `typing` | `senderId`, `isTyping` | typing indicator, never persisted |
 
    `senderId` is the stable per-install peer id. `PeerDirectory` maps transport addresses to it.
+
+   **Compatibility rule (M1):** an older build drops an envelope type it does not know and
+   ignores a field it does not know, both silently. So nothing newer than version 1 is sent to
+   a peer unless its contact `supports()` the capability; otherwise send a readable fallback
+   or offer nothing. Add a capability to `PeerProtocol.CAPABILITIES` in the same change that
+   teaches this build to receive it.
 
 2. **Split into frames** (`Frame`, `Reassembler`) sized to the negotiated MTU (`MTU − 3`
    bytes per write). Each frame has a 10-byte big-endian header:
@@ -237,9 +243,16 @@ receive (defect #15).
 | `DESCRIPTOR_BLE_TRANSFER_UUID` | `421ecb34-bb49-4b70-a5ea-042c1f38ec32` | reserved, not used |
 
 **Advertising:** the advertisement carries only the 128-bit service UUID, which uses 18 of
-the 31 bytes. The phone's own Bluetooth name, unchanged, goes in the scan response. If it
-doesn't fit, the server retries without it. The app never renames the adapter (defect #7,
-B4).
+the 31 bytes. The scan response carries the **display name** (M1, `AdvertisedName`):
+- **Android server:** service data under `SERVICE_UUID`, 13 bytes (one format byte, then up
+  to 12 bytes of UTF-8, cut at a character boundary). If the stack rejects it as too large,
+  the server retries without it.
+- **iOS server:** CoreBluetooth cannot advertise service data, so the name is the local name,
+  advertised only in the foreground.
+
+The scanner reads the service data first, then the advertised local name, then the OS's
+cached name. A rename re-advertises at once. The phone's own Bluetooth name is not advertised,
+and the app never renames the adapter (defect #7, B4).
 
 ## Database
 

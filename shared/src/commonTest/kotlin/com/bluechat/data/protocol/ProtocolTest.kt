@@ -1,9 +1,12 @@
 package com.bluechat.data.protocol
 
+import com.bluechat.domain.model.PeerMessage
+import com.bluechat.domain.model.PeerProtocol
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -193,6 +196,38 @@ class ProtocolCodecTest {
         val frames = codec().encode(sent, maxFrameSize = 100)
         assertEquals(sent, codec().decode("peer-b", frames, now = 0))
     }
+
+    @Test
+    fun `our profile announces this build's protocol and capabilities`() {
+        val sent = Envelope.Profile.announce(senderId = "peer-b", displayName = "Bob")
+        val received = assertIs<Envelope.Profile>(codec().decode("peer-b", codec().encode(sent, maxFrameSize = 100), now = 0))
+        assertEquals(PeerProtocol.LOCAL, received.toPeerMessage("addr").protocolOf())
+    }
+
+    @Test
+    fun `a profile from a build before M1 reads as the legacy protocol`() {
+        // Exactly what those builds send: no protocol, no capabilities.
+        val old = """{"t":"profile","senderId":"peer-a","displayName":"Old"}"""
+        val received = assertIs<Envelope.Profile>(decodeSingle("peer-a", old))
+        assertEquals("Old", received.displayName)
+        assertEquals(PeerProtocol.LEGACY, received.toPeerMessage("addr").protocolOf())
+    }
+
+    @Test
+    fun `a profile from a newer build keeps what it announces and ignores what it adds`() {
+        val newer = """{"t":"profile","senderId":"peer-a","displayName":"New","protocol":2,""" +
+            """"capabilities":["conversations","interaction.vote"],"somethingLater":true}"""
+        val received = assertIs<Envelope.Profile>(decodeSingle("peer-a", newer))
+        assertEquals(
+            PeerProtocol(2, setOf("conversations", "interaction.vote")),
+            received.toPeerMessage("addr").protocolOf(),
+        )
+    }
+
+    private fun decodeSingle(peer: String, json: String): Envelope? =
+        codec().decode(peer, Frame.split(1, json.encodeToByteArray(), maxFrameSize = 200).single(), now = 0)
+
+    private fun PeerMessage.protocolOf() = assertIs<PeerMessage.Profile>(this).protocol
 
     @Test
     fun `frames from different peers do not mix`() {

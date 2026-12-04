@@ -16,7 +16,15 @@ data class Contact(
     val lastSeenAt: Long,
     val isFavourite: Boolean = false,
     val isBlocked: Boolean = false,
+    /** What this peer's build can receive (M1); `null` until it has sent a profile. */
+    val protocol: PeerProtocol? = null,
 ) {
+    /**
+     * Whether a message needing [capability] may be sent to this peer. `false` for a peer that
+     * never sent a profile: when in doubt, fall back.
+     */
+    fun supports(capability: String): Boolean = protocol?.supports(capability) == true
+
     /**
      * What to show. Derived rather than stored, so there is no third copy to fall out of sync.
      *

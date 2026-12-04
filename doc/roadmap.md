@@ -68,9 +68,22 @@ the scan retries every 10 s while held, so a working scan clears the banner. Als
 the deadline can report a **false `Failed`** for a message the peer actually received, which
 D2 tap-to-retry must handle with de-duplication on `messageUuid`.
 
-**Next: M1** — the re-test gate is cleared, so the identity/conversations phase can start with
-each device announcing its protocol version and what it can receive. Seven decisions in §10 of
-`design-identity-conversations.md` are still open. **F2 on an iPhone/iPad** remains the first
+**M1 — CODE DONE (2026-12-04), not device-verified.**
+- **Protocol and capabilities:** each profile now carries `protocol` and `capabilities`, which
+  are stored on the contact (`Contact.protocol`, `Contact.supports`) so a sender can decide
+  while the peer is offline. A profile from an older build reads as `PeerProtocol.LEGACY`. This
+  build announces version 1 and no capabilities: M2 adds the first, `conversations`.
+- **Name before connecting:** a server's display name is now advertised. An Android server puts
+  it in the scan response as service data under our own UUID (12 bytes of UTF-8, cut at a
+  character boundary); an iOS server sends it as its local name. The picker shows a device you
+  have never met by that name instead of a cached Bluetooth name or a MAC address, and a rename
+  re-advertises at once.
+- Schema version 10. Tested by unit tests, the e2e suite and the iOS UI tests; the
+  advertisement itself needs a phone.
+
+**Next: verify M1 on two phones**, mainly the advertised name in the picker. Check it in both
+directions, and after a rename while the server is advertising. Then M2, which needs decisions
+D1–D3 from §10 of `design-identity-conversations.md`. **F2 on an iPhone/iPad** remains the first
 run of this code on Apple hardware and covers the iOS half of the batch. Carried forward: the
 central gives up after five reconnect attempts, so an outage longer than ~2 minutes still needs
 a manual reconnect once the server is back (#17).
@@ -419,7 +432,7 @@ Tracked in claude-mem work state as `deferred-debts`, so it resurfaces at sessio
 | **E4 direct reply** | Needs sending pulled out of the chat ViewModels into a shared component first. | Do that extraction when a second caller (direct reply, or a share target) needs it. |
 | **Typing indicator on server screens** | Wired client-side only. | Cheap; fold into B/C when touching those screens. |
 | **D3 message grouping, D2 tap-to-retry** | Separators and relative times shipped; these did not. | Polish pass after C. |
-| **Naming a peer before you connect to it** (user, 2026-12-04) | Two things read as "Bluechat" and only one is a gap. The *default display name is the literal string* `"Bluechat"`, so both test phones announce it — settable today under Settings, and `nickname` overrides it locally. The real gap is *pre-connect*: the advertisement is full with the 128-bit service UUID, so no name travels and the picker falls back to the OS's cached adapter name for that MAC. Choosing who to connect to therefore means reading MAC addresses. **Not covered anywhere in M1–M6.** | Getting a short name into the advertisement is a protocol change, so it belongs in **M1**. Cheaper half-step meanwhile: show a *known* contact's name in the picker from `contacts.lastTransportId` (`DeviceViewModel.knownByTransportId` already computes it) — no help for a device never met. Note M3 makes this worse before better: the peer id becomes a 43-character key, still nameless in the picker. |
+| ~~**Naming a peer before you connect to it**~~ | **Done in M1 (2026-12-04):** a server advertises its display name (service data on Android, local name on iOS), so the picker shows it before anyone connects. Left over: the default display name is still the literal `"Bluechat"` until the user sets one. | Change the default when it bites: a first-run prompt, or the device model as a default. |
 | **Rethink the Bluetooth on/off error behaviour as a whole** (user, 2026-12-04) | #20 and #21 were each fixed where they showed, but the radio going off and on touches the chat list banner, the picker, the server state, the client's reconnect and the session service, and each learned about it a different way. Worth looking at once, rather than per banner. | A pass over every `lastError` producer and what retires it, with the adapter state as one observed source instead of five independent guesses. Do it before M1 adds protocol-level errors on top. |
 
 ---
@@ -618,3 +631,19 @@ id. It now checks `isKnownContact` and says the peer is not in contacts instead.
   list beside the chat, as do tablets and phones in landscape. One NavHost serves both
   layouts, so a window resize never loses the open screen. The iPad app allows Split View;
   iPhone stays portrait-only.
+
+### M1 — the advertised name is service data under our own UUID (decided 2026-12-04)
+
+- **Why not manufacturer data:** it would leave more room (26 bytes instead of 12), but needs a
+  company identifier. The only free one, `0xFFFF`, is reserved for testing and does not belong
+  in a release. Service data keyed on our own 128-bit service UUID needs no assigned number.
+- **The cost is length:** 12 bytes of UTF-8, which is 12 Latin letters and fewer with accents
+  or emoji. That is enough to tell people apart in a picker. The full name arrives in the
+  profile on connect.
+- **iOS cannot send service data** as a peripheral, so an iOS server advertises the name as
+  its local name, in the foreground only.
+- **Not yet seen on a phone:**
+  - that Android's scan record and CoreBluetooth both report 128-bit service data from a
+    scan response;
+  - that an Android stack accepts a scan response filled to exactly 31 bytes. If it does
+    not, the server retries without the name, so advertising still works.

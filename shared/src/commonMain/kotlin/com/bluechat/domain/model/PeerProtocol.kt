@@ -1,0 +1,41 @@
+package com.bluechat.domain.model
+
+/**
+ * What a peer's build can receive, as it announced in its last profile (M1, see
+ * `doc/design-identity-conversations.md` §3).
+ *
+ * The rule this exists for: **never send a peer something it has not said it can receive.**
+ * An older build drops a message type it does not know without a word, and ignores a field it
+ * does not know -- so a new kind of message would vanish, and a message for a second
+ * conversation would land in the 1:1 chat. A sender checks [supports] on the recipient's
+ * contact and falls back to plain text (or offers nothing) when it is missing.
+ *
+ * [version] changes only when a change would be *misread* by an older build. Adding something
+ * an older build can safely ignore is a new capability, not a new version.
+ */
+data class PeerProtocol(
+    val version: Int,
+    val capabilities: Set<String>,
+) {
+    fun supports(capability: String): Boolean = capability in capabilities
+
+    companion object {
+        /** The protocol version this build speaks. */
+        const val VERSION = 1
+
+        /**
+         * What this build announces. Empty until the first feature needs it: M2 adds
+         * `conversations`, M6 `interaction.<kind>`. Add the name here in the same change that
+         * teaches this build to *receive* the feature, never before.
+         */
+        val CAPABILITIES: Set<String> = emptySet()
+
+        val LOCAL = PeerProtocol(VERSION, CAPABILITIES)
+
+        /**
+         * What a profile from a build before M1 decodes to: it sends neither field. Those builds
+         * understand exactly what version 1 had (text, profile, read receipts, typing).
+         */
+        val LEGACY = PeerProtocol(version = 1, capabilities = emptySet())
+    }
+}

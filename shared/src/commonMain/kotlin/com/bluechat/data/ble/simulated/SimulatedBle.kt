@@ -239,7 +239,7 @@ class SimulatedCentral(
         connection.value = server
         _connectionState.value = ConnectionState.Connected
         // As KableCentralController.onConnected: tell the peer who we are.
-        writeEnvelope(server, Envelope.Profile(senderId = prefs.localPeerId, displayName = prefs.displayName.first()))
+        writeEnvelope(server, Envelope.Profile.announce(senderId = prefs.localPeerId, displayName = prefs.displayName.first()))
     }
 
     override suspend fun disconnect() {
