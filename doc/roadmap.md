@@ -1,6 +1,6 @@
 # Bluechat-KMP — Roadmap to a Standard Chat Application
 
-**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-03, `dev`
+**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-04, `dev`
 (`dev` was merged into `main` on 2026-11-18)
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
@@ -50,13 +50,28 @@ chat list stays on the left and everything opens beside it; the iPad app now all
 View and Slide Over. Verified by unit tests (170) and the iOS UI tests on the iPhone
 simulator, and by looking at it on the iPad simulator; not on a device.
 
-**Next: re-test the robustness batch on two phones**, using the checklist in
-`device-test-findings.md` ("Pending re-test"). It changes none of #16–#19's code, but every
-server send, the session service start and the chat list run through it, so the two-minute
-regression check at the top of that list comes first. **Then F2 on an iPhone/iPad**, the first
-run of this code on Apple hardware, which also covers the iOS half of the batch. Carried
-forward: the central gives up after five reconnect attempts, so an outage longer than ~2
-minutes still needs a manual reconnect once the server is back (#17).
+**Two-phone re-test done (2026-12-04).** The robustness batch and the UI/theme/a11y batch
+were re-tested on the Pixel 7a and Pixel 2 against `289b4e4`: **every box passes**, including
+the regression check for #15–#19. The same run verified **#16's 5 s write deadline on hardware
+for the first time** — switching the server's radio off never tested it, because the stack
+reports a prompt disconnect; freezing the server's app process with `kill -STOP` leaves the
+link up and the write unanswered. The method and the full results are in
+`device-test-findings.md`.
+
+It found two new open defects, neither blocking: **#20**, a dismissed banner is suppressed for
+the life of the ViewModel because `dismissedError` is never reset when the error clears, so
+"Bluetooth is off" can never be shown twice; and **#21**, a scan error stays on screen after
+its cause is fixed, because nothing clears `_lastError` when the adapter or Location comes
+back. Both are the same root: nothing clears an error when its cause goes away. Also recorded:
+the deadline can report a **false `Failed`** for a message the peer actually received, which
+D2 tap-to-retry must handle with de-duplication on `messageUuid`.
+
+**Next: M1** — the re-test gate is cleared, so the identity/conversations phase can start with
+each device announcing its protocol version and what it can receive. Seven decisions in §10 of
+`design-identity-conversations.md` are still open. **F2 on an iPhone/iPad** remains the first
+run of this code on Apple hardware and covers the iOS half of the batch. Carried forward: the
+central gives up after five reconnect attempts, so an outage longer than ~2 minutes still needs
+a manual reconnect once the server is back (#17).
 
 For the architecture as it stands, see [`plan.md`](plan.md), Part 1.
 

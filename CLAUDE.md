@@ -226,6 +226,17 @@ banner through their `lastError` flows; screens get the coordinator's as `Messag
   `Queued`, so a queued message on the server side still means the wrong screen is open.
 - Android ≤ 11 needs the legacy `BLUETOOTH`/`BLUETOOTH_ADMIN` permissions and Location on to
   scan. Do not remove the legacy manifest entries (defect #1).
+- **A radio switched off does not test the write deadline.** Turning the peer's Bluetooth off
+  makes the stack report a prompt disconnect (`dropped: Unknown(status=21)`), so a write fails
+  fast and the 5 s deadline never fires. To exercise it, freeze the *server's app process*
+  (`adb shell run-as com.bluechat kill -STOP <pid>`, resume with `-CONT`): the link stays up,
+  but nothing calls `sendResponse`, so the central's write goes unanswered. `dropped: null` in
+  the log means we dropped the link ourselves. The deadline can also mark a message `Failed`
+  that the peer did receive, so D2 tap-to-retry needs de-duplication on `messageUuid`.
+- **Nothing clears an error when its cause goes away** (defects #20, #21). The chat list's
+  `dismissedError` is never reset, so a dismissed message never shows again; the picker's
+  `_lastError` is only cleared by `startScan`/`connectToDevice`, so fixing Bluetooth or
+  Location leaves the banner up. When adding an error path, decide what retires it.
 - **Android silently degrades an app that starts more than five scans in 30 seconds** to an
   opportunistic scan: no error, no results. `setScanHold`'s grace period handles normal
   navigation; when testing, leave the picker open for 30 s before believing "nothing found".

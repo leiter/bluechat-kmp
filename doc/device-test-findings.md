@@ -16,9 +16,13 @@ group broadcast → notifications → persistence across restarts.
 
 Five further defects remain open. They are listed below in priority order.
 
-> **Status, 2026-12-03:** #1–#19 are all fixed; #15–#19 are verified on two phones. The
-> robustness batch merged after that run is **not**: see "Pending re-test on two phones" near
-> the end, whose two-minute regression check comes before anything else.
+> **Status, 2026-12-04:** the robustness batch **and** the UI/theme/a11y batch are now
+> re-tested on two phones — every box passes, see "Re-test on two phones" near the end. The
+> same run verified #16's 5 s write deadline on hardware for the first time, and found two new
+> open defects, **#20** (a dismissed banner never comes back) and **#21** (a scan error stays
+> on screen after its cause is fixed). Neither blocks M1.
+>
+> **Status, 2026-12-03:** #1–#19 are all fixed; #15–#19 are verified on two phones.
 >
 > **Status, 2026-11-19:** #1–#14 are all fixed. #12 was closed by B5 (scan results age out)
 > and #14 by C2 (only the server role mirrors into `broadcast`). Two **new** defects, **#15**
@@ -642,49 +646,174 @@ three in `IncomingMessageCoordinatorTest` for the role actually recorded per tra
 (including a peer that swaps sides), three in `ConversationsViewModelTest` for routing while
 away, routing when both roles are live, and the no-role fallback, and two for the indicator.
 
-## Pending re-test on two phones: the robustness batch (merged 2026-12-03)
+## Re-test on two phones: the robustness batch — DONE 2026-12-04
 
-Merged into `dev` after the 2026-12-03 run (`427317b`, follow-ups `d683dba`), so **none of it
-has run on a phone yet**. It does not change the code of #16–#19, but it runs on the same
-paths: every server send goes through the changed `PeripheralServerCore.send`, the session
-service now checks a permission before starting, and the chat list's state now also carries
-errors. Covered by unit, e2e and iOS UI tests only. Re-test before building on it:
+**Devices:** Pixel 7a (Android 17, server role) · Pixel 2 (Android 11, client role).
+**Build:** `dev` at `289b4e4`, debug APK installed on both phones.
+Covers the robustness batch (`427317b`, follow-ups `d683dba`) and the UI/theme/a11y batch
+(`28db8a4`…`7ee8b15`), neither of which had ever run on a phone. **All boxes pass.** Two new
+defects (#20, #21) and one nit were found alongside, none of them blocking.
 
-**Regression check first (about two minutes; confirms nothing verified on 2026-12-03 broke):**
+The UI batch is visibly live: dark scheme, Material icons instead of emoji, and the server
+state reads "Running: others can find you". Schema stayed at v8, so the Dec 3 history
+survived the install.
 
-- [ ] Start Server Mode on the 7a; the ongoing "Bluechat is active" notification appears (the
-      service still starts with permissions granted).
-- [ ] Connect from the Pixel 2; send one message each way, and one long multi-frame message
-      server→client (#15 over the changed send path).
-- [ ] Send a group message with the client connected: **Sent**, and it arrives.
+**Regression check (confirms nothing verified on 2026-12-03 broke):**
+
+- [x] Server Mode on the 7a; the ongoing notification appears. Verified in the system, not
+      only on screen: `BluechatService` `isForeground=true`, `types=0x10` (`connectedDevice`),
+      notification "Bluechat is active / Discoverable, waiting for others" on channel
+      `bluechat_session`. The new Android 14+ permission guard does not get in the way when
+      permissions are granted.
+- [x] Connect from the Pixel 2, one message each way, both reached **Read**.
+      `connected to E8:D5:2B:72:7C:5A, frame size 514` — #18 holds on a fresh link, and the
+      connect went through the #16 close-previous-link path.
+- [x] Long multi-frame message server→client over the changed send path (#15). A 1499-character
+      message arrived **byte-identical**: sha256 `9623441896e5ef3a`, length 1499 on both
+      phones. Note a message must exceed ~450 characters to span frames at a 514-byte MTU; a
+      280-character "long" message fits in one frame and proves nothing about reassembly.
+- [x] Group message with the client connected: **Sent** → **Read**, arrives. On the client it
+      lands in the 1:1 thread with the host, as designed today (the gap M4 closes).
 
 **The new behaviour:**
 
-- [ ] **Group message to nobody:** stop the client, send a group message on the server: it
-      shows **Failed**, not Sent.
-- [ ] **Error banner, server:** with the chat list open on the 7a, turn Bluetooth off: a banner
-      reads "Bluetooth is off. Turn it on to keep the server running." Turn it back on: the
-      banner goes once the server advertises again (#17's recovery, now visible).
-- [ ] **Error banner, client:** make a write go unanswered (switch the server's Bluetooth off
-      mid-send, if the timing allows): the banner says the connection stopped responding,
-      and goes away by itself once the auto-reconnect succeeds. This is also the first chance
-      to see #16's 5 s write deadline on a device.
-- [ ] **Dismiss:** a dismissed banner stays away until a *different* error arrives.
-- [ ] **Scan messages:** scan with Bluetooth off (and on the Pixel 2, with Location off): the
-      picker says what to do, and `adb logcat -s Bluechat/Central` shows the raw failure.
-- [ ] **Android 14+ without permission** (only the 7a qualifies): revoke Nearby devices in
-      the app's settings, open the app, start Server Mode: no crash. Logcat shows
-      `SessionServiceLauncher: No Bluetooth permission` and no service starts.
-- [ ] **Demo mode** still shows under Settings → Developer in a debug build
-      (`isDebugBuild` replaced `FLAG_DEBUGGABLE`).
+- [x] **Group message to nobody:** `r1-group-nobody` → **`Failed`** in the database, while
+      `r1-group-ok` sent moments earlier is `Read`. A group send that reached no one no longer
+      reports Sent.
+- [x] **Error banner, server:** "Bluetooth is off. Turn it on to keep the server running."
+      appears on the chat list, and clears by itself once the radio is back. #17's recovery is
+      real, not cosmetic: logcat shows the service restarted from the app's own adapter
+      receiver — `Background started FGS: Allowed [... tempAllowListReason:
+      android.bluetooth.adapter.action.STATE_CHANGED, reasonCode:BLUETOOTH_BROADCAST]` — and
+      `isForeground=true` afterwards.
+- [x] **Error banner, client — and #16's 5 s write deadline, verified on hardware for the
+      first time.** Banner reads "The connection stopped responding. Reconnecting…", with the
+      "Reconnecting… (attempt 1 of 5)" bar above it. It cleared by itself on reconnect, at
+      `frame size 514`. See "Provoking an unacknowledged write" below for the method — turning
+      the server's Bluetooth off does **not** test this (see the same note).
+- [x] **Dismiss:** a dismissed banner stays away. It stays away *too* well — see **#20**.
+- [x] **Scan messages:** Bluetooth off on the 7a → "Bluetooth is off. Turn it on to find people
+      nearby." with `scan failed: UnmetRequirementException: Bluetooth was STATE_OFF, but
+      STATE_ON was required` in `Bluechat/Central`. Location off on the Pixel 2 → "Location is
+      off. This Android version needs it to scan for Bluetooth devices." with `scan failed:
+      UnmetRequirementException: Location services are required for scanning but are disabled`.
+      Both name the actual cause. Two caveats: the error only appears once **Start Scan** is
+      pressed (entering the picker alone shows the ordinary empty state), and the banner does
+      not clear when the cause is fixed — see **#21**.
+- [x] **Android 14+ without permission:** no crash, app stays up, **no service record at all**.
+      The expected `SessionServiceLauncher: No Bluetooth permission` line does **not** appear,
+      and should not: `launchService()` only runs when the session flow goes active, and
+      without the permission the server never starts advertising, so the session never goes
+      active. The server screen says "Bluetooth permission missing". The crash is prevented one
+      layer earlier than the guard; the guard remains the backstop for a live session without
+      the permission. Revoke/grant over adb (`pm revoke com.bluechat
+      android.permission.BLUETOOTH_{CONNECT,SCAN,ADVERTISE}`) is quicker than the settings UI;
+      denying the dialog sets `USER_FIXED`, so after re-granting the app asks for nothing on
+      next launch.
+- [x] **Demo mode** still shows under Settings → Developer in a debug build (`isDebugBuild`).
 
 **iOS, with F2** (no Apple hardware yet): Bluetooth off / not allowed in Settings each show
 their own message and no error flashes at start-up; Stop Server, then Bluetooth off and on,
 must leave the server stopped; Start, Stop, Start again must not publish the service twice.
 
-Record the outcome here: tick the boxes, or a new defect with the usual structure.
+### Defect #20 — a dismissed banner is suppressed for good
 
-## Environmental notes from the 2026-12-03 run — not app bugs
+**Where:** `ConversationsViewModel`, the chat list's error banner.
+
+**Symptom:** dismiss "Bluetooth is off. Turn it on to keep the server running.", turn Bluetooth
+on (the server recovers, the error clears), then turn Bluetooth off again — **no banner**. The
+same message can never be shown again for the life of the ViewModel.
+
+**Root cause:** `dismissedError` holds the dismissed *text* and is never reset when
+`currentError` goes null:
+
+```kotlin
+private val dismissedError = MutableStateFlow<String?>(null)
+private val error = combine(currentError, dismissedError) { current, dismissed ->
+    current?.takeIf { it != dismissed }
+}
+fun dismissError() { dismissedError.value = currentError.first() }
+```
+
+A dismissal is meant to silence the problem in front of you, not every future recurrence of it.
+"Bluetooth is off" is exactly the error a user dismisses once and needs to see again.
+
+**Fix (not applied):** clear `dismissedError` when `currentError` becomes null, so a dismissal
+lapses as soon as the problem goes away. A ViewModel test covers it.
+
+**Status:** open, found 2026-12-04, not a regression from the batch.
+
+### Defect #21 — a scan error stays on screen after its cause is fixed
+
+**Where:** `DeviceViewModel` / `KableCentralController`, the New chat picker.
+
+**Symptom:** scan with Location off on the Pixel 2 → the correct banner appears. Turn Location
+back **on** and the banner stays, with nothing to suggest the app has noticed.
+
+**Root cause:** the same family as #20 — nothing clears an error when its cause goes away.
+`_lastError` is only reset by `clearError()`, which `startScan()` and `connectToDevice()` call,
+and the picker keeps the last value it saw:
+
+```kotlin
+errorMessage = error ?: state.errorMessage      // sticky once set
+```
+
+Nothing observes the adapter or Location state, so fixing the cause cannot clear the banner;
+only pressing **Start Scan** again does.
+
+**Fix (not applied):** clear the scan error when the adapter/Location requirement is met again,
+or at minimum re-run the scan automatically when the picker is resumed with a stale error.
+
+**Status:** open, found 2026-12-04.
+
+### Nit — a failed scan still presents as a running one
+
+On the Bluetooth-off path the picker shows the red error **and** "Looking for people nearby…"
+with the progress bar running and the button on "Stop Scan". The Location-off path on the
+Pixel 2 stops the scan properly ("Start Scan", "Nobody found yet"), so this is specific to the
+Bluetooth-off branch. Cosmetic.
+
+### Observation — the 5 s deadline can report a false Failed
+
+`r1-deadline-3` is **`Failed`** on the Pixel 2 but **present on the 7a**, same `messageUuid`,
+in both the 1:1 and `broadcast` threads. The write was delivered; only the acknowledgement did
+not come back within the deadline. The sender tells the user it failed while the recipient
+already has the message.
+
+Not caused by this batch — it is inherent to #16's deadline, and the safe direction to err in.
+It matters for the deferred **D2 tap-to-retry**: retrying such a message would send a second
+copy, so retry needs receiver-side de-duplication on `messageUuid` to be safe.
+
+### Provoking an unacknowledged write (method worth keeping)
+
+Switching the server's Bluetooth off does **not** exercise the 5 s write deadline. The stack
+reports a prompt disconnect (`link ... dropped: Unknown(status=21)`), so the write fails fast
+and the deadline never fires. That is why this stayed untested on hardware through the
+2026-12-03 run.
+
+What works, reproducibly: **freeze the server's app process while leaving the link up.** The
+Bluetooth stack runs in its own process, but the app must call `sendResponse` for a write with
+`responseNeeded`, so a frozen app leaves the central's write unanswered with the connection
+still established:
+
+```bash
+adb -s <server> shell run-as com.bluechat kill -STOP $(adb -s <server> shell pidof com.bluechat)
+# send a message from the client — the banner appears after ~5 s
+adb -s <server> shell run-as com.bluechat kill -CONT <pid>
+```
+
+(Plain `kill` is "Operation not permitted"; it has to go through `run-as`.) The tell in the log
+is a drop with no status from the stack:
+
+```
+Bluechat/Central: write to E8:D5:2B:72:7C:5A was not acknowledged; dropping the link
+Bluechat/Central: link to E8:D5:2B:72:7C:5A dropped: null
+Bluechat/Central: reconnect attempt 1 to E8:D5:2B:72:7C:5A
+```
+
+`dropped: null` means we dropped it ourselves; `dropped: Unknown(status=21)` means the stack did.
+
+## Environmental notes from the 2026-12-03 and 2026-12-04 runs — not app bugs
 
 - **The picker shows a stale cached name.** The server's row reads `Bluechat`, the adapter
   name from pre-B4 builds, not `Pixel 7a`. The advertisement carries no name (the 128-bit
@@ -703,3 +832,16 @@ Record the outcome here: tick the boxes, or a new defect with the usual structur
 - **`sqlite3` is not on the Pixel 2.** Pull the database instead: `run-as com.bluechat cat
   /data/data/com.bluechat/databases/bluechat.db` (and `.db-wal`, where the recent rows are)
   and read it on the host.
+- **"Bluetooth off" can still be `BLE_ON`.** With the radio off from the user's point of view
+  (`settings get global bluetooth_on` = 0) the adapter can report `BLE_ON`, because Android's
+  "Bluetooth scanning" location feature keeps the LE stack alive. Check the app's own log for
+  the scan result rather than assuming the radio state from the quick-settings tile.
+- **The picker only fails once a scan is started.** Entering New chat with Bluetooth off shows
+  the ordinary "Nobody found yet" empty state; the error arrives after **Start Scan**. Do not
+  read the empty state as a missing error message.
+- **`adb shell input text` silently drops trailing characters** on long strings. Check the
+  sender's own database row, not the text you meant to type, before calling a message truncated.
+- **A received message appears twice on the server.** Same `messageUuid`, once in the 1:1
+  thread and once in `broadcast`: the documented server-role mirroring (C2), not a duplicate.
+- **The 7a dropped off USB mid-session.** `adb` then blocks on "waiting for device" rather than
+  failing; re-seat the cable and re-run.
