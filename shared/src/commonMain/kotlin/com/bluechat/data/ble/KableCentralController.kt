@@ -397,6 +397,10 @@ class KableCentralController internal constructor(
                     link.wasConnected = true
                     _connectionState.value = ConnectionState.Connected
                     _reconnectAttempt.value = 0
+                    // A link that is up retires whatever we last said was wrong with it. The
+                    // alternative was watching a stale "Device is no longer in range" in the
+                    // picker while the chat behind it was happily connected.
+                    _lastError.value = null
                     startRssiPolling()
                 }
 

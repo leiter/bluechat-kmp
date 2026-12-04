@@ -1,5 +1,8 @@
 package com.bluechat.presentation.chat
 
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
+import com.bluechat.data.ble.bleLog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.model.ChatMessage
@@ -48,6 +51,7 @@ class ChatViewModel(
     private val _uiState = MutableStateFlow(ChatUiState())
 
     private var typingJob: Job? = null
+    private var connectJob: Job? = null
     private var isCurrentlyTyping = false
 
     /** Starts as the transport address and switches to the peer id once it is announced. */
@@ -223,6 +227,68 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Opens a link to this peer again, by hand.
+     *
+     * Two things have to happen first. The auto-reconnect is re-armed, because it gives up
+     * after five attempts and stays given up: an outage longer than about two minutes
+     * otherwise leaves the chat dead even after the peer is back (#17). And we **wait for the
+     * peer to advertise** before connecting, rather than sleeping a fixed moment and hoping.
+     *
+     * [BleController.connect] fails outright with "Device is no longer in range" when it has
+     * no advertisement for the address, and its cache is in memory, so it is empty after
+     * every app start. A fixed 2 s window was a coin toss — the auto-reconnect gets away with
+     * one only because it takes five of them. Here the scan is held until the peer actually
+     * turns up, or [CONNECT_SCAN_TIMEOUT_MILLIS] passes.
+     *
+     * And it connects to [peerAddress], not to [transportId]: this screen's route argument is
+     * the *conversation* id, which is the peer's stable id as soon as one is known, and only
+     * an address when the chat was opened straight from the picker. Handing a peer id to the
+     * controller matches no advertisement that will ever arrive.
+     *
+     * In [viewModelScope], like the picker's connect: the chat is on screen while it runs,
+     * and a cancelled *connect* leaves nothing behind. Disconnecting is the one that must not
+     * be cancelled with the screen ([disconnect]).
+     */
+    fun connect() {
+        if (connectJob?.isActive == true) return
+        connectJob = viewModelScope.launch {
+            _uiState.update { it.copy(isConnecting = true) }
+            bleController.clearError()
+            bleController.enableAutoReconnect(true)
+            bleController.setScanHold(SCAN_HOLDER, true)
+            try {
+                val address = peerAddress()
+                val found = withTimeoutOrNull(CONNECT_SCAN_TIMEOUT_MILLIS) {
+                    bleController.scannedDevices.first { devices ->
+                        devices.any { it.identifier == address }
+                    }
+                }
+                if (found == null) bleLog("Chat", "connect: $address never advertised, trying anyway")
+                // Connect anyway when it never showed: the controller has the last word on
+                // whether it can reach the address, and says so in its own words.
+                bleController.connect(address)
+            } finally {
+                // Our own hold only; the controller is a singleton others scan through too.
+                bleController.setScanHold(SCAN_HOLDER, false)
+                _uiState.update { it.copy(isConnecting = false) }
+            }
+        }
+    }
+
+    /**
+     * The Bluetooth address to dial for this conversation.
+     *
+     * [transportId] is the route argument, which is an address only when the chat was opened
+     * from the picker; from the chat list it is the peer's stable id. The address the peer was
+     * last reached at is recorded on its contact, so that is the one to use, falling back to
+     * the route argument for a peer we have never exchanged profiles with.
+     */
+    private suspend fun peerAddress(): String {
+        val key = conversationKey.first()
+        return peerDirectory.contactFor(key)?.lastTransportId ?: transportId
+    }
+
     fun disconnect() {
         if (isCurrentlyTyping) setTyping(false)
         typingJob?.cancel()
@@ -231,7 +297,19 @@ class ChatViewModel(
         bleController.disconnectIntentionally()
     }
 
+    override fun onCleared() {
+        // Only this screen's own hold; leaving mid-connect must not leave a scan running.
+        bleController.setScanHold(SCAN_HOLDER, false)
+    }
+
     private companion object {
         const val TYPING_TIMEOUT_MILLIS = 3000L
+
+        /**
+         * How long to wait for the peer to advertise before connecting anyway. Long enough
+         * for a slow advertising interval; short enough that the button does not look stuck.
+         */
+        const val CONNECT_SCAN_TIMEOUT_MILLIS = 12_000L
+        const val SCAN_HOLDER = "chat-connect"
     }
 }

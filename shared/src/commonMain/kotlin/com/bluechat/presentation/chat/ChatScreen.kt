@@ -23,6 +23,13 @@ fun ChatScreen(
     onLeave: () -> Unit,
     onTextChanged: (String) -> Unit = {},
     /**
+     * Opens a link to the peer again. Null where there is no link to open (the server's own
+     * chats): the offline notice is then never shown.
+     */
+    onConnect: (() -> Unit)? = null,
+    /** Plain back, without dropping anything. Defaults to [onLeave] for the server's chats. */
+    onBack: (() -> Unit)? = null,
+    /**
      * True where leaving drops the link (a client chat): the top bar then says "Disconnect".
      * False for the server's chats, whose clients stay connected: a plain back arrow.
      */
@@ -37,8 +44,10 @@ fun ChatScreen(
                 title = state.deviceName?.takeIf { it.isNotBlank() } ?: fallbackTitle,
                 connectionState = state.connectionState,
                 signalStrength = state.signalStrength,
-                leavesConnection = leavesConnection,
-                onLeave = onLeave,
+                // Only while there is something of ours to drop: see ChatTopBar.
+                canDisconnect = leavesConnection && state.connectionState != ConnectionState.Disconnected,
+                onDisconnect = onLeave,
+                onBack = onBack ?: onLeave,
             )
         },
         modifier = modifier,
@@ -67,6 +76,14 @@ fun ChatScreen(
             )
 
             state.errorMessage?.let { StatusBanner(message = it, tone = BannerTone.Error) }
+
+            if (onConnect != null && state.connectionState == ConnectionState.Disconnected) {
+                OfflineNotice(
+                    pendingMessageCount = state.pendingMessageCount,
+                    isConnecting = state.isConnecting,
+                    onConnect = onConnect,
+                )
+            }
 
             MessageComposer(onSend = onSendMessage, onTextChanged = onTextChanged)
         }

@@ -31,8 +31,13 @@ fun ChatTopBar(
     title: String,
     connectionState: ConnectionState,
     signalStrength: SignalStrength,
-    leavesConnection: Boolean,
-    onLeave: () -> Unit,
+    /**
+     * True only while there is a link of ours to drop. Leaving then says "Disconnect"; with
+     * nothing connected the slot is an ordinary back arrow, which on iOS is the only way back.
+     */
+    canDisconnect: Boolean,
+    onDisconnect: () -> Unit,
+    onBack: () -> Unit,
 ) {
     TopAppBar(
         title = {
@@ -53,12 +58,14 @@ fun ChatTopBar(
             }
         },
         navigationIcon = {
-            // Leaving a client chat drops the link, so the button says so rather than
-            // looking like a harmless back arrow.
-            if (leavesConnection) {
-                TextButton(onClick = onLeave) { Text("Disconnect") }
+            // Leaving a *connected* client chat drops the link, so the button says so rather
+            // than looking like a harmless back arrow. With nothing to drop it is a back
+            // arrow, because that is all it does -- offering "Disconnect" to someone already
+            // disconnected was a no-op dressed as a destructive action.
+            if (canDisconnect) {
+                TextButton(onClick = onDisconnect) { Text("Disconnect") }
             } else {
-                BackButton(onClick = onLeave)
+                BackButton(onClick = onBack)
             }
         },
     )

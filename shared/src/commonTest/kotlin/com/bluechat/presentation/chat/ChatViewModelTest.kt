@@ -1,5 +1,15 @@
 package com.bluechat.presentation.chat
 
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import com.bluechat.domain.model.Contact
+import com.bluechat.domain.model.PendingMessage
+import com.bluechat.domain.notification.ConversationVisibility
+import com.bluechat.domain.repository.MessageQueueRepository
+import com.bluechat.domain.repository.PeerDirectory
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.advanceUntilIdle
 import app.cash.turbine.test
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ChatMessage
@@ -46,6 +56,15 @@ class ChatViewModelTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    private fun createViewModel(contact: Contact? = null, key: String = testDeviceId) = ChatViewModel(
+        transportId = testDeviceId,
+        bleController = fakeBleController,
+        chatRepository = fakeChatRepository,
+        peerDirectory = FakePeerDirectory(key, contact),
+        messageQueueRepository = FakeMessageQueue(),
+        conversationVisibility = ConversationVisibility(),
+    )
 
     @Test
     fun `state updates when connection state changes`() = runTest {
@@ -148,6 +167,105 @@ class ChatViewModelTest {
         }
     }
 
+    /**
+     * The Connect button on a disconnected client chat. Before it, the only control there was
+     * "Disconnect" on an already dropped link, and anything typed sat in the outbox until the
+     * user reconnected from another screen.
+     */
+    @Test
+    fun `connect re-arms the auto-reconnect and refreshes the advertisement first`() = runTest {
+        val viewModel = createViewModel()
+        fakeBleController.setConnectionState(ConnectionState.Disconnected)
+
+        viewModel.connect()
+        fakeBleController.advertise(testDeviceId)
+        advanceUntilIdle()
+
+        assertEquals(listOf(testDeviceId), fakeBleController.connectCalls)
+        // The auto-reconnect gives up after five attempts and stays given up (#17).
+        assertEquals(listOf(true), fakeBleController.autoReconnectCalls)
+        // Connecting from a stale cache fails with "no longer in range" after exactly the
+        // long outage this button is for, so the scan is held while connecting...
+        assertEquals(
+            listOf(setOf("chat-connect")),
+            fakeBleController.scanHoldsWhenConnecting,
+        )
+        // ...and released afterwards: the controller is a singleton others scan through.
+        assertTrue(fakeBleController.scanHolds.isEmpty(), "the scan hold must be released")
+    }
+
+    @Test
+    fun `connect waits for the peer to advertise before connecting`() = runTest {
+        // A fixed sleep was a coin toss: the advertisement cache is in memory, so it is empty
+        // after every app start, and connect() fails outright without an advertisement.
+        val viewModel = createViewModel()
+        fakeBleController.setConnectionState(ConnectionState.Disconnected)
+
+        viewModel.connect()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(fakeBleController.connectCalls.isEmpty(), "must not connect before the peer shows up")
+
+        fakeBleController.advertise(testDeviceId)
+        advanceUntilIdle()
+        assertEquals(listOf(testDeviceId), fakeBleController.connectCalls)
+    }
+
+    @Test
+    fun `connect gives up waiting and tries anyway`() = runTest {
+        // The controller has the last word on whether it can reach the address, and says so
+        // in its own words; waiting for ever would just look stuck.
+        val viewModel = createViewModel()
+        fakeBleController.setConnectionState(ConnectionState.Disconnected)
+
+        viewModel.connect()
+        advanceUntilIdle()
+
+        assertEquals(listOf(testDeviceId), fakeBleController.connectCalls)
+        assertTrue(fakeBleController.scanHolds.isEmpty(), "the scan hold must be released")
+    }
+
+    @Test
+    fun `connect dials the contact's address, not the conversation id`() = runTest {
+        // The chat list opens this screen with the *peer id*; only the picker passes an
+        // address. Handing a peer id to the controller matches no advertisement that will
+        // ever arrive, and every Connect failed with "Device is no longer in range".
+        val peerId = "peer-aaaa-bbbb"
+        val address = "AA:BB:CC:DD:EE:01"
+        val viewModel = createViewModel(
+            key = peerId,
+            contact = Contact(
+                contactId = peerId,
+                announcedName = null,
+                nickname = null,
+                lastTransportId = address,
+                firstSeenAt = 0L,
+                lastSeenAt = 0L,
+                isFavourite = false,
+                isBlocked = false,
+            ),
+        )
+        fakeBleController.setConnectionState(ConnectionState.Disconnected)
+
+        viewModel.connect()
+        fakeBleController.advertise(address)
+        advanceUntilIdle()
+
+        assertEquals(listOf(address), fakeBleController.connectCalls)
+    }
+
+    @Test
+    fun `connect does not start a second attempt while one is running`() = runTest {
+        val viewModel = createViewModel()
+        fakeBleController.setConnectionState(ConnectionState.Disconnected)
+
+        viewModel.connect()
+        viewModel.connect()
+        advanceUntilIdle()
+
+        assertEquals(listOf(testDeviceId), fakeBleController.connectCalls)
+    }
+
     @Test
     fun `repository deletes messages for device`() = runTest {
         val testMessage = ChatMessage(
@@ -200,6 +318,13 @@ class FakeBleController : BleController {
     val sentReadReceipts = mutableListOf<String>()
     val typingSignals = mutableListOf<Boolean>()
 
+    /** Makes the peer visible to a scan, which is what the chat's Connect waits for. */
+    fun advertise(deviceId: String) {
+        _scannedDevices.value = listOf(
+            BleDevice(identifier = deviceId, name = null, rssi = -50, lastSeenAt = 0L),
+        )
+    }
+
     fun setConnectionState(state: ConnectionState) {
         _connectionState.value = state
     }
@@ -217,7 +342,14 @@ class FakeBleController : BleController {
 
     override fun stopScan() {}
     override fun clearError() { _lastError.value = null }
-    override suspend fun connect(deviceId: String) { _connectedDeviceId.value = deviceId }
+    override suspend fun connect(deviceId: String) {
+        connectCalls += deviceId
+        // Recorded at the moment of connecting: the hold must still be ours then, not only
+        // before and after.
+        scanHoldsWhenConnecting += scanHolds.toSet()
+        _connectedDeviceId.value = deviceId
+        _connectionState.value = ConnectionState.Connected
+    }
 
     override suspend fun disconnect() {
         disconnectCalled = true
@@ -227,7 +359,11 @@ class FakeBleController : BleController {
         disconnectCalled = true
     }
 
-    override fun enableAutoReconnect(enabled: Boolean) {}
+    val autoReconnectCalls = mutableListOf<Boolean>()
+    val connectCalls = mutableListOf<String>()
+    val scanHoldsWhenConnecting = mutableListOf<Set<String>>()
+
+    override fun enableAutoReconnect(enabled: Boolean) { autoReconnectCalls += enabled }
 
     override suspend fun send(messageId: String, body: String) {
         if (shouldFailSend) throw Exception("Send failed")
@@ -284,4 +420,33 @@ class FakeChatRepository : ChatRepository {
     fun addMessage(message: ChatMessage) {
         _messages.value = _messages.value + message
     }
+}
+
+/** The conversation key is the transport id until a peer announces itself; that is enough here. */
+class FakePeerDirectory(
+    private val key: String,
+    private val contact: Contact? = null,
+) : PeerDirectory {
+    override suspend fun remember(
+        peerId: String,
+        transportId: String,
+        reachedAsServer: Boolean,
+        displayName: String?,
+    ) = Unit
+
+    override fun observeConversationKey(transportId: String): Flow<String> = flowOf(key)
+    override fun observeDisplayName(transportId: String): Flow<String?> = flowOf(null)
+    override suspend fun nameOf(peerId: String): String? = null
+    override suspend fun contactFor(peerId: String): Contact? = contact
+}
+
+class FakeMessageQueue : MessageQueueRepository {
+    private val queued = MutableStateFlow<List<PendingMessage>>(emptyList())
+    override fun getPendingMessages(deviceId: String): Flow<List<PendingMessage>> = queued
+    override fun getPendingCount(deviceId: String): Flow<Int> = queued.map { it.size }
+    override suspend fun queueMessage(deviceId: String, message: String): Long = 0L
+    override suspend fun removeMessage(id: Long) = Unit
+    override suspend fun incrementRetryCount(id: Long) = Unit
+    override suspend fun getMessagesToSend(deviceId: String): List<PendingMessage> = emptyList()
+    override suspend fun clearQueue(deviceId: String) = Unit
 }

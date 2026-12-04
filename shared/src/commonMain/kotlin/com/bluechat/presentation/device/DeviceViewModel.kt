@@ -35,8 +35,11 @@ class DeviceViewModel(
             // not fire one database read per scan result per recomposition.
             knownByTransportId = contacts.associateBy { it.lastTransportId },
             // A scan that dies (missing permission, Bluetooth off, location off) otherwise
-            // looks exactly like "no devices nearby".
-            errorMessage = error ?: state.errorMessage,
+            // looks exactly like "no devices nearby", so the last one is kept -- but not past
+            // a connection: a live link means whatever we last complained about is over, and
+            // a stale "Device is no longer in range" sat here while the chat behind it was
+            // connected.
+            errorMessage = if (connState == ConnectionState.Connected) null else error ?: state.errorMessage,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeviceUiState())
 

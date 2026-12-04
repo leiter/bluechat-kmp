@@ -242,6 +242,9 @@ private fun AppNavHost(
                     navController.popBackStack()
                 },
                 onTextChanged = viewModel::onTextChanged,
+                onConnect = viewModel::connect,
+                // Disconnected there is nothing to drop, so leaving is only leaving.
+                onBack = { navController.popBackStack() },
             )
         }
 

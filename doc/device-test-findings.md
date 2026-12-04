@@ -842,6 +842,47 @@ Bluechat/Central: reconnect attempt 1 to E8:D5:2B:72:7C:5A
 
 `dropped: null` means we dropped it ourselves; `dropped: Unknown(status=21)` means the stack did.
 
+## Connect from a disconnected client chat (2026-12-04)
+
+Built and device-verified the same day. A disconnected client chat used to offer only
+"Disconnect" — a no-op on a dead link — and anything typed sat in the outbox until the user
+reconnected from another screen. The top bar now follows the connection state (Disconnect
+only while there is a link of ours to drop, otherwise a back arrow, which on iOS is the only
+way back), and an `OfflineNotice` between the messages and the composer names what is waiting
+and offers **Connect**.
+
+Connect re-arms the auto-reconnect — it gives up after five attempts and stays given up, which
+is the carried-forward half of #17 — and holds the scan until the peer advertises (up to 12 s)
+before dialling.
+
+**Two defects found while verifying it on the phones, both fixed:**
+
+- **Connect dialled a peer id, not an address.** The chat route carries the *conversation* id,
+  which is the peer's stable id as soon as one is known and an address only when the chat was
+  opened straight from the picker. `BleController.connect` looks the argument up in a cache
+  keyed by transport address, so it matched nothing and every attempt failed with "Device is
+  no longer in range. Scan again." It now resolves the address from the contact
+  (`lastTransportId`), falling back to the route argument for a peer we have never exchanged
+  profiles with. The log prints the address it dials.
+- **Nothing retired the error when the link came up** — the third sighting of #20/#21's root in
+  one day. A stale "Device is no longer in range" sat in the picker while the chat behind it
+  was connected. `_lastError` is now cleared when a link reaches `Connected`, and the picker
+  drops its sticky copy while connected (it keeps it otherwise, because a dead scan still has
+  to be distinguishable from "nobody nearby"). This is more evidence for the whole-pass rethink
+  in the roadmap's Deferred table.
+
+A fixed 2 s window before connecting was also wrong, though it was not the cause: the
+advertisement cache is in memory, so it is empty after every app start, and the auto-reconnect
+only gets away with 2 s because it takes five of them.
+
+**Verified on two phones:** Disconnect from the chat, re-enter from the chat list, Connect —
+three cycles, each `connected to E8:D5:2B:72:7C:5A, frame size 514` within two seconds, and a
+message queued while disconnected drains without leaving the screen.
+
+**Not verified:** the iOS UI tests (`DemoModeUITests` taps "Disconnect" at three places) — no
+Xcode on this machine. They should pass, since each of those follows a connect, but run them on
+a Mac before trusting it.
+
 ## Environmental notes from the 2026-12-03 and 2026-12-04 runs — not app bugs
 
 - **The picker shows a stale cached name.** The server's row reads `Bluechat`, the adapter

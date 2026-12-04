@@ -233,6 +233,12 @@ banner through their `lastError` flows; screens get the coordinator's as `Messag
   but nothing calls `sendResponse`, so the central's write goes unanswered. `dropped: null` in
   the log means we dropped the link ourselves. The deadline can also mark a message `Failed`
   that the peer did receive, so D2 tap-to-retry needs de-duplication on `messageUuid`.
+- **A chat route argument is a conversation id, not an address.** `chat/{deviceId}` carries
+  `conversation.conversationId`, which is the peer's stable id as soon as one is known, and a
+  transport address only when the chat was opened straight from the picker. Anything that
+  talks to the radio from a chat screen must resolve the address first (the contact's
+  `lastTransportId`); handing a peer id to `BleController.connect` matches no advertisement
+  that will ever arrive, and fails with "Device is no longer in range".
 - **Nothing clears an error when its cause goes away** (defects #20, #21). The chat list's
   `dismissedError` is never reset, so a dismissed message never shows again; the picker's
   `_lastError` is only cleared by `startScan`/`connectToDevice`, so fixing Bluetooth or

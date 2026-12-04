@@ -14,4 +14,6 @@ data class ChatUiState(
     val isRemoteTyping: Boolean = false,
     val reconnectAttempt: Int = 0,
     val signalStrength: SignalStrength = SignalStrength.None,
+    /** A manual Connect is running: the offline notice says so instead of inviting another tap. */
+    val isConnecting: Boolean = false,
 )
