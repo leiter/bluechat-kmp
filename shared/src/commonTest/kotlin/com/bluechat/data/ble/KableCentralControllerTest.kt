@@ -22,6 +22,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -155,6 +156,55 @@ class KableCentralControllerTest {
         Envelope.Text(senderId = "peer-server", messageId = "m-$body", sentAt = 0L, body = body),
         maxFrameSize = 100,
     )
+
+    /**
+     * Defect #21: a scan that died because Bluetooth or Location was off left its message on
+     * screen for good. Nothing watches those switches, so only retrying notices the cause is
+     * fixed.
+     */
+    @Test
+    fun `a failed scan retries and clears its error once scanning works again`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            var locationOn = false
+            val controller = KableCentralController(
+                appPreferences = InMemoryAppPreferences(localPeerId = "peer-me", displayName = "Me"),
+                scope = scope,
+                peripheralFor = { null },
+                rssiPollIntervalMillis = 0,
+                scanDispatcher = StandardTestDispatcher(testScheduler),
+                advertisements = {
+                    flow {
+                        if (!locationOn) {
+                            // kable's UnmetRequirementException has an internal constructor,
+                            // so this stands in for it; the mapping of its reasons to messages
+                            // is covered by describeScanFailure's own test.
+                            throw IllegalStateException("Location services are disabled")
+                        }
+                        awaitCancellation()
+                    }
+                },
+            )
+
+            controller.startScan()
+            advanceTimeBy(100)
+            runCurrent()
+            assertEquals("Scan failed: Location services are disabled", controller.lastError.value)
+
+            // Still off: the retry must not blink the banner off and on again.
+            advanceTimeBy(11_000)
+            runCurrent()
+            assertNotNull(controller.lastError.value)
+
+            // The user turns Location on. The next retry gets a scan that keeps running.
+            locationOn = true
+            advanceTimeBy(12_000)
+            runCurrent()
+            assertNull(controller.lastError.value)
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test
     fun `reconnecting while the previous disconnect is still running keeps the new link`() = runController { s ->

@@ -58,11 +58,13 @@ reports a prompt disconnect; freezing the server's app process with `kill -STOP`
 link up and the write unanswered. The method and the full results are in
 `device-test-findings.md`.
 
-It found two new open defects, neither blocking: **#20**, a dismissed banner is suppressed for
-the life of the ViewModel because `dismissedError` is never reset when the error clears, so
-"Bluetooth is off" can never be shown twice; and **#21**, a scan error stays on screen after
-its cause is fixed, because nothing clears `_lastError` when the adapter or Location comes
-back. Both are the same root: nothing clears an error when its cause goes away. Also recorded:
+It found two new defects, **both fixed and verified on two phones the same day**: **#20**, a
+dismissed banner was suppressed for the life of the ViewModel because `dismissedError` was
+never reset when the error cleared, so "Bluetooth is off" could never be shown twice; and
+**#21**, a scan error stayed on screen after its cause was fixed, because nothing cleared
+`_lastError` when the adapter or Location came back. Both were the same root — nothing retired
+an error when its cause went away — and both now do: a dismissal lapses with its error, and
+the scan retries every 10 s while held, so a working scan clears the banner. Also recorded:
 the deadline can report a **false `Failed`** for a message the peer actually received, which
 D2 tap-to-retry must handle with de-duplication on `messageUuid`.
 
@@ -418,6 +420,7 @@ Tracked in claude-mem work state as `deferred-debts`, so it resurfaces at sessio
 | **Typing indicator on server screens** | Wired client-side only. | Cheap; fold into B/C when touching those screens. |
 | **D3 message grouping, D2 tap-to-retry** | Separators and relative times shipped; these did not. | Polish pass after C. |
 | **Naming a peer before you connect to it** (user, 2026-12-04) | Two things read as "Bluechat" and only one is a gap. The *default display name is the literal string* `"Bluechat"`, so both test phones announce it — settable today under Settings, and `nickname` overrides it locally. The real gap is *pre-connect*: the advertisement is full with the 128-bit service UUID, so no name travels and the picker falls back to the OS's cached adapter name for that MAC. Choosing who to connect to therefore means reading MAC addresses. **Not covered anywhere in M1–M6.** | Getting a short name into the advertisement is a protocol change, so it belongs in **M1**. Cheaper half-step meanwhile: show a *known* contact's name in the picker from `contacts.lastTransportId` (`DeviceViewModel.knownByTransportId` already computes it) — no help for a device never met. Note M3 makes this worse before better: the peer id becomes a 43-character key, still nameless in the picker. |
+| **Rethink the Bluetooth on/off error behaviour as a whole** (user, 2026-12-04) | #20 and #21 were each fixed where they showed, but the radio going off and on touches the chat list banner, the picker, the server state, the client's reconnect and the session service, and each learned about it a different way. Worth looking at once, rather than per banner. | A pass over every `lastError` producer and what retires it, with the adapter state as one observed source instead of five independent guesses. Do it before M1 adds protocol-level errors on top. |
 | **A disconnected client chat offers only "Disconnect"** (user, 2026-12-04) | `ChatTopBar.leavesConnection` is a *static* parameter, not derived from `state.connectionState`, so the button keeps saying "Disconnect" after the link is gone and calls `disconnect()` on a dead link. `ChatViewModel` has no connect/reconnect at all, so the only way back is list → New chat → scan → tap the row. | Not purely cosmetic: messages typed while disconnected queue in the outbox, which drains only on reconnect — a screen away — and a manual Connect is the missing home for the carried-forward #17 gap (the central gives up after five attempts, so an outage over ~2 min needs one). Fix is two parts: make the label follow the state, and add a Connect affordance using `contact.lastTransportId`. Open: top bar beside Back, or an inline prompt where the composer is — the inline prompt sits next to the queued messages it would drain. |
 
 ---

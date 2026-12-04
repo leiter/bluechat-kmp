@@ -39,6 +39,18 @@ class ConversationsViewModel(
         current?.takeIf { it != dismissed }
     }
 
+    init {
+        // A dismissal silences the problem in front of you, not every future recurrence of it
+        // (defect #20). Without this, dismissing "Bluetooth is off" once hid it for the life
+        // of the ViewModel: the text is what identifies a dismissal, so the *same* message
+        // after a full recovery stayed hidden too. Letting the dismissal lapse as soon as the
+        // error clears keeps the comparison by text, which is what makes a *different* error
+        // get through while the dismissed one is still current.
+        viewModelScope.launch {
+            currentError.collect { if (it == null) dismissedError.value = null }
+        }
+    }
+
     val state = combine(
         _state,
         conversationRepository.observeAll(),

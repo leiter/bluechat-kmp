@@ -19,8 +19,10 @@ Five further defects remain open. They are listed below in priority order.
 > **Status, 2026-12-04:** the robustness batch **and** the UI/theme/a11y batch are now
 > re-tested on two phones — every box passes, see "Re-test on two phones" near the end. The
 > same run verified #16's 5 s write deadline on hardware for the first time, and found two new
-> open defects, **#20** (a dismissed banner never comes back) and **#21** (a scan error stays
-> on screen after its cause is fixed). Neither blocks M1.
+> defects, **#20** (a dismissed banner never comes back) and **#21** (a scan error stays on
+> screen after its cause is fixed). **Both were fixed and verified on two phones the same
+> day.** Open follow-up: the Bluetooth on/off error behaviour wants a rethink as a whole, not
+> just per banner — see the Deferred table in the roadmap.
 >
 > **Status, 2026-12-03:** #1–#19 are all fixed; #15–#19 are verified on two phones.
 >
@@ -741,7 +743,14 @@ A dismissal is meant to silence the problem in front of you, not every future re
 **Fix (not applied):** clear `dismissedError` when `currentError` becomes null, so a dismissal
 lapses as soon as the problem goes away. A ViewModel test covers it.
 
-**Status:** open, found 2026-12-04, not a regression from the batch.
+**Fix (2026-12-04, same day):** `ConversationsViewModel` resets `dismissedError` as soon as
+`currentError` goes null, so a dismissal lapses with the problem it silenced. The comparison
+stays by text, which is what lets a *different* error through while the dismissed one is still
+current. Two tests: a dismissal lapses after a recovery, and it still holds while its error is
+current.
+
+**Status:** FIXED AND VERIFIED on two phones, 2026-12-04. Dismiss "Bluetooth is off", turn the
+radio on, turn it off again — the banner comes back.
 
 ### Defect #21 — a scan error stays on screen after its cause is fixed
 
@@ -761,10 +770,30 @@ errorMessage = error ?: state.errorMessage      // sticky once set
 Nothing observes the adapter or Location state, so fixing the cause cannot clear the banner;
 only pressing **Start Scan** again does.
 
-**Fix (not applied):** clear the scan error when the adapter/Location requirement is met again,
-or at minimum re-run the scan automatically when the picker is resumed with a stale error.
+**Fix (2026-12-04, same day):** the scan now retries while somebody holds it — retrying is what
+notices the cause is fixed, since nothing watches those switches. Three things make it safe:
 
-**Status:** open, found 2026-12-04.
+- **10 s between attempts**, deliberately well clear of Android's five-scans-in-30-seconds
+  throttle. A tighter loop would get the app silently degraded to an opportunistic scan, which
+  is this same defect with no message at all.
+- **The error clears only once an attempt has survived 1.5 s.** An unmet requirement throws
+  almost at once, so clearing before an attempt would blink the banner off and on at every
+  retry, and clearing on the first advertisement would leave it up in a room with nobody else
+  in it.
+- **The clear-on-success job is a child of the attempt**, so a cancelled scan takes it with it
+  rather than clearing an error that belongs to a scan already gone.
+
+`scanControl` became injectable to make this testable: the scan path ran on a real
+`Dispatchers.Default.limitedParallelism(1)`, which virtual time cannot drive, which is why
+there were no scan tests at all. Tests pass the test scheduler; the default is unchanged.
+
+**Not covered by a test:** that releasing the hold stops the retrying. The behaviour is right
+(the retry loop lives inside `scanJob`, and cancellation propagates through it), but asserting
+it needs the hold's 2 s grace interleaved with the real-dispatcher path, and a test that passes
+for the wrong reason is worse than none.
+
+**Status:** FIXED AND VERIFIED on two phones, 2026-12-04. Scan with Location off, turn Location
+on, wait — the banner clears by itself within ~12 s.
 
 ### Nit — a failed scan still presents as a running one
 

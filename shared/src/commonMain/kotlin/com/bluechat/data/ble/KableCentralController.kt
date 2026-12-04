@@ -16,6 +16,7 @@ import com.juul.kable.UnmetRequirementException
 import com.juul.kable.UnmetRequirementReason
 import com.juul.kable.WriteType
 import com.juul.kable.characteristicOf
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,12 +67,21 @@ class KableCentralController internal constructor(
     peripheralFor: ((deviceId: String) -> Peripheral?)?,
     /** 0 turns RSSI polling off: tests, whose `advanceUntilIdle()` an endless poll would hang. */
     private val rssiPollIntervalMillis: Long = RSSI_POLL_INTERVAL_MILLIS,
+    /** Tests hand in advertisements; the app collects the real kable [Scanner]. */
+    private val advertisements: (() -> Flow<Advertisement>)? = null,
+    /**
+     * Where all scan bookkeeping runs. Defaults to a serial dispatcher of its own; tests pass
+     * their scheduler's, so `advanceTimeBy` drives the scan's own delays too.
+     */
+    scanDispatcher: CoroutineContext? = null,
 ) : BleController {
 
     constructor(appPreferences: AppPreferences) : this(
         appPreferences = appPreferences,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         peripheralFor = null,
+        advertisements = null,
+        scanDispatcher = null,
     )
 
     /** One connection attempt to one device. Replaced, never reused, on every (re)connect. */
@@ -178,7 +189,8 @@ class KableCentralController internal constructor(
      * the pending stop never race, without a lock.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val scanControl = Dispatchers.Default.limitedParallelism(1)
+    private val scanControl: CoroutineContext =
+        scanDispatcher ?: Dispatchers.Default.limitedParallelism(1)
     private val scanHolders = mutableSetOf<String>()
     private var pendingScanStop: Job? = null
 
@@ -219,7 +231,54 @@ class KableCentralController internal constructor(
                 }
             }
             try {
-                scanner.advertisements.collect { advertisement ->
+                // Keep trying while somebody holds the scan (defect #21). A scan that dies
+                // because Bluetooth or Location is off used to end the job and leave its
+                // message on screen for good: nothing watches those switches, so turning one
+                // back on could not clear the banner, and only pressing Start Scan again did.
+                // Retrying is what notices the cause is fixed. The interval is well clear of
+                // Android's limit of five scans in 30 seconds -- a tighter loop would get the
+                // app silently degraded to an opportunistic scan, which is this defect with
+                // no message at all.
+                while (true) {
+                    try {
+                        collectAdvertisements()
+                        return@launch
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Never swallow this: a failed scan is otherwise indistinguishable
+                        // from "no devices nearby", which is extremely hard to diagnose.
+                        // Logged raw as well: the message on screen is rewritten for the user,
+                        // and a scan failure that left no trace cost time to diagnose twice.
+                        log("scan failed: ${e::class.simpleName}: ${e.message}")
+                        _lastError.value = describeScanFailure(e)
+                        delay(SCAN_RETRY_MILLIS)
+                    }
+                }
+            } finally {
+                // Ends the job, so the next hold starts a fresh scan.
+                pruning.cancel()
+            }
+        }
+    }
+
+    /**
+     * One attempt at scanning. Throws what the platform threw, so [launchScan] can retry.
+     *
+     * The error is cleared only once an attempt has survived [SCAN_OK_GRACE_MILLIS]: an
+     * unmet requirement throws almost at once, so clearing it before the attempt would blink
+     * the banner off and on at every retry, and clearing it on the first advertisement would
+     * leave it up in a room with nobody else in it.
+     */
+    private suspend fun collectAdvertisements() = coroutineScope {
+        // A child of this attempt, not of the controller's scope: a cancelled scan must take
+        // it with it, or it would clear the error after the scan it belonged to is gone.
+        val clearErrorIfItKeepsRunning = launch {
+            delay(SCAN_OK_GRACE_MILLIS)
+            _lastError.value = null
+        }
+        try {
+            advertisementSource().collect { advertisement ->
                     val id = advertisement.identifier.toString()
                     advertisementCache[id] = advertisement
                     _scannedDevices.update { devices ->
@@ -243,21 +302,13 @@ class KableCentralController internal constructor(
                         }
                     }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Never swallow this: a failed scan is otherwise indistinguishable from
-                // "no devices nearby", which is extremely hard to diagnose.
-                // Logged raw as well: the message on screen is rewritten for the user, and a
-                // scan failure that left no trace cost time to diagnose twice.
-                log("scan failed: ${e::class.simpleName}: ${e.message}")
-                _lastError.value = describeScanFailure(e)
-            } finally {
-                // Ends the job, so the next hold starts a fresh scan.
-                pruning.cancel()
-            }
+        } finally {
+            clearErrorIfItKeepsRunning.cancel()
         }
     }
+
+    private fun advertisementSource(): Flow<Advertisement> =
+        advertisements?.invoke() ?: scanner.advertisements
 
     private fun pruneStaleDevices() {
         val cutoff = Clock.System.now().toEpochMilliseconds() - BleDevice.NEARBY_WINDOW_MILLIS
@@ -691,6 +742,12 @@ class KableCentralController internal constructor(
         private const val RECONNECT_SCAN_MILLIS = 2000L
         private const val SCAN_STOP_GRACE_MILLIS = 2000L
         private const val SCAN_PRUNE_INTERVAL_MILLIS = 5000L
+
+        /** Well clear of Android's "five scans in 30 seconds" throttle. See [launchScan]. */
+        private const val SCAN_RETRY_MILLIS = 10_000L
+
+        /** How long an attempt must survive before it counts as a working scan. */
+        private const val SCAN_OK_GRACE_MILLIS = 1500L
         private const val SCAN_HOLDER_PICKER = "picker"
         private const val SCAN_HOLDER_RECONNECT = "reconnect"
         private val RECONNECT_BACKOFF_MILLIS = longArrayOf(1000L, 2000L, 4000L, 8000L, 16000L)

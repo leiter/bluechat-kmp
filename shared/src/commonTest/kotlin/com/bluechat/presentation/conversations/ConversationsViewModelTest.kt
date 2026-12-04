@@ -102,6 +102,43 @@ class ConversationsViewModelTest {
     }
 
     @Test
+    fun `a dismissal lapses once the error it silenced has cleared`() = runTest {
+        // Defect #20: the dismissal is keyed on the text, so the *same* message after a
+        // recovery used to stay hidden for the life of the ViewModel. "Bluetooth is off" is
+        // exactly the error a user dismisses once and needs to see again.
+        val viewModel = createViewModel()
+        val state = shownState(viewModel)
+        server.lastError.value = "Bluetooth is off. Turn it on to keep the server running."
+        viewModel.dismissError()
+        assertNull(state().errorMessage)
+
+        // The radio comes back and the server recovers.
+        server.lastError.value = null
+        assertNull(state().errorMessage)
+
+        // It goes off again: a new problem, even though it reads the same.
+        server.lastError.value = "Bluetooth is off. Turn it on to keep the server running."
+        assertEquals(
+            "Bluetooth is off. Turn it on to keep the server running.",
+            state().errorMessage,
+        )
+    }
+
+    @Test
+    fun `a dismissal still holds while the error it silenced is current`() = runTest {
+        // The other half of #20: letting a dismissal lapse must not make it lapse early.
+        val viewModel = createViewModel()
+        val state = shownState(viewModel)
+        intake.lastError.value = "still broken"
+        viewModel.dismissError()
+        assertNull(state().errorMessage)
+
+        // An unrelated source reports nothing; the dismissed error is still the current one.
+        server.lastError.value = null
+        assertNull(state().errorMessage)
+    }
+
+    @Test
     fun `the chat list holds the scan only while it is visible`() = runTest {
         val viewModel = createViewModel()
 
