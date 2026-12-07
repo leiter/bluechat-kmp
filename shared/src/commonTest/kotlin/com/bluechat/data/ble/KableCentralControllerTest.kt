@@ -361,7 +361,7 @@ class KableCentralControllerTest {
     }
 
     @Test
-    fun `after the user disconnects, the old link's late events change nothing`() = runController { s ->
+    fun `after the user disconnects - the old link's late events change nothing`() = runController { s ->
         s.controller.connect(server)
         advanceUntilIdle()
         val old = s.latest

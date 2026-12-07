@@ -67,7 +67,7 @@ class PresenceTrackerTest {
     }
 
     @Test
-    fun `connected wins over nearby, and strangers are ignored`() = runTest {
+    fun `connected wins over nearby - and strangers are ignored`() = runTest {
         contacts.addContact("alice", transportId = "AA:01")
         server.setClients("AA:01")
         ble.addScannedDevice(BleDevice("AA:01", "Alice", lastSeenAt = now))

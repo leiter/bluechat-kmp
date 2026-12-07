@@ -57,7 +57,7 @@ class DemoContactTest {
     private val contactId = DemoContact.identity.peerId
 
     @Test
-    fun `the demo contact can be found by scanning, under its name`() = runTest {
+    fun `the demo contact can be found by scanning - under its name`() = runTest {
         val w = world()
 
         w.me.client.startScan()
@@ -81,7 +81,7 @@ class DemoContactTest {
     }
 
     @Test
-    fun `it joins this device's server when Server Mode starts, and greets`() = runTest {
+    fun `it joins this device's server when Server Mode starts - and greets`() = runTest {
         val w = world()
 
         w.me.server.startAdvertising()
@@ -137,7 +137,7 @@ class DemoContactTest {
     }
 
     @Test
-    fun `stopping Server Mode drops the demo contact, restarting brings it back`() = runTest {
+    fun `stopping Server Mode drops the demo contact - restarting brings it back`() = runTest {
         val w = world()
         w.me.server.startAdvertising()
         advanceUntilIdle()

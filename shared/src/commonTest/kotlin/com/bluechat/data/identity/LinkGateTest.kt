@@ -98,14 +98,14 @@ class LinkGateTest {
     }
 
     @Test
-    fun `an unsigned profile after a Hello is a downgrade, and refused`() {
+    fun `an unsigned profile after a Hello is a downgrade - and refused`() {
         val b = LinkGate(bob)
         b.admit(LinkGate(alice).hello())
         assertNotNull(b.admit(Envelope.Profile(senderId = OLD_ID, displayName = "Alice")).refused)
     }
 
     @Test
-    fun `a build before M3 is let in unverified, under its own id only, and answered once`() {
+    fun `a build before M3 is let in unverified - under its own id only - and answered once`() {
         val b = LinkGate(bob)
         val first = b.admit(Envelope.Profile(senderId = OLD_ID, displayName = "Old"))
         assertNotNull(first.deliver)
@@ -120,7 +120,7 @@ class LinkGateTest {
     }
 
     @Test
-    fun `a Hello whose id is not a key, or whose nonce is malformed, is refused`() {
+    fun `a Hello whose id is not a key - or whose nonce is malformed - is refused`() {
         val b = LinkGate(bob)
         assertNotNull(b.admit(Envelope.Hello(senderId = OLD_ID, nonce = "AAAAAAAAAAAAAAAAAAAAAA")).refused)
         assertNotNull(b.admit(Envelope.Hello(senderId = alice.peerId, nonce = "not base64 !")).refused)

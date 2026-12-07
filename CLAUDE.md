@@ -15,6 +15,7 @@ them as existing.
 ./gradlew :composeApp:assembleDebug
 ./gradlew :shared:testDebugUnitTest                 # commonTest, run this after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
+./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ```
 
 - `../kable` must exist, **at upstream commit `dbb7599`** (`0.42.0` plus two commits). It is a
@@ -202,6 +203,10 @@ banner through their `lastError` flows; screens get the coordinator's as `Messag
 - **Kotlin functions starting with `init` are renamed for Swift.** Kotlin/Native exports
   `initKoin()` as `doInitKoin()`, because Objective-C reserves the `init` prefix. Check the
   generated `ComposeApp.h` when Swift can't find a Kotlin symbol.
+- **Test names must be legal on Kotlin/Native:** no `,`, `(`, `)`, `.`, `:` and the like in a
+  backtick name, or the iOS test build fails (it did, unnoticed, until M3). Use ` - `.
+- **Never pass a Kotlin `String` to `NSLog` as a `%@` vararg.** It is not bridged and crashes
+  with SIGSEGV. Format the string in Kotlin and escape `%` (`BleLog.ios.kt`).
 - **A test fake that encodes with a constant message id loses messages.** The `Reassembler`
   drops a message id it has just completed, so a fake's Hello, profile and text all at id 0
   arrive as the Hello alone. Count the ids (`nextMessageId = { n++ }`).

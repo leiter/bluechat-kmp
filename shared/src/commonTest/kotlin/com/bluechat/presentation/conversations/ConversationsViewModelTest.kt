@@ -75,7 +75,7 @@ class ConversationsViewModelTest {
     }
 
     @Test
-    fun `a failed message intake shows on the chat list, ahead of other errors`() = runTest {
+    fun `a failed message intake shows on the chat list - ahead of other errors`() = runTest {
         val viewModel = createViewModel()
         val state = shownState(viewModel)
         assertNull(state().errorMessage)

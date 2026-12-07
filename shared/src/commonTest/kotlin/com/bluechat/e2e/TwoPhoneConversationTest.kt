@@ -116,7 +116,7 @@ class TwoPhoneConversationTest {
     }
 
     @Test
-    fun `both sides learn what the other's build can receive (M1)`() = runTest {
+    fun `both sides learn what the other's build can receive - M1`() = runTest {
         val p = phones()
         connect(p)
 
@@ -128,7 +128,7 @@ class TwoPhoneConversationTest {
     }
 
     @Test
-    fun `both sides verify each other and see the same fingerprints (M3)`() = runTest {
+    fun `both sides verify each other and see the same fingerprints - M3`() = runTest {
         val p = phones()
         connect(p)
 
@@ -141,7 +141,7 @@ class TwoPhoneConversationTest {
     }
 
     @Test
-    fun `the first message right after connecting is not lost to the handshake (M3)`() = runTest {
+    fun `the first message right after connecting is not lost to the handshake - M3`() = runTest {
         val p = phones()
         // Not `connect(p)`: no time for the handshake before the message is written.
         p.alice.client.connect(p.bob.address)
@@ -154,7 +154,7 @@ class TwoPhoneConversationTest {
     }
 
     @Test
-    fun `a topic and the direct chat with the same person never mix (M2)`() = runTest {
+    fun `a topic and the direct chat with the same person never mix - M2`() = runTest {
         val p = phones()
         connect(p)
         // No UI creates topics before M4, so Alice's side is set up directly.
@@ -183,7 +183,7 @@ class TwoPhoneConversationTest {
     }
 
     @Test
-    fun `the server mirrors client messages into its group thread, the client does not`() = runTest {
+    fun `the server mirrors client messages into its group thread - the client does not`() = runTest {
         val p = phones()
         connect(p)
 
@@ -212,7 +212,7 @@ class TwoPhoneConversationTest {
     }
 
     @Test
-    fun `a group message with nobody connected is Failed, not Sent`() = runTest {
+    fun `a group message with nobody connected is Failed - not Sent`() = runTest {
         val p = phones()
         p.bob.server.startAdvertising()
         advanceUntilIdle()
@@ -362,7 +362,7 @@ class TwoPhoneConversationTest {
     }
 
     @Test
-    fun `no notification for the conversation on screen, and one again once it is left`() = runTest {
+    fun `no notification for the conversation on screen - and one again once it is left`() = runTest {
         val p = phones()
         connect(p)
         val aliceChat = p.alice.clientChat(p.bob.address)
@@ -471,7 +471,7 @@ class TwoPhoneConversationTest {
      * quietly did nothing for an unknown client, so nothing went out and nothing said so.
      */
     @Test
-    fun `a server message to a client that has left is marked Failed, not Sent`() = runTest {
+    fun `a server message to a client that has left is marked Failed - not Sent`() = runTest {
         val p = phones()
         connect(p)
         val bobChat = p.bob.serverChat(p.alice.address)
@@ -498,7 +498,7 @@ class TwoPhoneConversationTest {
     }
 
     @Test
-    fun `a conversation survives reconnecting, with no duplicate contact`() = runTest {
+    fun `a conversation survives reconnecting - with no duplicate contact`() = runTest {
         val p = phones()
         connect(p)
         p.alice.clientChat(p.bob.address).sendMessage("before")

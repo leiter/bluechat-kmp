@@ -208,7 +208,7 @@ class ProtocolCodecTest {
     }
 
     @Test
-    fun `a hello round trips, and never reaches the app`() {
+    fun `a hello round trips - and never reaches the app`() {
         val sent = LinkGate(KeyPairIdentity.generate()).hello()
         val received = assertIs<Envelope.Hello>(codec().decode("peer-b", codec().encode(sent, maxFrameSize = 20), now = 0))
         assertEquals(sent, received)
@@ -250,7 +250,7 @@ class ProtocolCodecTest {
     }
 
     @Test
-    fun `a direct message carries no conversation id at all, as before M2`() {
+    fun `a direct message carries no conversation id at all - as before M2`() {
         val frame = codec().encode(Envelope.Text("a", "m", 0, "hi"), maxFrameSize = 500).single()
         val json = frame.copyOfRange(Frame.HEADER_SIZE, frame.size).decodeToString()
         assertTrue("conversationId" !in json, json)

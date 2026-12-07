@@ -137,7 +137,7 @@ class PeripheralServerCoreTest {
     // --- Client list ---------------------------------------------------------------------------
 
     @Test
-    fun `a client is listed under the name its profile announces, not the transport name`() = runCore { s ->
+    fun `a client is listed under the name its profile announces - not the transport name`() = runCore { s ->
         s.core.clientConnected("alice", alice, name = "Pixel")
         s.core.frameReceived("bob", bob, bobApp.textFrames("hi").first())
         advanceUntilIdle()
@@ -151,7 +151,7 @@ class PeripheralServerCoreTest {
     }
 
     @Test
-    fun `clients appear once however they are first seen, and leave`() = runCore { s ->
+    fun `clients appear once however they are first seen - and leave`() = runCore { s ->
         s.core.clientConnected("alice", alice, name = "Pixel")
         s.core.clientSubscribed("alice", alice)
         s.core.frameReceived("bob", bob, bobApp.textFrames("hi").first())
@@ -191,7 +191,7 @@ class PeripheralServerCoreTest {
     }
 
     @Test
-    fun `a client that asks before it subscribed gets our Hello first, then our profile`() = runCore { s ->
+    fun `a client that asks before it subscribed gets our Hello first - then our profile`() = runCore { s ->
         s.core.clientConnected("alice", alice)
         aliceApp.write(s, aliceApp.gate.hello())
         advanceUntilIdle()
@@ -257,7 +257,7 @@ class PeripheralServerCoreTest {
     }
 
     @Test
-    fun `a build before M3 is let in unverified, and gets our unsigned profile`() = runCore { s ->
+    fun `a build before M3 is let in unverified - and gets our unsigned profile`() = runCore { s ->
         val oldId = "6f1c2d3e-0000-4000-8000-000000000001"
         val old = Handle("old")
         s.core.clientConnected("old", old)
@@ -305,7 +305,7 @@ class PeripheralServerCoreTest {
     }
 
     @Test
-    fun `half a message from a client that left is dropped, not glued to its next one`() = runCore { s ->
+    fun `half a message from a client that left is dropped - not glued to its next one`() = runCore { s ->
         with(aliceApp) { join(s) }
         val first = aliceApp.textFrames("interrupted by leaving the room")
         s.core.frameReceived("alice", alice, first.first())
@@ -347,7 +347,7 @@ class PeripheralServerCoreTest {
     }
 
     @Test
-    fun `sendTo throws when the client leaves part-way, and sends nothing more`() = runCore { s ->
+    fun `sendTo throws when the client leaves part-way - and sends nothing more`() = runCore { s ->
         with(aliceApp) { join(s) }
         val gate = CompletableDeferred<Unit>()
         s.transport.gate = gate
@@ -399,7 +399,7 @@ class PeripheralServerCoreTest {
     }
 
     @Test
-    fun `one client failing does not stop the broadcast for the others, and is reported`() = runCore { s ->
+    fun `one client failing does not stop the broadcast for the others - and is reported`() = runCore { s ->
         with(aliceApp) { join(s) }
         with(bobApp) { join(s) }
         s.transport.failFor = "alice"
@@ -418,7 +418,7 @@ class PeripheralServerCoreTest {
     }
 
     @Test
-    fun `a failing best-effort send is reported, not thrown`() = runCore { s ->
+    fun `a failing best-effort send is reported - not thrown`() = runCore { s ->
         with(aliceApp) { join(s) }
         s.transport.failWith = IllegalStateException("radio off")
 

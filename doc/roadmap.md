@@ -117,6 +117,11 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
   Kotlin 2.3.21 and KSP 2.3.15; kable keeps its own Kotlin 2.2.21.
 - Schema version 12 (no table changed; wipes contacts keyed on pre-M3 ids).
 - **Tested:** unit tests (237), with the two-phone e2e suite now running the real handshake, and the iOS UI tests in demo mode.
+  Since 2026-12-07 the unit tests (240, with the RFC 8032 Ed25519 vectors) also run on the iOS
+  simulator (`./gradlew :shared:iosSimulatorArm64Test`), so the handshake is tested against
+  CryptoKit as well as BouncyCastle: both derive the RFC's public keys and accept its
+  signatures. CryptoKit's own signatures are randomized (hedged), so they never match the RFC's
+  bytes; they verify all the same.
   Not on a phone: whether the handshake's extra round trip slows a connect, and the
   Keystore/Keychain stores themselves (no unit test reaches them).
 
@@ -416,8 +421,12 @@ This is what makes the app *feel* like a chat app rather than a demo.
     that UUID cannot see — expect a backgrounded iOS server to be invisible to Android.
   - `UNUserNotificationCenterDelegate` in `IosMessageNotifier`: banners also show while the
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
-  Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
-  (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
+  Still open on iOS: the two-device matrix, state restoration, badge count, clearer
+  Bluetooth-state errors (partly done, see the Bluetooth error pass). The iPad layout is done
+  (two panes, Split View; 2026-12-03).
+  2026-12-07: the iOS `bleLog` passed Kotlin strings to `NSLog`'s `%@` through C varargs, which
+  crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
+  by the first run of the unit tests on the iOS simulator; the app may have hit it too.
 - **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 170 tests, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,

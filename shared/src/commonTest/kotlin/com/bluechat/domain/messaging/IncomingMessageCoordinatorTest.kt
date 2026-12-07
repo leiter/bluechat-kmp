@@ -81,7 +81,7 @@ class IncomingMessageCoordinatorTest {
         text(peerId, body).copy(conversationId = topicId)
 
     @Test
-    fun `a message for a new topic opens it, with the sender as owner and member`() =
+    fun `a message for a new topic opens it - with the sender as owner and member`() =
         runTest(UnconfinedTestDispatcher()) {
             peers.contacts["alice"] = contact("alice", name = "Alice")
             startCoordinator()
@@ -161,7 +161,7 @@ class IncomingMessageCoordinatorTest {
         }
 
     @Test
-    fun `a message addressed to a group is dropped until groups have ids (M4)`() =
+    fun `a message addressed to a group is dropped until groups have ids - M4`() =
         runTest(UnconfinedTestDispatcher()) {
             startCoordinator()
 
@@ -243,7 +243,7 @@ class IncomingMessageCoordinatorTest {
         }
 
     @Test
-    fun `the conversation on screen does not notify, others still do`() =
+    fun `the conversation on screen does not notify - others still do`() =
         runTest(UnconfinedTestDispatcher()) {
             startCoordinator()
             visibility.show("alice")
@@ -296,7 +296,7 @@ class IncomingMessageCoordinatorTest {
      * first exception nothing was stored or notified again until the app restarted.
      */
     @Test
-    fun `a message that fails to store does not stop later messages, and the error is reported`() =
+    fun `a message that fails to store does not stop later messages - and the error is reported`() =
         runTest(UnconfinedTestDispatcher()) {
             val failingOnce = FailingOnceChatRepository(chatRepository)
             IncomingMessageCoordinator(

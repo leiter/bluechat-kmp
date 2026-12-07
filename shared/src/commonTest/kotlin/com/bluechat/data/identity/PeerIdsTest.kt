@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 
 class PeerIdsTest {
     @Test
-    fun `a peer id is the public key, 43 characters of base64url`() {
+    fun `a peer id is the public key - 43 characters of base64url`() {
         val identity = KeyPairIdentity.generate()
         assertEquals(43, identity.peerId.length)
         assertTrue(identity.peerId.all { it.isLetterOrDigit() || it == '-' || it == '_' })
@@ -18,7 +18,7 @@ class PeerIdsTest {
     }
 
     @Test
-    fun `a pre-M3 id is not a key, and has no fingerprint`() {
+    fun `a pre-M3 id is not a key - and has no fingerprint`() {
         val old = "6f1c2d3e-0000-4000-8000-000000000001"
         assertFalse(PeerIds.isKey(old))
         assertNull(PeerIds.fingerprint(old))
@@ -27,7 +27,7 @@ class PeerIdsTest {
     }
 
     @Test
-    fun `the fingerprint is five groups of four hex digits, stable for a key`() {
+    fun `the fingerprint is five groups of four hex digits - stable for a key`() {
         val id = KeyPairIdentity.generate().peerId
         val fingerprint = PeerIds.fingerprint(id)!!
         assertTrue(Regex("^[0-9A-F]{4}( [0-9A-F]{4}){4}$").matches(fingerprint), fingerprint)

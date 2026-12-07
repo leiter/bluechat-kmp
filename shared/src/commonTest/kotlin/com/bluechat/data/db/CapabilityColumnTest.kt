@@ -6,14 +6,14 @@ import kotlin.test.assertEquals
 class CapabilityColumnTest {
 
     @Test
-    fun `round trips a set, sorted`() {
+    fun `round trips a set - sorted`() {
         val column = CapabilityColumn.encode(setOf("interaction.vote", "conversations"))
         assertEquals("conversations,interaction.vote", column)
         assertEquals(setOf("conversations", "interaction.vote"), CapabilityColumn.decode(column))
     }
 
     @Test
-    fun `none is an empty string, and a missing column is none`() {
+    fun `none is an empty string - and a missing column is none`() {
         assertEquals("", CapabilityColumn.encode(emptySet()))
         assertEquals(emptySet(), CapabilityColumn.decode(""))
         assertEquals(emptySet(), CapabilityColumn.decode(null))

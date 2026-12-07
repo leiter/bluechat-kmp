@@ -69,7 +69,7 @@ class ChatViewModelTest {
     )
 
     @Test
-    fun `in a topic, a message is stored there and sent with the topic's id (M2)`() = runTest {
+    fun `in a topic - a message is stored there and sent with the topic's id - M2`() = runTest {
         fakeBleController.setConnectionState(ConnectionState.Connected)
         val viewModel = createViewModel(topicId = "topic-1")
         testDispatcher.scheduler.advanceUntilIdle()
@@ -82,7 +82,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun `the direct chat sends no conversation id, as every build expects (M2)`() = runTest {
+    fun `the direct chat sends no conversation id - as every build expects - M2`() = runTest {
         fakeBleController.setConnectionState(ConnectionState.Connected)
         val viewModel = createViewModel()
         testDispatcher.scheduler.advanceUntilIdle()
@@ -254,7 +254,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun `connect dials the contact's address, not the conversation id`() = runTest {
+    fun `connect dials the contact's address - not the conversation id`() = runTest {
         // The chat list opens this screen with the *peer id*; only the picker passes an
         // address. Handing a peer id to the controller matches no advertisement that will
         // ever arrive, and every Connect failed with "Device is no longer in range".

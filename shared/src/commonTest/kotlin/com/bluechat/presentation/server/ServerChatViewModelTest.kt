@@ -53,7 +53,7 @@ class ServerChatViewModelTest {
     )
 
     @Test
-    fun `in a topic, a reply is stored there and goes to the client with the topic's id (M2)`() = runTest {
+    fun `in a topic - a reply is stored there and goes to the client with the topic's id - M2`() = runTest {
         server.setClients(clientAddress)
         val viewModel = createViewModel(topicId = "topic-1")
 
@@ -127,7 +127,7 @@ class ServerChatViewModelTest {
     }
 
     @Test
-    fun `a message arriving while visible is acknowledged, one after leaving is not`() = runTest {
+    fun `a message arriving while visible is acknowledged - one after leaving is not`() = runTest {
         val viewModel = createViewModel()
         viewModel.onVisibilityChanged(true)
         dispatcher.scheduler.advanceUntilIdle()
