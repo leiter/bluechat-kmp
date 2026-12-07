@@ -224,6 +224,28 @@ class ProtocolCodecTest {
         )
     }
 
+    @Test
+    fun `a direct message carries no conversation id at all, as before M2`() {
+        val frame = codec().encode(Envelope.Text("a", "m", 0, "hi"), maxFrameSize = 500).single()
+        val json = frame.copyOfRange(Frame.HEADER_SIZE, frame.size).decodeToString()
+        assertTrue("conversationId" !in json, json)
+    }
+
+    @Test
+    fun `a topic message carries its conversation id`() {
+        val sent = Envelope.Text("a", "m", 0, "hi", conversationId = "topic-1")
+        val received = codec().decode("a", codec().encode(sent, maxFrameSize = 100), now = 0)
+        assertEquals(sent, received)
+        assertEquals("topic-1", assertIs<PeerMessage.Text>(received!!.toPeerMessage("addr")).conversationId)
+    }
+
+    @Test
+    fun `a message from a build before M2 belongs to the direct chat`() {
+        val old = """{"t":"text","senderId":"a","messageId":"m","sentAt":0,"body":"hi"}"""
+        val received = assertIs<Envelope.Text>(decodeSingle("a", old))
+        assertNull(received.conversationId)
+    }
+
     private fun decodeSingle(peer: String, json: String): Envelope? =
         codec().decode(peer, Frame.split(1, json.encodeToByteArray(), maxFrameSize = 200).single(), now = 0)
 

@@ -1,5 +1,6 @@
 package com.bluechat.domain.messaging
 
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.model.Contact
 import com.bluechat.domain.model.Conversation
@@ -69,6 +70,77 @@ class IncomingMessageCoordinatorTest {
 
             assertEquals(listOf(Shown("alice", "Alice", "hello")), notifier.shown)
             assertEquals(listOf("alice"), chatRepository.insertedMessages.map { it.conversationId })
+        }
+
+    // --- M2: conversations with ids of their own -------------------------------------------
+
+    private fun inTopic(peerId: String, topicId: String, body: String) =
+        text(peerId, body).copy(conversationId = topicId)
+
+    @Test
+    fun `a message for a new topic opens it, with the sender as owner and member`() =
+        runTest(UnconfinedTestDispatcher()) {
+            peers.contacts["alice"] = contact("alice", name = "Alice")
+            startCoordinator()
+
+            client.emitIncomingMessage(inTopic("alice", "topic-1", "holiday?"))
+
+            val stored = chatRepository.insertedMessages.single()
+            assertEquals("topic-1", stored.conversationId)
+            assertEquals("alice", stored.senderId)
+            val topic = assertNotNull(directory.find("topic-1"))
+            assertEquals(ConversationKind.Topic, topic.kind)
+            assertEquals(listOf("alice"), topic.members)
+            assertEquals("alice", topic.ownerId)
+            // Notified under the topic, so tapping it opens the topic, not the direct chat.
+            assertEquals(listOf(Shown("topic-1", "Alice", "holiday?")), notifier.shown)
+        }
+
+    @Test
+    fun `direct and topic messages from one person stay apart`() =
+        runTest(UnconfinedTestDispatcher()) {
+            startCoordinator()
+
+            client.emitIncomingMessage(text("alice", "direct"))
+            client.emitIncomingMessage(inTopic("alice", "topic-1", "in the topic"))
+            client.emitIncomingMessage(text("alice", "direct again"))
+
+            assertEquals(
+                mapOf("alice" to listOf("direct", "direct again"), "topic-1" to listOf("in the topic")),
+                chatRepository.insertedMessages.groupBy({ it.conversationId }, { it.message }),
+            )
+        }
+
+    @Test
+    fun `a topic message to the server is not mirrored into its group thread`() =
+        runTest(UnconfinedTestDispatcher()) {
+            startCoordinator()
+
+            server.emitIncomingMessage(inTopic("alice", "topic-1", "just us"))
+
+            assertEquals(listOf("topic-1"), chatRepository.insertedMessages.map { it.conversationId })
+        }
+
+    @Test
+    fun `someone who is not in a topic cannot write into it`() =
+        runTest(UnconfinedTestDispatcher()) {
+            directory.rememberTopic("topic-1", "alice")
+            startCoordinator()
+
+            client.emitIncomingMessage(inTopic("mallory", "topic-1", "let me in"))
+
+            assertEquals(emptyList(), chatRepository.insertedMessages)
+            assertEquals(emptyList(), notifier.shown)
+        }
+
+    @Test
+    fun `a message addressed to a group is dropped until groups have ids (M4)`() =
+        runTest(UnconfinedTestDispatcher()) {
+            startCoordinator()
+
+            server.emitIncomingMessage(inTopic("alice", Conversation.BROADCAST_ID, "to everyone"))
+
+            assertEquals(emptyList(), chatRepository.insertedMessages)
         }
 
     @Test

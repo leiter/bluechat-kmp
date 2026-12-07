@@ -1,5 +1,6 @@
 package com.bluechat.e2e
 
+import com.bluechat.domain.messaging.IncomingMessageCoordinator
 import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.messaging.IncomingMessageCoordinator.Companion.BROADCAST_DEVICE_ID
 import com.bluechat.domain.model.ConnectionState
@@ -123,6 +124,35 @@ class TwoPhoneConversationTest {
         assertEquals(PeerProtocol.LOCAL, bobOnAlice.protocol)
         val aliceOnBob = assertNotNull(p.bob.peerDirectory.contactFor(p.alice.peerId))
         assertEquals(PeerProtocol.LOCAL, aliceOnBob.protocol)
+    }
+
+    @Test
+    fun `a topic and the direct chat with the same person never mix (M2)`() = runTest {
+        val p = phones()
+        connect(p)
+        // No UI creates topics before M4, so Alice's side is set up directly.
+        val topic = p.alice.conversationDirectory.createTopic(p.bob.peerId, p.alice.peerId, "Holiday")
+
+        p.alice.clientChat(p.bob.address).sendMessage("direct hello")
+        p.alice.client.send("t1", "where to?", conversationId = topic.conversationId)
+        advanceUntilIdle()
+        // Bob answers in the topic, through his server, as a merged chat screen will (M2 step 3).
+        p.bob.server.sendTo(p.alice.address, "t2", "the sea", conversationId = topic.conversationId)
+        advanceUntilIdle()
+
+        // Bob learned the topic from its first message, with Alice as owner and member.
+        val onBob = assertNotNull(p.bob.conversationDirectory.find(topic.conversationId))
+        assertEquals(listOf(p.alice.peerId), onBob.members)
+
+        assertEquals(listOf("direct hello"), p.bob.messagesIn(p.alice.peerId).map { it.message })
+        assertEquals(listOf("where to?"), p.bob.messagesIn(topic.conversationId).map { it.message })
+        assertEquals(listOf("the sea"), p.alice.messagesIn(topic.conversationId).map { it.message })
+        assertEquals(p.bob.peerId, p.alice.messagesIn(topic.conversationId).single().senderId)
+        // The server's group thread mirrors direct messages from its clients, not topics.
+        assertEquals(
+            listOf("direct hello"),
+            p.bob.messagesIn(IncomingMessageCoordinator.BROADCAST_DEVICE_ID).map { it.message },
+        )
     }
 
     @Test
