@@ -25,7 +25,7 @@ class BroadcastChatViewModel(
 
     val state = combine(
         _uiState,
-        chatRepository.getMessagesForDevice(BROADCAST_DEVICE_ID),
+        chatRepository.getMessagesForConversation(BROADCAST_DEVICE_ID),
     ) { ui, messages ->
         ui.copy(
             messages = messages,
@@ -41,7 +41,7 @@ class BroadcastChatViewModel(
         viewModelScope.launch {
             val messageId = Uuid.random().toString()
             val message = ChatMessage(
-                deviceId = BROADCAST_DEVICE_ID,
+                conversationId = BROADCAST_DEVICE_ID,
                 message = text,
                 isFromLocalUser = true,
                 timestamp = Clock.System.now().toEpochMilliseconds(),

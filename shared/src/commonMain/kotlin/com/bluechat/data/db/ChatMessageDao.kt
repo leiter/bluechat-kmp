@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatMessageDao {
-    @Query("SELECT * FROM chat_messages WHERE deviceId = :deviceId ORDER BY timestamp ASC")
-    fun getMessagesForDevice(deviceId: String): Flow<List<ChatMessageEntity>>
+    @Query("SELECT * FROM chat_messages WHERE conversationId = :conversationId ORDER BY timestamp ASC")
+    fun getMessagesForConversation(conversationId: String): Flow<List<ChatMessageEntity>>
 
     @Insert
     suspend fun insert(message: ChatMessageEntity): Long
@@ -22,12 +22,12 @@ interface ChatMessageDao {
     @Query("SELECT * FROM chat_messages WHERE messageUuid = :messageUuid LIMIT 1")
     suspend fun getMessageByUuid(messageUuid: String): ChatMessageEntity?
 
-    @Query("SELECT * FROM chat_messages WHERE deviceId = :deviceId AND isFromLocalUser = 0 AND readAt IS NULL ORDER BY timestamp ASC")
-    suspend fun getUnreadMessagesForDevice(deviceId: String): List<ChatMessageEntity>
+    @Query("SELECT * FROM chat_messages WHERE conversationId = :conversationId AND isFromLocalUser = 0 AND readAt IS NULL ORDER BY timestamp ASC")
+    suspend fun getUnreadMessagesForConversation(conversationId: String): List<ChatMessageEntity>
 
     @Query("UPDATE chat_messages SET readAt = :readAt WHERE id = :id")
     suspend fun markMessageAsRead(id: Long, readAt: Long)
 
-    @Query("DELETE FROM chat_messages WHERE deviceId = :deviceId")
-    suspend fun deleteMessagesForDevice(deviceId: String)
+    @Query("DELETE FROM chat_messages WHERE conversationId = :conversationId")
+    suspend fun deleteMessagesForConversation(conversationId: String)
 }

@@ -1,6 +1,8 @@
 package com.bluechat.data.protocol
 
 import com.bluechat.domain.model.PeerProtocol
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -13,6 +15,7 @@ import kotlinx.serialization.Serializable
  * discriminator means an older build simply ignores a case it does not know (see
  * [ProtocolCodec.decode]).
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 sealed interface Envelope {
 
@@ -29,6 +32,14 @@ sealed interface Envelope {
         /** Sender's clock, epoch millis. */
         val sentAt: Long,
         val body: String,
+        /**
+         * M2: the topic or group this belongs to; `null` for the direct chat with the sender.
+         * Left out of the JSON when `null`, so a direct message is byte-for-byte what a build
+         * before M2 sends. A build before M2 ignores the field and files the message in the
+         * direct chat, which is why it is only sent to peers that announce `conversations`.
+         */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val conversationId: String? = null,
     ) : Envelope
 
     /**

@@ -7,8 +7,11 @@ import com.bluechat.data.db.ContactEntity
 import com.bluechat.data.db.PendingMessageDao
 import com.bluechat.data.db.PendingMessageEntity
 import com.bluechat.domain.model.Conversation
+import com.bluechat.domain.model.ConversationInfo
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.notification.MessageNotifier
 import com.bluechat.domain.repository.AppPreferences
+import com.bluechat.domain.repository.ConversationDirectory
 import com.bluechat.domain.repository.ConversationRepository
 import com.bluechat.domain.repository.ThemePreference
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlin.uuid.Uuid
 
 /*
  * In-memory stand-ins for the Room DAOs, used by the simulated devices in end-to-end tests.
@@ -35,8 +39,8 @@ class InMemoryChatMessageDao : ChatMessageDao {
     /** Every row, in insertion order. For assertions. */
     val all: List<ChatMessageEntity> get() = rows.value
 
-    override fun getMessagesForDevice(deviceId: String): Flow<List<ChatMessageEntity>> =
-        rows.map { list -> list.filter { it.deviceId == deviceId }.sortedBy { it.timestamp } }
+    override fun getMessagesForConversation(conversationId: String): Flow<List<ChatMessageEntity>> =
+        rows.map { list -> list.filter { it.conversationId == conversationId }.sortedBy { it.timestamp } }
 
     override suspend fun insert(message: ChatMessageEntity): Long {
         val id = nextId++
@@ -57,17 +61,17 @@ class InMemoryChatMessageDao : ChatMessageDao {
     override suspend fun getMessageByUuid(messageUuid: String): ChatMessageEntity? =
         rows.value.firstOrNull { it.messageUuid == messageUuid }
 
-    override suspend fun getUnreadMessagesForDevice(deviceId: String): List<ChatMessageEntity> =
+    override suspend fun getUnreadMessagesForConversation(conversationId: String): List<ChatMessageEntity> =
         rows.value
-            .filter { it.deviceId == deviceId && !it.isFromLocalUser && it.readAt == null }
+            .filter { it.conversationId == conversationId && !it.isFromLocalUser && it.readAt == null }
             .sortedBy { it.timestamp }
 
     override suspend fun markMessageAsRead(id: Long, readAt: Long) {
         rows.update { list -> list.map { if (it.id == id) it.copy(readAt = readAt) else it } }
     }
 
-    override suspend fun deleteMessagesForDevice(deviceId: String) {
-        rows.update { list -> list.filterNot { it.deviceId == deviceId } }
+    override suspend fun deleteMessagesForConversation(conversationId: String) {
+        rows.update { list -> list.filterNot { it.conversationId == conversationId } }
     }
 }
 
@@ -150,17 +154,17 @@ class InMemoryPendingMessageDao : PendingMessageDao {
 
     val all: List<PendingMessageEntity> get() = rows.value
 
-    private fun forDevice(list: List<PendingMessageEntity>, deviceId: String) =
-        list.filter { it.deviceId == deviceId }.sortedBy { it.createdAt }
+    private fun forConversation(list: List<PendingMessageEntity>, conversationId: String) =
+        list.filter { it.conversationId == conversationId }.sortedBy { it.createdAt }
 
-    override fun getPendingMessagesForDevice(deviceId: String): Flow<List<PendingMessageEntity>> =
-        rows.map { forDevice(it, deviceId) }
+    override fun getPendingMessagesForConversation(conversationId: String): Flow<List<PendingMessageEntity>> =
+        rows.map { forConversation(it, conversationId) }
 
-    override suspend fun getPendingMessagesForDeviceOnce(deviceId: String): List<PendingMessageEntity> =
-        forDevice(rows.value, deviceId)
+    override suspend fun getPendingMessagesForConversationOnce(conversationId: String): List<PendingMessageEntity> =
+        forConversation(rows.value, conversationId)
 
-    override fun getPendingCountForDevice(deviceId: String): Flow<Int> =
-        rows.map { list -> list.count { it.deviceId == deviceId } }
+    override fun getPendingCountForConversation(conversationId: String): Flow<Int> =
+        rows.map { list -> list.count { it.conversationId == conversationId } }
 
     override suspend fun insert(message: PendingMessageEntity): Long {
         val id = nextId++
@@ -176,8 +180,8 @@ class InMemoryPendingMessageDao : PendingMessageDao {
         rows.update { list -> list.map { if (it.id == id) it.copy(retryCount = it.retryCount + 1) else it } }
     }
 
-    override suspend fun deleteAllForDevice(deviceId: String) {
-        rows.update { list -> list.filterNot { it.deviceId == deviceId } }
+    override suspend fun deleteAllForConversation(conversationId: String) {
+        rows.update { list -> list.filterNot { it.conversationId == conversationId } }
     }
 }
 
@@ -225,5 +229,27 @@ class RecordingMessageNotifier : MessageNotifier {
 
     override fun cancel(conversationId: String) {
         cancelled += conversationId
+    }
+}
+
+/** [ConversationDirectory] as the Room implementation behaves, without a database (M2). */
+class InMemoryConversationDirectory : ConversationDirectory {
+    val known = mutableMapOf<String, ConversationInfo>()
+
+    override suspend fun find(conversationId: String): ConversationInfo? =
+        if (conversationId == Conversation.BROADCAST_ID) {
+            ConversationInfo(conversationId, ConversationKind.Group, null, null, emptyList())
+        } else {
+            known[conversationId]
+        }
+
+    override suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo =
+        ConversationInfo(Uuid.random().toString(), ConversationKind.Topic, title, localPeerId, listOf(peerId))
+            .also { known[it.conversationId] = it }
+
+    override suspend fun rememberTopic(conversationId: String, peerId: String) {
+        known.getOrPut(conversationId) {
+            ConversationInfo(conversationId, ConversationKind.Topic, null, peerId, listOf(peerId))
+        }
     }
 }

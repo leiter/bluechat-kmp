@@ -136,8 +136,8 @@ internal class PeripheralServerCore<C : Any>(
     // --- Sending. ---------------------------------------------------------------------------
 
     /** @throws IllegalStateException if [id] is not connected, or leaves part-way. */
-    suspend fun sendTo(id: String, messageId: String, body: String) {
-        send(id, textEnvelope(messageId, body), Mode.Required)
+    suspend fun sendTo(id: String, messageId: String, body: String, conversationId: String? = null) {
+        send(id, textEnvelope(messageId, body, conversationId), Mode.Required)
     }
 
     /**
@@ -163,11 +163,12 @@ internal class PeripheralServerCore<C : Any>(
         send(id, profile, Mode.BestEffort)
     }
 
-    private fun textEnvelope(messageId: String, body: String) = Envelope.Text(
+    private fun textEnvelope(messageId: String, body: String, conversationId: String? = null) = Envelope.Text(
         senderId = preferences.localPeerId,
         messageId = messageId,
         sentAt = Clock.System.now().toEpochMilliseconds(),
         body = body,
+        conversationId = conversationId,
     )
 
     private enum class Mode {

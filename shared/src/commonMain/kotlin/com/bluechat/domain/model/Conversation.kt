@@ -38,6 +38,8 @@ data class Conversation(
     val isPinned: Boolean,
     val isMuted: Boolean,
     val isArchived: Boolean,
+    /** M2. A topic's [title] is its own name; the contact it is with is still [peerTransportId]'s. */
+    val kind: ConversationKind = if (isGroup) ConversationKind.Group else ConversationKind.Direct,
 ) {
     val hasUnread: Boolean get() = unreadCount > 0
 

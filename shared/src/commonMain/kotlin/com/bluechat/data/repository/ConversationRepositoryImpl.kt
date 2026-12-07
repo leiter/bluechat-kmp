@@ -4,6 +4,7 @@ import com.bluechat.data.db.ConversationDao
 import com.bluechat.data.db.ConversationSummaryRow
 import com.bluechat.domain.model.Contact
 import com.bluechat.domain.model.Conversation
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.repository.ConversationRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -44,11 +45,19 @@ class ConversationRepositoryImpl(
 }
 
 private fun ConversationSummaryRow.toDomain(): Conversation {
-    val isGroup = conversationId == Conversation.BROADCAST_ID
+    val kind = when {
+        conversationId == Conversation.BROADCAST_ID -> ConversationKind.Group
+        else -> kind?.let { name -> ConversationKind.entries.firstOrNull { it.name == name } }
+            ?: ConversationKind.Direct
+    }
+    val isGroup = kind == ConversationKind.Group
     return Conversation(
         conversationId = conversationId,
+        kind = kind,
         title = when {
-            isGroup -> Conversation.BROADCAST_TITLE
+            isGroup -> title ?: Conversation.BROADCAST_TITLE
+            // A topic is called by its own name; one without a name, after the person.
+            kind == ConversationKind.Topic && !title.isNullOrBlank() -> title
             // Reuses Contact's resolution rule rather than repeating it, so a local nickname
             // wins here exactly as it does everywhere else.
             contactId != null -> Contact(

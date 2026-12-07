@@ -482,7 +482,7 @@ class FakePeripheralServer : BlePeripheralServer {
 
     override fun startAdvertising() {}
     override fun stopAdvertising() {}
-    override suspend fun sendTo(deviceId: String, messageId: String, body: String) {}
+    override suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String?) {}
     override suspend fun sendToAll(messageId: String, body: String) = 0
 
     /** (transportId, messageId) of every read receipt sent. */

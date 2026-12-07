@@ -52,7 +52,7 @@ class ServerChatViewModelTest {
     )
 
     private fun inbound(uuid: String) = ChatMessage(
-        deviceId = peerId,
+        conversationId = peerId,
         message = "from client",
         isFromLocalUser = false,
         messageUuid = uuid,
@@ -91,7 +91,7 @@ class ServerChatViewModelTest {
         chat.addMessage(inbound("m1").copy(id = 1))
         chat.addMessage(inbound("m2").copy(id = 2))
         chat.addMessage(
-            ChatMessage(id = 3, deviceId = peerId, message = "mine", isFromLocalUser = true, messageUuid = "m3"),
+            ChatMessage(id = 3, conversationId = peerId, message = "mine", isFromLocalUser = true, messageUuid = "m3"),
         )
         val viewModel = createViewModel()
 

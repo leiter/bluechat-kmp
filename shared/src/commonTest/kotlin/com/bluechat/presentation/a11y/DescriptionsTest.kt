@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
 class DescriptionsTest {
 
     private fun message(text: String, mine: Boolean, status: DeliveryStatus = DeliveryStatus.Sent) =
-        ChatMessage(deviceId = "d", message = text, isFromLocalUser = mine, deliveryStatus = status)
+        ChatMessage(conversationId = "d", message = text, isFromLocalUser = mine, deliveryStatus = status)
 
     @Test
     fun ownMessageSaysWhoWhenWhatAndHowFarItGot() {

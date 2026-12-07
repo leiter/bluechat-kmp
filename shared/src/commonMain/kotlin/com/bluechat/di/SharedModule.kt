@@ -5,6 +5,7 @@ import com.bluechat.data.db.ChatDatabase
 import com.bluechat.data.db.createDatabase
 import com.bluechat.data.repository.ChatRepositoryImpl
 import com.bluechat.data.repository.ContactRepositoryImpl
+import com.bluechat.data.repository.ConversationDirectoryImpl
 import com.bluechat.data.repository.ConversationRepositoryImpl
 import com.bluechat.data.repository.MessageQueueRepositoryImpl
 import com.bluechat.data.repository.PeerDirectoryImpl
@@ -15,6 +16,7 @@ import com.bluechat.domain.presence.PresenceTracker
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.ChatRepository
 import com.bluechat.domain.repository.ContactRepository
+import com.bluechat.domain.repository.ConversationDirectory
 import com.bluechat.domain.repository.ConversationRepository
 import com.bluechat.domain.repository.MessageQueueRepository
 import com.bluechat.domain.repository.PeerDirectory
@@ -45,6 +47,7 @@ val sharedModule = module {
     singleOf(::ConversationRepositoryImpl) bind ConversationRepository::class
     singleOf(::MessageQueueRepositoryImpl) bind MessageQueueRepository::class
     singleOf(::PeerDirectoryImpl) bind PeerDirectory::class
+    singleOf(::ConversationDirectoryImpl) bind ConversationDirectory::class
     single { KableCentralController(get()) } bind BleController::class
     // Spelled out: singleOf would also try to inject the test-only `scope` parameter.
     single {
@@ -56,6 +59,7 @@ val sharedModule = module {
             messageNotifier = get(),
             conversationRepository = get(),
             conversationVisibility = get(),
+            conversationDirectory = get(),
         )
     } bind MessageIntake::class
     singleOf(::ConversationVisibility)

@@ -12,8 +12,8 @@ class ChatRepositoryImpl(
     private val dao: ChatMessageDao,
 ) : ChatRepository {
 
-    override fun getMessagesForDevice(deviceId: String): Flow<List<ChatMessage>> {
-        return dao.getMessagesForDevice(deviceId).map { entities ->
+    override fun getMessagesForConversation(conversationId: String): Flow<List<ChatMessage>> {
+        return dao.getMessagesForConversation(conversationId).map { entities ->
             entities.map { it.toDomain() }
         }
     }
@@ -34,37 +34,39 @@ class ChatRepositoryImpl(
         return dao.getMessageByUuid(messageUuid)?.toDomain()
     }
 
-    override suspend fun getUnreadMessages(deviceId: String): List<ChatMessage> {
-        return dao.getUnreadMessagesForDevice(deviceId).map { it.toDomain() }
+    override suspend fun getUnreadMessages(conversationId: String): List<ChatMessage> {
+        return dao.getUnreadMessagesForConversation(conversationId).map { it.toDomain() }
     }
 
     override suspend fun markMessageAsRead(id: Long, readAt: Long) {
         dao.markMessageAsRead(id, readAt)
     }
 
-    override suspend fun deleteMessagesForDevice(deviceId: String) {
-        dao.deleteMessagesForDevice(deviceId)
+    override suspend fun deleteMessagesForConversation(conversationId: String) {
+        dao.deleteMessagesForConversation(conversationId)
     }
 }
 
 private fun ChatMessageEntity.toDomain() = ChatMessage(
     id = id,
-    deviceId = deviceId,
+    conversationId = conversationId,
     message = message,
     isFromLocalUser = isFromLocalUser,
     timestamp = timestamp,
     deliveryStatus = try { DeliveryStatus.valueOf(deliveryStatus) } catch (_: Exception) { DeliveryStatus.Sent },
     messageUuid = messageUuid,
     readAt = readAt,
+    senderId = senderId,
 )
 
 private fun ChatMessage.toEntity() = ChatMessageEntity(
     id = id,
-    deviceId = deviceId,
+    conversationId = conversationId,
     message = message,
     isFromLocalUser = isFromLocalUser,
     timestamp = timestamp,
     deliveryStatus = deliveryStatus.name,
     messageUuid = messageUuid,
     readAt = readAt,
+    senderId = senderId,
 )

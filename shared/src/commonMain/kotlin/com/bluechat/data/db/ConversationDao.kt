@@ -1,6 +1,8 @@
 package com.bluechat.data.db
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
@@ -28,15 +30,15 @@ interface ConversationDao {
     @Query(
         """
         SELECT
-            m.deviceId AS conversationId,
+            m.conversationId AS conversationId,
             MAX(m.timestamp) AS lastMessageAt,
             (
                 SELECT message FROM chat_messages
-                WHERE deviceId = m.deviceId ORDER BY timestamp DESC, id DESC LIMIT 1
+                WHERE conversationId = m.conversationId ORDER BY timestamp DESC, id DESC LIMIT 1
             ) AS preview,
             (
                 SELECT isFromLocalUser FROM chat_messages
-                WHERE deviceId = m.deviceId ORDER BY timestamp DESC, id DESC LIMIT 1
+                WHERE conversationId = m.conversationId ORDER BY timestamp DESC, id DESC LIMIT 1
             ) AS previewIsFromLocalUser,
             SUM(CASE WHEN m.isFromLocalUser = 0 AND m.readAt IS NULL THEN 1 ELSE 0 END) AS unreadCount,
             c.contactId AS contactId,
@@ -47,11 +49,22 @@ interface ConversationDao {
             c.isBlocked AS isBlocked,
             COALESCE(v.isPinned, 0) AS isPinned,
             COALESCE(v.isMuted, 0) AS isMuted,
-            COALESCE(v.isArchived, 0) AS isArchived
+            COALESCE(v.isArchived, 0) AS isArchived,
+            v.kind AS kind,
+            v.title AS title
         FROM chat_messages m
-        LEFT JOIN contacts c ON c.contactId = m.deviceId
-        LEFT JOIN conversations v ON v.conversationId = m.deviceId
-        GROUP BY m.deviceId
+        LEFT JOIN conversations v ON v.conversationId = m.conversationId
+        -- A direct chat's id is the contact's id. A topic's contact is its one other member
+        -- (M2), looked up in a subquery so a member list can never multiply the rows summed
+        -- above. A group has no single contact.
+        LEFT JOIN contacts c ON c.contactId = CASE
+            WHEN v.kind = 'Topic' THEN (
+                SELECT contactId FROM conversation_members
+                WHERE conversationId = m.conversationId LIMIT 1
+            )
+            ELSE m.conversationId
+        END
+        GROUP BY m.conversationId
         ORDER BY isPinned DESC, lastMessageAt DESC
         """
     )
@@ -70,7 +83,7 @@ interface ConversationDao {
     @Query(
         """
         UPDATE chat_messages SET readAt = :readAt
-        WHERE deviceId = :conversationId AND isFromLocalUser = 0 AND readAt IS NULL
+        WHERE conversationId = :conversationId AND isFromLocalUser = 0 AND readAt IS NULL
         """
     )
     suspend fun markConversationRead(conversationId: String, readAt: Long)
@@ -111,11 +124,32 @@ interface ConversationDao {
     @Query("DELETE FROM conversations WHERE conversationId = :conversationId")
     suspend fun deleteFlags(conversationId: String)
 
-    @Query("DELETE FROM chat_messages WHERE deviceId = :conversationId")
+    @Query("DELETE FROM chat_messages WHERE conversationId = :conversationId")
     suspend fun deleteMessages(conversationId: String)
 
-    @Query("DELETE FROM pending_messages WHERE deviceId = :conversationId")
+    @Query("DELETE FROM pending_messages WHERE conversationId = :conversationId")
     suspend fun deletePending(conversationId: String)
+
+    @Query("DELETE FROM conversation_members WHERE conversationId = :conversationId")
+    suspend fun deleteMembers(conversationId: String)
+
+    // --- M2: topics and groups ------------------------------------------------------------
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConversation(conversation: ConversationEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMembers(members: List<ConversationMemberEntity>)
+
+    @Query("SELECT contactId FROM conversation_members WHERE conversationId = :conversationId")
+    suspend fun membersOf(conversationId: String): List<String>
+
+    /** A topic or group with its members, both or neither. Keeps an existing one as it is. */
+    @Transaction
+    suspend fun create(conversation: ConversationEntity, members: List<String>) {
+        if (insertConversation(conversation) == -1L) return
+        insertMembers(members.map { ConversationMemberEntity(conversation.conversationId, it) })
+    }
 
     /**
      * Removes a conversation completely: its messages, anything still queued to send, and its
@@ -132,6 +166,7 @@ interface ConversationDao {
     suspend fun deleteConversation(conversationId: String) {
         deleteMessages(conversationId)
         deletePending(conversationId)
+        deleteMembers(conversationId)
         deleteFlags(conversationId)
     }
 }

@@ -12,19 +12,19 @@ class MessageQueueRepositoryImpl(
     private val dao: PendingMessageDao,
 ) : MessageQueueRepository {
 
-    override fun getPendingMessages(deviceId: String): Flow<List<PendingMessage>> {
-        return dao.getPendingMessagesForDevice(deviceId).map { entities ->
+    override fun getPendingMessages(conversationId: String): Flow<List<PendingMessage>> {
+        return dao.getPendingMessagesForConversation(conversationId).map { entities ->
             entities.map { it.toDomain() }
         }
     }
 
-    override fun getPendingCount(deviceId: String): Flow<Int> {
-        return dao.getPendingCountForDevice(deviceId)
+    override fun getPendingCount(conversationId: String): Flow<Int> {
+        return dao.getPendingCountForConversation(conversationId)
     }
 
-    override suspend fun queueMessage(deviceId: String, message: String): Long {
+    override suspend fun queueMessage(conversationId: String, message: String): Long {
         val entity = PendingMessageEntity(
-            deviceId = deviceId,
+            conversationId = conversationId,
             message = message,
             createdAt = Clock.System.now().toEpochMilliseconds(),
         )
@@ -39,18 +39,18 @@ class MessageQueueRepositoryImpl(
         dao.incrementRetryCount(id)
     }
 
-    override suspend fun getMessagesToSend(deviceId: String): List<PendingMessage> {
-        return dao.getPendingMessagesForDeviceOnce(deviceId).map { it.toDomain() }
+    override suspend fun getMessagesToSend(conversationId: String): List<PendingMessage> {
+        return dao.getPendingMessagesForConversationOnce(conversationId).map { it.toDomain() }
     }
 
-    override suspend fun clearQueue(deviceId: String) {
-        dao.deleteAllForDevice(deviceId)
+    override suspend fun clearQueue(conversationId: String) {
+        dao.deleteAllForConversation(conversationId)
     }
 }
 
 private fun PendingMessageEntity.toDomain() = PendingMessage(
     id = id,
-    deviceId = deviceId,
+    conversationId = conversationId,
     message = message,
     createdAt = createdAt,
     retryCount = retryCount,

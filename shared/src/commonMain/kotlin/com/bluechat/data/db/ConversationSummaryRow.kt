@@ -22,4 +22,8 @@ data class ConversationSummaryRow(
     val isPinned: Boolean,
     val isMuted: Boolean,
     val isArchived: Boolean,
+    /** M2: a `ConversationKind` name; `null` when the conversation has no row (direct, no flags). */
+    val kind: String? = null,
+    /** M2: a topic's or group's own name. */
+    val title: String? = null,
 )

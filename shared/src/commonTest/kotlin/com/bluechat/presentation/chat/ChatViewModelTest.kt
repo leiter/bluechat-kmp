@@ -86,7 +86,7 @@ class ChatViewModelTest {
     fun `repository stores and retrieves messages correctly`() = runTest {
         val testMessage = ChatMessage(
             id = 0,
-            deviceId = testDeviceId,
+            conversationId = testDeviceId,
             message = "Hello",
             isFromLocalUser = true,
             timestamp = 1000L,
@@ -96,7 +96,7 @@ class ChatViewModelTest {
         val insertedId = fakeChatRepository.insertMessage(testMessage)
         assertEquals(1L, insertedId)
 
-        fakeChatRepository.getMessagesForDevice(testDeviceId).test {
+        fakeChatRepository.getMessagesForConversation(testDeviceId).test {
             val messages = awaitItem()
             assertEquals(1, messages.size)
             assertEquals("Hello", messages.first().message)
@@ -108,7 +108,7 @@ class ChatViewModelTest {
     fun `repository updates message status correctly`() = runTest {
         val testMessage = ChatMessage(
             id = 0,
-            deviceId = testDeviceId,
+            conversationId = testDeviceId,
             message = "Test",
             isFromLocalUser = true,
             timestamp = 1000L,
@@ -271,7 +271,7 @@ class ChatViewModelTest {
     fun `repository deletes messages for device`() = runTest {
         val testMessage = ChatMessage(
             id = 0,
-            deviceId = testDeviceId,
+            conversationId = testDeviceId,
             message = "To be deleted",
             isFromLocalUser = true,
             timestamp = 1000L,
@@ -279,9 +279,9 @@ class ChatViewModelTest {
         )
 
         fakeChatRepository.insertMessage(testMessage)
-        fakeChatRepository.deleteMessagesForDevice(testDeviceId)
+        fakeChatRepository.deleteMessagesForConversation(testDeviceId)
 
-        fakeChatRepository.getMessagesForDevice(testDeviceId).test {
+        fakeChatRepository.getMessagesForConversation(testDeviceId).test {
             val messages = awaitItem()
             assertTrue(messages.isEmpty())
             cancelAndIgnoreRemainingEvents()
@@ -366,7 +366,7 @@ class FakeBleController : BleController {
 
     override fun enableAutoReconnect(enabled: Boolean) { autoReconnectCalls += enabled }
 
-    override suspend fun send(messageId: String, body: String) {
+    override suspend fun send(messageId: String, body: String, conversationId: String?) {
         if (shouldFailSend) throw Exception("Send failed")
         sentMessages.add(body)
     }
@@ -388,7 +388,7 @@ class FakeChatRepository : ChatRepository {
     val statusUpdates = mutableListOf<Pair<Long, DeliveryStatus>>()
     private var nextId = 1L
 
-    override fun getMessagesForDevice(deviceId: String): Flow<List<ChatMessage>> = _messages
+    override fun getMessagesForConversation(conversationId: String): Flow<List<ChatMessage>> = _messages
 
     override suspend fun insertMessage(message: ChatMessage): Long {
         val id = nextId++
@@ -407,15 +407,15 @@ class FakeChatRepository : ChatRepository {
     override suspend fun getMessageByUuid(messageUuid: String): ChatMessage? = null
 
     // Same rule as the DAO: inbound and not yet read.
-    override suspend fun getUnreadMessages(deviceId: String): List<ChatMessage> =
-        _messages.value.filter { it.deviceId == deviceId && !it.isFromLocalUser && it.readAt == null }
+    override suspend fun getUnreadMessages(conversationId: String): List<ChatMessage> =
+        _messages.value.filter { it.conversationId == conversationId && !it.isFromLocalUser && it.readAt == null }
 
     override suspend fun markMessageAsRead(id: Long, readAt: Long) {
         _messages.value = _messages.value.map { if (it.id == id) it.copy(readAt = readAt) else it }
     }
 
-    override suspend fun deleteMessagesForDevice(deviceId: String) {
-        _messages.value = _messages.value.filterNot { it.deviceId == deviceId }
+    override suspend fun deleteMessagesForConversation(conversationId: String) {
+        _messages.value = _messages.value.filterNot { it.conversationId == conversationId }
     }
 
     fun addMessage(message: ChatMessage) {
@@ -444,11 +444,11 @@ class FakePeerDirectory(
 
 class FakeMessageQueue : MessageQueueRepository {
     private val queued = MutableStateFlow<List<PendingMessage>>(emptyList())
-    override fun getPendingMessages(deviceId: String): Flow<List<PendingMessage>> = queued
-    override fun getPendingCount(deviceId: String): Flow<Int> = queued.map { it.size }
-    override suspend fun queueMessage(deviceId: String, message: String): Long = 0L
+    override fun getPendingMessages(conversationId: String): Flow<List<PendingMessage>> = queued
+    override fun getPendingCount(conversationId: String): Flow<Int> = queued.map { it.size }
+    override suspend fun queueMessage(conversationId: String, message: String): Long = 0L
     override suspend fun removeMessage(id: Long) = Unit
     override suspend fun incrementRetryCount(id: Long) = Unit
-    override suspend fun getMessagesToSend(deviceId: String): List<PendingMessage> = emptyList()
-    override suspend fun clearQueue(deviceId: String) = Unit
+    override suspend fun getMessagesToSend(conversationId: String): List<PendingMessage> = emptyList()
+    override suspend fun clearQueue(conversationId: String) = Unit
 }

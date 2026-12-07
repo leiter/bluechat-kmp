@@ -156,8 +156,8 @@ class SimulatedPeripheralServer(
 
     override suspend fun sendToAll(messageId: String, body: String) = core.sendToAll(messageId, body)
 
-    override suspend fun sendTo(transportId: String, messageId: String, body: String) =
-        core.sendTo(transportId, messageId, body)
+    override suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String?) =
+        core.sendTo(transportId, messageId, body, conversationId)
 
     override suspend fun sendReadReceipt(transportId: String, messageId: String) =
         core.sendReadReceipt(transportId, messageId)
@@ -252,7 +252,7 @@ class SimulatedCentral(
         scope.launch { disconnect() }
     }
 
-    override suspend fun send(messageId: String, body: String) {
+    override suspend fun send(messageId: String, body: String, conversationId: String?) {
         val server = connection.value ?: error("Not connected")
         writeEnvelope(
             server,
@@ -261,6 +261,7 @@ class SimulatedCentral(
                 messageId = messageId,
                 sentAt = Clock.System.now().toEpochMilliseconds(),
                 body = body,
+                conversationId = conversationId,
             ),
         )
     }

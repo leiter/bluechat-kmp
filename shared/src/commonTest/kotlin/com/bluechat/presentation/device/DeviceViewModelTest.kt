@@ -416,7 +416,7 @@ class FakeBleController : BleController {
     }
 
     override fun enableAutoReconnect(enabled: Boolean) {}
-    override suspend fun send(messageId: String, body: String) {}
+    override suspend fun send(messageId: String, body: String, conversationId: String?) {}
     override suspend fun sendReadReceipt(messageId: String) {}
     override suspend fun sendTypingIndicator(isTyping: Boolean) {}
     override fun release() {}

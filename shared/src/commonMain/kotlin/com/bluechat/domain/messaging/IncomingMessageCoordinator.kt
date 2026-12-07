@@ -1,5 +1,8 @@
 package com.bluechat.domain.messaging
 
+import com.bluechat.data.ble.bleLog
+import com.bluechat.domain.repository.ConversationDirectory
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.DeliveryStatus
 import com.bluechat.domain.model.PeerMessage
@@ -50,6 +53,7 @@ class IncomingMessageCoordinator(
     private val messageNotifier: MessageNotifier,
     private val conversationRepository: ConversationRepository,
     private val conversationVisibility: ConversationVisibility,
+    private val conversationDirectory: ConversationDirectory,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : MessageIntake {
     private var started = false
@@ -148,7 +152,8 @@ class IncomingMessageCoordinator(
                 // still updated above, which is what lets B3 show "last tried to reach you".
                 if (sender?.isBlocked == true) return
 
-                store(message.peerId, message.body, message.messageId)
+                val conversationId = conversationFor(message) ?: return
+                store(conversationId, message.body, message.messageId, senderId = message.peerId)
 
                 // Mirror into the group thread so Server Mode's Group Chat shows the
                 // conversation, not just our own outgoing broadcasts.
@@ -158,10 +163,13 @@ class IncomingMessageCoordinator(
                 // had no Group Chat screen to show it, but it was always a duplicate row, and
                 // once the chat list became the home screen it surfaced as a phantom "Group
                 // Chat" conversation on a device that has no group.
-                if (role == Role.SERVER) {
-                    store(BROADCAST_DEVICE_ID, message.body, message.messageId)
+                //
+                // Direct messages only (M2): a topic is a conversation of its own, not part of
+                // the group.
+                if (role == Role.SERVER && message.conversationId == null) {
+                    store(BROADCAST_DEVICE_ID, message.body, message.messageId, senderId = message.peerId)
                 }
-                notify(message.peerId, sender?.displayName ?: "Unknown", message.body)
+                notify(conversationId, sender?.displayName ?: "Unknown", message.body)
             }
         }
     }
@@ -178,10 +186,32 @@ class IncomingMessageCoordinator(
         )
     }
 
-    private suspend fun store(conversationId: String, text: String, messageId: String) {
+    /**
+     * Where [message] belongs (M2), or `null` to drop it.
+     *
+     * No conversation id: the direct chat with the sender, keyed on its peer id, as every
+     * build before M2 sends. An id we have never seen: a topic the sender just opened with
+     * us, recorded with the sender as its owner and only other member. A known topic: only
+     * from one of its members -- an id is not a key, and anyone else naming it is not let in.
+     * Groups by id arrive with M4; until then anything addressed to one is dropped.
+     */
+    private suspend fun conversationFor(message: PeerMessage.Text): String? {
+        val id = message.conversationId ?: return message.peerId
+        val info = conversationDirectory.find(id)
+        if (info == null) {
+            conversationDirectory.rememberTopic(id, message.peerId)
+            return id
+        }
+        if (info.kind == ConversationKind.Topic && message.peerId in info.members) return id
+        bleLog("Intake", "dropped a message for ${info.kind} $id from a non-member")
+        return null
+    }
+
+    private suspend fun store(conversationId: String, text: String, messageId: String, senderId: String) {
         chatRepository.insertMessage(
             ChatMessage(
-                deviceId = conversationId,
+                conversationId = conversationId,
+                senderId = senderId,
                 message = text,
                 isFromLocalUser = false,
                 timestamp = Clock.System.now().toEpochMilliseconds(),

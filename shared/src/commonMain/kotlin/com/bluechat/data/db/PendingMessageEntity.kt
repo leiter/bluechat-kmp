@@ -7,7 +7,7 @@ import androidx.room.PrimaryKey
 data class PendingMessageEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
-    val deviceId: String,
+    val conversationId: String,
     val message: String,
     val createdAt: Long,
     val retryCount: Int = 0,

@@ -660,7 +660,7 @@ class KableCentralController internal constructor(
         }
     }
 
-    override suspend fun send(messageId: String, body: String) {
+    override suspend fun send(messageId: String, body: String, conversationId: String?) {
         val link = _connection.value ?: error("Not connected")
         writeEnvelope(
             link,
@@ -669,6 +669,7 @@ class KableCentralController internal constructor(
                 messageId = messageId,
                 sentAt = Clock.System.now().toEpochMilliseconds(),
                 body = body,
+                conversationId = conversationId,
             ),
         )
     }

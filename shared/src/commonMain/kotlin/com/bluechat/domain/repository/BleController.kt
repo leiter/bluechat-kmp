@@ -53,8 +53,12 @@ interface BleController {
 
     fun enableAutoReconnect(enabled: Boolean)
 
-    /** Sends a chat message. [messageId] is carried on the wire so the peer can de-duplicate. */
-    suspend fun send(messageId: String, body: String)
+    /**
+     * Sends a chat message. [messageId] is carried on the wire so the peer can de-duplicate.
+     * [conversationId] names a topic or group (M2); `null`, the direct chat, is what every
+     * build understands. Only send one to a peer whose contact `supports("conversations")`.
+     */
+    suspend fun send(messageId: String, body: String, conversationId: String? = null)
 
     /** Tells the peer we have read their message [messageId]. */
     suspend fun sendReadReceipt(messageId: String)

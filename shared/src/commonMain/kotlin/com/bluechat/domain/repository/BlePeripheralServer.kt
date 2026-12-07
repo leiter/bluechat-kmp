@@ -35,7 +35,7 @@ interface BlePeripheralServer {
      *   the message Failed. It used to return quietly, and the message showed as Sent although
      *   nothing went out. (Read receipts, by contrast, stay best effort.)
      */
-    suspend fun sendTo(transportId: String, messageId: String, body: String)
+    suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String? = null)
 
     /**
      * Tells one client we have read its message [messageId] (C3). Best effort: does nothing

@@ -26,14 +26,18 @@ import androidx.room.RoomDatabaseConstructor
         PendingMessageEntity::class,
         ContactEntity::class,
         ConversationEntity::class,
+        ConversationMemberEntity::class,
     ],
     // 7: B1. `peers` grew into `contacts` and `favorite_devices` was dropped into it.
     // 8: C1. `conversations`, holding only per-conversation flags.
     // 9: #19. `contacts.lastReachedAsServer`, so the chat list knows which role can reach a
     //    peer without guessing from who is connected at the time.
     // 10: M1. `contacts.protocolVersion` and `contacts.capabilities`, what a peer can receive.
+    // 11: M2. `chat_messages` and `pending_messages` keyed on `conversationId` (was `deviceId`),
+    //     `chat_messages.senderId`, `conversations.kind/title/ownerId/createdAt`, and
+    //     `conversation_members`, for topics.
     // No migrations -- see the schema policy above.
-    version = 10,
+    version = 11,
 )
 @ConstructedBy(ChatDatabaseConstructor::class)
 abstract class ChatDatabase : RoomDatabase() {

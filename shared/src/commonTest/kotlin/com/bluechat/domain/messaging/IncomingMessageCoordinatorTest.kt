@@ -1,5 +1,6 @@
 package com.bluechat.domain.messaging
 
+import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.model.Contact
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.PeerMessage
@@ -35,6 +36,7 @@ class IncomingMessageCoordinatorTest {
     private val peers = FakePeerDirectory()
     private val notifier = RecordingNotifier()
     private val visibility = ConversationVisibility()
+    private val directory = InMemoryConversationDirectory()
 
     private fun TestScope.startCoordinator() =
         IncomingMessageCoordinator(
@@ -45,6 +47,7 @@ class IncomingMessageCoordinatorTest {
             messageNotifier = notifier,
             conversationRepository = conversations,
             conversationVisibility = visibility,
+            conversationDirectory = directory,
             scope = backgroundScope,
         ).start()
 
@@ -65,7 +68,7 @@ class IncomingMessageCoordinatorTest {
             client.emitIncomingMessage(text("alice", "hello"))
 
             assertEquals(listOf(Shown("alice", "Alice", "hello")), notifier.shown)
-            assertEquals(listOf("alice"), chatRepository.insertedMessages.map { it.deviceId })
+            assertEquals(listOf("alice"), chatRepository.insertedMessages.map { it.conversationId })
         }
 
     @Test
@@ -173,7 +176,7 @@ class IncomingMessageCoordinatorTest {
 
             assertEquals(
                 listOf("alice", IncomingMessageCoordinator.BROADCAST_DEVICE_ID),
-                chatRepository.insertedMessages.map { it.deviceId },
+                chatRepository.insertedMessages.map { it.conversationId },
             )
             assertEquals(listOf("alice"), notifier.shown.map { it.conversationId })
         }
@@ -205,6 +208,7 @@ class IncomingMessageCoordinatorTest {
                 messageNotifier = notifier,
                 conversationRepository = conversations,
                 conversationVisibility = visibility,
+                conversationDirectory = directory,
                 scope = backgroundScope,
             ).also { coordinator ->
                 coordinator.start()
@@ -218,7 +222,7 @@ class IncomingMessageCoordinatorTest {
 
             assertEquals(
                 listOf("kept", "also kept"),
-                chatRepository.insertedMessages.filter { it.deviceId != IncomingMessageCoordinator.BROADCAST_DEVICE_ID }.map { it.message },
+                chatRepository.insertedMessages.filter { it.conversationId != IncomingMessageCoordinator.BROADCAST_DEVICE_ID }.map { it.message },
             )
         }
 

@@ -42,7 +42,7 @@ class ServerChatViewModel(
 
     val state = combine(
         _uiState,
-        conversationKey.flatMapLatest(chatRepository::getMessagesForDevice),
+        conversationKey.flatMapLatest(chatRepository::getMessagesForConversation),
         peerDirectory.observeDisplayName(transportId),
         server.connectedClients,
     ) { ui, messages, peerName, clients ->
@@ -67,7 +67,7 @@ class ServerChatViewModel(
         viewModelScope.launch {
             val messageId = Uuid.random().toString()
             val message = ChatMessage(
-                deviceId = conversationKey.first(),
+                conversationId = conversationKey.first(),
                 message = text,
                 isFromLocalUser = true,
                 timestamp = Clock.System.now().toEpochMilliseconds(),
@@ -102,7 +102,7 @@ class ServerChatViewModel(
             viewModelScope.launch {
                 conversationVisibility.track(conversationKey, this)
                 conversationKey
-                    .flatMapLatest(chatRepository::getMessagesForDevice)
+                    .flatMapLatest(chatRepository::getMessagesForConversation)
                     .onEach { acknowledgeUnread() }
                     .launchIn(this)
             }

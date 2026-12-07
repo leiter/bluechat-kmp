@@ -45,6 +45,7 @@ class SimulatedDevice(
     val contactRepository = ContactRepositoryImpl(contactDao)
     val queueRepository = MessageQueueRepositoryImpl(pendingDao)
     val conversations = InMemoryConversationFlags()
+    val conversationDirectory = InMemoryConversationDirectory()
 
     val notifier = RecordingMessageNotifier()
     val visibility = ConversationVisibility()
@@ -69,6 +70,7 @@ class SimulatedDevice(
             messageNotifier = notifier,
             conversationRepository = conversations,
             conversationVisibility = visibility,
+            conversationDirectory = conversationDirectory,
             scope = scope,
         ).start()
     }
@@ -96,5 +98,5 @@ class SimulatedDevice(
 
     /** Everything stored for one conversation, oldest first. */
     fun messagesIn(conversationId: String) =
-        chatDao.all.filter { it.deviceId == conversationId }.sortedBy { it.timestamp }
+        chatDao.all.filter { it.conversationId == conversationId }.sortedBy { it.timestamp }
 }

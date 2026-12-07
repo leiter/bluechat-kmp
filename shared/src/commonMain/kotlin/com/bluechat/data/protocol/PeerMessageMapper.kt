@@ -11,6 +11,7 @@ internal fun Envelope.toPeerMessage(transportId: String): PeerMessage = when (th
         messageId = messageId,
         sentAt = sentAt,
         body = body,
+        conversationId = conversationId,
     )
 
     is Envelope.Profile -> PeerMessage.Profile(

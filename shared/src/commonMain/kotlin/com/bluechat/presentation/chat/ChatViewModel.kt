@@ -57,7 +57,7 @@ class ChatViewModel(
     /** Starts as the transport address and switches to the peer id once it is announced. */
     private val conversationKey = peerDirectory.observeConversationKey(transportId)
 
-    private val messages = conversationKey.flatMapLatest(chatRepository::getMessagesForDevice)
+    private val messages = conversationKey.flatMapLatest(chatRepository::getMessagesForConversation)
 
     val state = combine(
         combine(
@@ -123,7 +123,7 @@ class ChatViewModel(
             val connected = bleController.connectionState.value == ConnectionState.Connected
 
             val message = ChatMessage(
-                deviceId = conversationId,
+                conversationId = conversationId,
                 message = text,
                 isFromLocalUser = true,
                 timestamp = Clock.System.now().toEpochMilliseconds(),

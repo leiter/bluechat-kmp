@@ -20,6 +20,8 @@ sealed interface PeerMessage {
         val messageId: String,
         val sentAt: Long,
         val body: String,
+        /** M2: the topic or group it belongs to; `null` for the direct chat with the sender. */
+        val conversationId: String? = null,
     ) : PeerMessage
 
     /** Identity announcement, sent by both sides as soon as a connection comes up. */

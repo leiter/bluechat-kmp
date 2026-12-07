@@ -29,10 +29,10 @@ class ChatRepositoryImplTest {
     }
 
     @Test
-    fun `getMessagesForDevice returns flow of domain messages`() = runTest {
+    fun `getMessagesForConversation returns flow of domain messages`() = runTest {
         val entity = ChatMessageEntity(
             id = 1,
-            deviceId = testDeviceId,
+            conversationId = testDeviceId,
             message = "Hello",
             isFromLocalUser = true,
             timestamp = 1000L,
@@ -40,7 +40,7 @@ class ChatRepositoryImplTest {
         )
         fakeDao.addMessage(entity)
 
-        repository.getMessagesForDevice(testDeviceId).test {
+        repository.getMessagesForConversation(testDeviceId).test {
             val messages = awaitItem()
             assertEquals(1, messages.size)
             assertEquals("Hello", messages.first().message)
@@ -53,7 +53,7 @@ class ChatRepositoryImplTest {
     fun `insertMessage converts domain to entity and inserts`() = runTest {
         val message = ChatMessage(
             id = 0,
-            deviceId = testDeviceId,
+            conversationId = testDeviceId,
             message = "Test message",
             isFromLocalUser = true,
             timestamp = 2000L,
@@ -77,18 +77,18 @@ class ChatRepositoryImplTest {
     }
 
     @Test
-    fun `deleteMessagesForDevice calls dao delete`() = runTest {
-        repository.deleteMessagesForDevice(testDeviceId)
+    fun `deleteMessagesForConversation calls dao delete`() = runTest {
+        repository.deleteMessagesForConversation(testDeviceId)
 
         assertEquals(1, fakeDao.deletedDeviceIds.size)
         assertEquals(testDeviceId, fakeDao.deletedDeviceIds.first())
     }
 
     @Test
-    fun `getMessagesForDevice handles invalid delivery status gracefully`() = runTest {
+    fun `getMessagesForConversation handles invalid delivery status gracefully`() = runTest {
         val entity = ChatMessageEntity(
             id = 1,
-            deviceId = testDeviceId,
+            conversationId = testDeviceId,
             message = "Hello",
             isFromLocalUser = true,
             timestamp = 1000L,
@@ -96,7 +96,7 @@ class ChatRepositoryImplTest {
         )
         fakeDao.addMessage(entity)
 
-        repository.getMessagesForDevice(testDeviceId).test {
+        repository.getMessagesForConversation(testDeviceId).test {
             val messages = awaitItem()
             assertEquals(1, messages.size)
             assertEquals(DeliveryStatus.Sent, messages.first().deliveryStatus) // Falls back to Sent
@@ -105,10 +105,10 @@ class ChatRepositoryImplTest {
     }
 
     @Test
-    fun `messages are filtered by deviceId`() = runTest {
+    fun `messages are filtered by conversation`() = runTest {
         fakeDao.addMessage(ChatMessageEntity(
             id = 1,
-            deviceId = testDeviceId,
+            conversationId = testDeviceId,
             message = "Message 1",
             isFromLocalUser = true,
             timestamp = 1000L,
@@ -116,14 +116,14 @@ class ChatRepositoryImplTest {
         ))
         fakeDao.addMessage(ChatMessageEntity(
             id = 2,
-            deviceId = "other-device",
+            conversationId = "other-device",
             message = "Message 2",
             isFromLocalUser = true,
             timestamp = 2000L,
             deliveryStatus = "Sent",
         ))
 
-        repository.getMessagesForDevice(testDeviceId).test {
+        repository.getMessagesForConversation(testDeviceId).test {
             val messages = awaitItem()
             assertEquals(1, messages.size)
             assertEquals("Message 1", messages.first().message)
@@ -133,7 +133,7 @@ class ChatRepositoryImplTest {
 
     @Test
     fun `empty repository returns empty list`() = runTest {
-        repository.getMessagesForDevice(testDeviceId).test {
+        repository.getMessagesForConversation(testDeviceId).test {
             val messages = awaitItem()
             assertTrue(messages.isEmpty())
             cancelAndIgnoreRemainingEvents()
@@ -150,8 +150,8 @@ class FakeChatMessageDao : ChatMessageDao {
     val deletedDeviceIds = mutableListOf<String>()
     private var nextId = 1L
 
-    override fun getMessagesForDevice(deviceId: String): Flow<List<ChatMessageEntity>> {
-        return MutableStateFlow(_messages.value.filter { it.deviceId == deviceId })
+    override fun getMessagesForConversation(conversationId: String): Flow<List<ChatMessageEntity>> {
+        return MutableStateFlow(_messages.value.filter { it.conversationId == conversationId })
     }
 
     override suspend fun insert(message: ChatMessageEntity): Long {
@@ -174,17 +174,17 @@ class FakeChatMessageDao : ChatMessageDao {
         return _messages.value.find { it.messageUuid == messageUuid }
     }
 
-    override suspend fun getUnreadMessagesForDevice(deviceId: String): List<ChatMessageEntity> {
-        return _messages.value.filter { it.deviceId == deviceId && !it.isFromLocalUser && it.readAt == null }
+    override suspend fun getUnreadMessagesForConversation(conversationId: String): List<ChatMessageEntity> {
+        return _messages.value.filter { it.conversationId == conversationId && !it.isFromLocalUser && it.readAt == null }
     }
 
     override suspend fun markMessageAsRead(id: Long, readAt: Long) {
         // No-op for tests
     }
 
-    override suspend fun deleteMessagesForDevice(deviceId: String) {
-        deletedDeviceIds.add(deviceId)
-        _messages.value = _messages.value.filterNot { it.deviceId == deviceId }
+    override suspend fun deleteMessagesForConversation(conversationId: String) {
+        deletedDeviceIds.add(conversationId)
+        _messages.value = _messages.value.filterNot { it.conversationId == conversationId }
     }
 
     fun addMessage(entity: ChatMessageEntity) {
