@@ -211,12 +211,20 @@ All traffic goes over one GATT characteristic. In both directions a payload is:
 
    | Type (`@SerialName`) | Fields | Purpose |
    |---|---|---|
+   | `hello` | `senderId`, `nonce` | M3: first on every link. Claims an identity (the public key) and carries 16 random bytes (base64url) for the other side to sign. Builds before M3 drop it unread |
    | `text` | `senderId`, `messageId`, `sentAt`, `body` | chat message |
-   | `profile` | `senderId`, `displayName`, `protocol`, `capabilities` | identity exchange, sent by both sides on connect. `protocol` and `capabilities` (M1) say what the sender's build can receive; absent from builds before M1, read as version 1 with none |
+   | `profile` | `senderId`, `displayName`, `protocol`, `capabilities`, `signature` | identity exchange, sent by both sides on connect. `protocol` and `capabilities` (M1) say what the sender's build can receive; absent from builds before M1, read as version 1 with none. `signature` (M3): Ed25519 over the handshake transcript with the *receiver's* nonce; left out when answering a pre-M3 build |
    | `read` | `senderId`, `messageId` | read receipt |
    | `typing` | `senderId`, `isTyping` | typing indicator, never persisted |
 
-   `senderId` is the stable per-install peer id. `PeerDirectory` maps transport addresses to it.
+   `senderId` is the stable per-install peer id: since M3 the install's Ed25519 public key,
+   base64url (43 characters); a UUID for a build before M3. `PeerDirectory` maps transport
+   addresses to it.
+
+   **Handshake (M3):** each side sends `hello`, then answers the other's with a signed
+   `profile`. `LinkGate`, one per link, admits nothing before that and afterwards only
+   envelopes in the link's peer's name. A pre-M3 build sends an unsigned profile with a UUID
+   id; it is let in as unverified until F0. Details: `design-identity-conversations.md` §5.5.
 
    **Compatibility rule (M1):** an older build drops an envelope type it does not know and
    ignores a field it does not know, both silently. So nothing newer than version 1 is sent to
@@ -262,7 +270,8 @@ and the app never renames the adapter (defect #7, B4).
 
 ## Database
 
-Room KMP with the bundled SQLite driver, **schema version 11**:
+Room KMP with the bundled SQLite driver, **schema version 12** (12 changed no table: it wiped
+contacts keyed on pre-M3 UUIDs):
 
 | Table | Holds |
 |---|---|
@@ -290,7 +299,7 @@ deliberate pre-release shortcut with a release gate (F0 in the roadmap). The v1 
 
 | Component | Library | Version | Notes |
 |---|---|---|---|
-| Kotlin | kotlin-multiplatform | 2.2.21 | matches kable dbb7599 |
+| Kotlin | kotlin-multiplatform | 2.3.21 | since M3, for cryptography-kotlin; kable builds with its own 2.2.21 |
 | AGP | android-application/library | 8.12.2 | |
 | Gradle | wrapper | 9.2.1 | matches kable dbb7599 |
 | Compose MP | org.jetbrains.compose | 1.10.1 | `compose.xxx` accessors (deprecated but needed) |
@@ -299,7 +308,8 @@ deliberate pre-release shortcut with a release gate (F0 in the roadmap). The v1 
 | DI | Koin | 4.1.0 | koin-compose-viewmodel |
 | ViewModel | lifecycle-viewmodel-compose | 2.9.6 | JetBrains KMP |
 | Navigation | navigation-compose | 2.9.2 | JetBrains KMP, string routes |
-| Persistence | Room KMP | 2.7.1 | KSP 2.2.21-2.0.4 |
+| Persistence | Room KMP | 2.7.1 | KSP 2.3.15 |
+| Crypto | cryptography-kotlin | 0.6.0 | M3: Ed25519, SHA-256. BouncyCastle provider on Android, CryptoKit on iOS |
 | SQLite | sqlite-bundled | 2.5.0 | |
 | Coroutines | kotlinx-coroutines | 1.10.2 | |
 | Tests | kotlin-test, coroutines-test, Turbine 1.2.0 | | `commonTest` |

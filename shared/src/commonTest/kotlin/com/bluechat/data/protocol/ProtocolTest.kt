@@ -1,5 +1,8 @@
 package com.bluechat.data.protocol
 
+import kotlin.test.assertFalse
+import com.bluechat.data.identity.LinkGate
+import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.PeerProtocol
 import kotlin.test.Test
@@ -199,9 +202,31 @@ class ProtocolCodecTest {
 
     @Test
     fun `our profile announces this build's protocol and capabilities`() {
-        val sent = Envelope.Profile.announce(senderId = "peer-b", displayName = "Bob")
+        val sent = LinkGate(KeyPairIdentity.generate()).profile(displayName = "Bob")
         val received = assertIs<Envelope.Profile>(codec().decode("peer-b", codec().encode(sent, maxFrameSize = 100), now = 0))
-        assertEquals(PeerProtocol.LOCAL, received.toPeerMessage("addr").protocolOf())
+        assertEquals(PeerProtocol.LOCAL, received.toPeerMessage("addr")!!.protocolOf())
+    }
+
+    @Test
+    fun `a hello round trips, and never reaches the app`() {
+        val sent = LinkGate(KeyPairIdentity.generate()).hello()
+        val received = assertIs<Envelope.Hello>(codec().decode("peer-b", codec().encode(sent, maxFrameSize = 20), now = 0))
+        assertEquals(sent, received)
+        assertNull(received.toPeerMessage("addr"))
+    }
+
+    @Test
+    fun `an unsigned profile is byte for byte what a build before M3 sends`() {
+        val frame = codec().encode(Envelope.Profile(senderId = "a", displayName = "Old"), maxFrameSize = 500).single()
+        val json = frame.copyOfRange(Frame.HEADER_SIZE, frame.size).decodeToString()
+        assertFalse("signature" in json, json)
+    }
+
+    @Test
+    fun `a signed profile from a newer build still reads in an older one`() {
+        // What an M2 build makes of it: the unknown `signature` is ignored, the rest is a profile.
+        val signed = """{"t":"profile","senderId":"k","displayName":"New","protocol":1,"capabilities":[],"signature":"c2ln"}"""
+        assertEquals("c2ln", assertIs<Envelope.Profile>(decodeSingle("peer-a", signed)).signature)
     }
 
     @Test
@@ -210,7 +235,7 @@ class ProtocolCodecTest {
         val old = """{"t":"profile","senderId":"peer-a","displayName":"Old"}"""
         val received = assertIs<Envelope.Profile>(decodeSingle("peer-a", old))
         assertEquals("Old", received.displayName)
-        assertEquals(PeerProtocol.LEGACY, received.toPeerMessage("addr").protocolOf())
+        assertEquals(PeerProtocol.LEGACY, received.toPeerMessage("addr")!!.protocolOf())
     }
 
     @Test
@@ -220,7 +245,7 @@ class ProtocolCodecTest {
         val received = assertIs<Envelope.Profile>(decodeSingle("peer-a", newer))
         assertEquals(
             PeerProtocol(2, setOf("conversations", "interaction.vote")),
-            received.toPeerMessage("addr").protocolOf(),
+            received.toPeerMessage("addr")!!.protocolOf(),
         )
     }
 

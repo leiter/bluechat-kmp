@@ -7,6 +7,7 @@ import com.bluechat.domain.model.ConnectionState
 import com.bluechat.testing.ShownNotification
 import com.bluechat.data.ble.simulated.SimulatedAir
 import com.bluechat.testing.SimulatedDevice
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -124,6 +125,32 @@ class TwoPhoneConversationTest {
         assertEquals(PeerProtocol.LOCAL, bobOnAlice.protocol)
         val aliceOnBob = assertNotNull(p.bob.peerDirectory.contactFor(p.alice.peerId))
         assertEquals(PeerProtocol.LOCAL, aliceOnBob.protocol)
+    }
+
+    @Test
+    fun `both sides verify each other and see the same fingerprints (M3)`() = runTest {
+        val p = phones()
+        connect(p)
+
+        val bobOnAlice = assertNotNull(p.alice.contactRepository.observeAll().first().singleOrNull())
+        val aliceOnBob = assertNotNull(p.bob.contactRepository.observeAll().first().singleOrNull())
+        assertTrue(bobOnAlice.isVerified && aliceOnBob.isVerified)
+        // What "Compare keys" shows: each phone's "their key" is the other's "your key".
+        assertEquals(p.bob.identity.fingerprint, bobOnAlice.fingerprint)
+        assertEquals(p.alice.identity.fingerprint, aliceOnBob.fingerprint)
+    }
+
+    @Test
+    fun `the first message right after connecting is not lost to the handshake (M3)`() = runTest {
+        val p = phones()
+        // Not `connect(p)`: no time for the handshake before the message is written.
+        p.alice.client.connect(p.bob.address)
+        p.alice.clientChat(p.bob.address).sendMessage("straight away")
+        advanceUntilIdle()
+
+        assertEquals("straight away", p.bob.messagesIn(p.alice.peerId).single().message)
+        // Filed under Bob's address: the chat was opened by address, before his id was known.
+        assertEquals("Sent", p.alice.chatDao.all.single().deliveryStatus)
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.bluechat.data.ble
 
+import com.bluechat.data.identity.KeyPairIdentity
+import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
 import com.bluechat.domain.model.PeerMessage
@@ -55,6 +57,10 @@ class PeripheralServerCoreTest {
             val codec = ProtocolCodec(nextMessageId = { 0 })
             return sent.filter { it.first == id }.mapNotNull { codec.decode(id, it.second, 0L) }
         }
+
+        /** What [id] received after its handshake: messages, not Hello and profile. */
+        fun messagesFor(id: String): List<Envelope> =
+            decodedFor(id).filter { it !is Envelope.Hello && it !is Envelope.Profile }
     }
 
     private class Setup(
@@ -71,7 +77,8 @@ class PeripheralServerCoreTest {
             val transport = RecordingTransport()
             val errors = mutableListOf<String>()
             val core = PeripheralServerCore(
-                preferences = InMemoryAppPreferences(localPeerId = "peer-server", displayName = "Server"),
+                preferences = InMemoryAppPreferences(displayName = "Server"),
+                identity = serverIdentity,
                 transport = transport,
                 confined = StandardTestDispatcher(testScheduler),
                 scope = scope,
@@ -86,32 +93,58 @@ class PeripheralServerCoreTest {
         }
     }
 
+    private val serverIdentity = KeyPairIdentity.generate()
+
     private var clientMessageIds = 0
     private val clientCodec = ProtocolCodec(nextMessageId = { clientMessageIds++ })
 
-    private fun clientFrames(body: String, senderId: String = "peer-alice") = clientCodec.encode(
-        Envelope.Text(senderId = senderId, messageId = "m-$body", sentAt = 0L, body = body),
-        maxFrameSize = 20,
-    )
+    /** A client app: its own key, and one gate per link, as `KableCentralController` has. */
+    private inner class TestClient(val handle: Handle) {
+        val identity = KeyPairIdentity.generate()
+        var gate = LinkGate(identity)
+        val id get() = handle.id
+
+        fun frames(envelope: Envelope) = clientCodec.encode(envelope, maxFrameSize = 20)
+
+        fun textFrames(body: String) =
+            frames(Envelope.Text(senderId = identity.peerId, messageId = "m-$body", sentAt = 0L, body = body))
+
+        fun write(s: Setup, envelope: Envelope) = frames(envelope).forEach { s.core.frameReceived(id, handle, it) }
+
+        /**
+         * Connects, subscribes and completes the handshake as a client app would, then forgets
+         * what the handshake sent, so tests see only their own traffic.
+         */
+        suspend fun TestScope.join(s: Setup, name: String = handle.id.replaceFirstChar(Char::uppercase)) {
+            gate = LinkGate(identity)
+            s.core.clientConnected(id, handle)
+            write(s, gate.hello())
+            s.core.clientSubscribed(id, handle)
+            advanceUntilIdle()
+            s.transport.decodedFor(id).forEach { gate.admit(it) }
+            write(s, gate.profile(name))
+            advanceUntilIdle()
+            assertTrue(gate.verified, "the server's profile did not verify")
+            s.transport.sent.removeAll { it.first == id }
+        }
+    }
 
     private val alice = Handle("alice")
     private val bob = Handle("bob")
+    private val aliceApp = TestClient(alice)
+    private val bobApp = TestClient(bob)
 
     // --- Client list ---------------------------------------------------------------------------
 
     @Test
     fun `a client is listed under the name its profile announces, not the transport name`() = runCore { s ->
         s.core.clientConnected("alice", alice, name = "Pixel")
-        s.core.frameReceived("bob", bob, clientFrames("hi").first())
+        s.core.frameReceived("bob", bob, bobApp.textFrames("hi").first())
         advanceUntilIdle()
         assertEquals(listOf("Pixel", null), s.core.connectedClients.value.map { it.name })
 
-        listOf("alice" to "Alice", "bob" to "Bob").forEach { (id, name) ->
-            val profile = Envelope.Profile(senderId = "peer-$id", displayName = name)
-            val handle = if (id == "alice") alice else bob
-            clientCodec.encode(profile, maxFrameSize = 20).forEach { s.core.frameReceived(id, handle, it) }
-        }
-        advanceUntilIdle()
+        with(aliceApp) { join(s, "Alice") }
+        with(bobApp) { join(s, "Bob") }
 
         assertEquals(listOf("Alice", "Bob"), s.core.connectedClients.value.map { it.name })
         assertEquals(2, s.received.filterIsInstance<PeerMessage.Profile>().size, "profiles still reach the app")
@@ -121,7 +154,7 @@ class PeripheralServerCoreTest {
     fun `clients appear once however they are first seen, and leave`() = runCore { s ->
         s.core.clientConnected("alice", alice, name = "Pixel")
         s.core.clientSubscribed("alice", alice)
-        s.core.frameReceived("bob", bob, clientFrames("hi").first())
+        s.core.frameReceived("bob", bob, bobApp.textFrames("hi").first())
         advanceUntilIdle()
         assertEquals(listOf("alice", "bob"), s.core.connectedClients.value.map { it.identifier })
         assertEquals("Pixel", s.core.connectedClients.value.first().name)
@@ -135,41 +168,152 @@ class PeripheralServerCoreTest {
         assertTrue(s.core.connectedClients.value.isEmpty())
     }
 
+    // --- Handshake (M3) ------------------------------------------------------------------------
+
     @Test
-    fun `subscribing announces our profile to that client only`() = runCore { s ->
+    fun `subscribing sends our Hello to that client only`() = runCore { s ->
         s.core.clientConnected("bob", bob)
         s.core.clientSubscribed("alice", alice)
         advanceUntilIdle()
 
-        val profile = assertIs<Envelope.Profile>(s.transport.decodedFor("alice").single())
-        assertEquals("peer-server", profile.senderId)
-        assertEquals("Server", profile.displayName)
+        val hello = assertIs<Envelope.Hello>(s.transport.decodedFor("alice").single())
+        assertEquals(serverIdentity.peerId, hello.senderId)
         assertTrue(s.transport.decodedFor("bob").isEmpty())
+    }
+
+    @Test
+    fun `a client that completes the handshake reaches the app under its key`() = runCore { s ->
+        with(aliceApp) { join(s, "Alice") }
+
+        val profile = assertIs<PeerMessage.Profile>(s.received.single())
+        assertEquals(aliceApp.identity.peerId, profile.peerId)
+        assertEquals("Alice", profile.displayName)
+    }
+
+    @Test
+    fun `a client that asks before it subscribed gets our Hello first, then our profile`() = runCore { s ->
+        s.core.clientConnected("alice", alice)
+        aliceApp.write(s, aliceApp.gate.hello())
+        advanceUntilIdle()
+        assertTrue(s.transport.decodedFor("alice").isEmpty(), "nothing can reach a client before it subscribes")
+
+        s.core.clientSubscribed("alice", alice)
+        advanceUntilIdle()
+
+        val sent = s.transport.decodedFor("alice")
+        assertIs<Envelope.Hello>(sent[0])
+        assertIs<Envelope.Profile>(sent[1])
+        sent.forEach { aliceApp.gate.admit(it) }
+        assertTrue(aliceApp.gate.verified)
+    }
+
+    @Test
+    fun `a client that reconnects before we noticed it leave gets a fresh handshake`() = runCore { s ->
+        with(aliceApp) { join(s) }
+        s.received.clear()
+
+        // No clientGone: the new link arrives under the same id while the old one is still listed.
+        with(aliceApp) { join(s) }
+        aliceApp.textFrames("on the new link").forEach { s.core.frameReceived("alice", alice, it) }
+        advanceUntilIdle()
+
+        assertEquals(listOf("on the new link"), s.received.filterIsInstance<PeerMessage.Text>().map { it.body })
+        s.core.sendTo("alice", "m-1", "and back")
+        assertEquals("and back", assertIs<Envelope.Text>(s.transport.messagesFor("alice").single()).body)
+    }
+
+    @Test
+    fun `messages before the handshake are refused`() = runCore { s ->
+        s.core.clientConnected("alice", alice)
+        s.core.clientSubscribed("alice", alice)
+        aliceApp.textFrames("too early").forEach { s.core.frameReceived("alice", alice, it) }
+        advanceUntilIdle()
+
+        assertTrue(s.received.isEmpty())
+    }
+
+    @Test
+    fun `a message naming someone else than the link's peer is refused`() = runCore { s ->
+        with(aliceApp) { join(s) }
+        s.received.clear()
+
+        aliceApp.write(s, Envelope.Text(senderId = bobApp.identity.peerId, messageId = "x", sentAt = 0L, body = "I am Bob"))
+        aliceApp.write(s, Envelope.Text(senderId = aliceApp.identity.peerId, messageId = "y", sentAt = 0L, body = "I am Alice"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("I am Alice"), s.received.filterIsInstance<PeerMessage.Text>().map { it.body })
+    }
+
+    @Test
+    fun `an unsigned profile claiming a key is refused`() = runCore { s ->
+        s.core.clientConnected("mallory", alice)
+        s.core.clientSubscribed("mallory", alice)
+        clientCodec.encode(Envelope.Profile(senderId = bobApp.identity.peerId, displayName = "Bob"), 20)
+            .forEach { s.core.frameReceived("mallory", alice, it) }
+        advanceUntilIdle()
+
+        assertTrue(s.received.isEmpty())
+        assertEquals(listOf(null), s.core.connectedClients.value.map { it.name })
+    }
+
+    @Test
+    fun `a build before M3 is let in unverified, and gets our unsigned profile`() = runCore { s ->
+        val oldId = "6f1c2d3e-0000-4000-8000-000000000001"
+        val old = Handle("old")
+        s.core.clientConnected("old", old)
+        s.core.clientSubscribed("old", old)
+        clientCodec.encode(Envelope.Profile(senderId = oldId, displayName = "Old phone"), 20)
+            .forEach { s.core.frameReceived("old", old, it) }
+        clientCodec.encode(Envelope.Text(senderId = oldId, messageId = "m", sentAt = 0L, body = "hi from 2026"), 20)
+            .forEach { s.core.frameReceived("old", old, it) }
+        advanceUntilIdle()
+
+        assertEquals(oldId, assertIs<PeerMessage.Profile>(s.received[0]).peerId)
+        assertEquals("hi from 2026", assertIs<PeerMessage.Text>(s.received[1]).body)
+        val ours = s.transport.decodedFor("old").filterIsInstance<Envelope.Profile>().single()
+        assertEquals(serverIdentity.peerId, ours.senderId)
+        assertEquals(null, ours.signature, "an old build sent no nonce to sign")
+
+        s.core.sendTo("old", "m-1", "it can still be answered")
+        assertEquals("it can still be answered", assertIs<Envelope.Text>(s.transport.messagesFor("old").single()).body)
+    }
+
+    @Test
+    fun `sending to a client that never finishes its handshake fails`() = runCore { s ->
+        s.core.clientConnected("alice", alice)
+        s.core.clientSubscribed("alice", alice)
+        advanceUntilIdle()
+
+        assertFailsWith<IllegalStateException> { s.core.sendTo("alice", "m-1", "hello?") }
+        assertTrue(s.transport.messagesFor("alice").isEmpty())
     }
 
     // --- Receiving -----------------------------------------------------------------------------
 
     @Test
     fun `frames from a client are reassembled into one message`() = runCore { s ->
-        val frames = clientFrames("a message long enough for several frames")
+        with(aliceApp) { join(s) }
+        val frames = aliceApp.textFrames("a message long enough for several frames")
         assertTrue(frames.size > 1)
 
         frames.forEach { s.core.frameReceived("alice", alice, it) }
         advanceUntilIdle()
 
-        val text = assertIs<PeerMessage.Text>(s.received.single())
+        val text = assertIs<PeerMessage.Text>(s.received.filterIsInstance<PeerMessage.Text>().single())
         assertEquals("a message long enough for several frames", text.body)
         assertEquals("alice", text.transportId)
     }
 
     @Test
     fun `half a message from a client that left is dropped, not glued to its next one`() = runCore { s ->
-        val first = clientFrames("interrupted by leaving the room")
+        with(aliceApp) { join(s) }
+        val first = aliceApp.textFrames("interrupted by leaving the room")
         s.core.frameReceived("alice", alice, first.first())
         s.core.clientGone("alice")
         advanceUntilIdle()
 
-        clientFrames("fresh start after coming back").forEach { s.core.frameReceived("alice", alice, it) }
+        with(aliceApp) { join(s) }
+        aliceApp.textFrames("fresh start after coming back").forEach { s.core.frameReceived("alice", alice, it) }
         // The rest of the interrupted message, arriving late, must not complete anything.
         first.drop(1).forEach { s.core.frameReceived("alice", alice, it) }
         advanceUntilIdle()
@@ -184,17 +328,17 @@ class PeripheralServerCoreTest {
 
     @Test
     fun `sendTo splits into frames that fit the client's size`() = runCore { s ->
-        s.core.clientConnected("alice", alice)
+        with(aliceApp) { join(s) }
         s.transport.frameSize = 23
-        advanceUntilIdle()
 
         s.core.sendTo("alice", "m-1", "a body that needs more than one frame")
 
         assertTrue(s.transport.sent.size > 1)
         assertTrue(s.transport.sent.all { it.second.size <= 23 })
-        val text = assertIs<Envelope.Text>(s.transport.decodedFor("alice").single())
+        val text = assertIs<Envelope.Text>(s.transport.messagesFor("alice").single())
         assertEquals("a body that needs more than one frame", text.body)
         assertEquals("m-1", text.messageId)
+        assertEquals(serverIdentity.peerId, text.senderId)
     }
 
     @Test
@@ -204,8 +348,7 @@ class PeripheralServerCoreTest {
 
     @Test
     fun `sendTo throws when the client leaves part-way, and sends nothing more`() = runCore { s ->
-        s.core.clientConnected("alice", alice)
-        advanceUntilIdle()
+        with(aliceApp) { join(s) }
         val gate = CompletableDeferred<Unit>()
         s.transport.gate = gate
 
@@ -222,8 +365,7 @@ class PeripheralServerCoreTest {
 
     @Test
     fun `two messages sent at once do not interleave their frames`() = runCore { s ->
-        s.core.clientConnected("alice", alice)
-        advanceUntilIdle()
+        with(aliceApp) { join(s) }
 
         launch { s.core.sendTo("alice", "m-1", "first message, several frames long") }
         launch { s.core.sendTo("alice", "m-2", "second message, also several frames") }
@@ -235,20 +377,19 @@ class PeripheralServerCoreTest {
         assertEquals(2, runs)
         assertEquals(
             listOf("first message, several frames long", "second message, also several frames"),
-            s.transport.decodedFor("alice").filterIsInstance<Envelope.Text>().map { it.body },
+            s.transport.messagesFor("alice").filterIsInstance<Envelope.Text>().map { it.body },
         )
     }
 
     @Test
     fun `sendToAll reaches every client and skips none`() = runCore { s ->
-        s.core.clientConnected("alice", alice)
-        s.core.clientConnected("bob", bob)
-        advanceUntilIdle()
+        with(aliceApp) { join(s) }
+        with(bobApp) { join(s) }
 
         assertEquals(2, s.core.sendToAll("m-1", "hello everyone"))
 
-        assertEquals("hello everyone", assertIs<Envelope.Text>(s.transport.decodedFor("alice").single()).body)
-        assertEquals("hello everyone", assertIs<Envelope.Text>(s.transport.decodedFor("bob").single()).body)
+        assertEquals("hello everyone", assertIs<Envelope.Text>(s.transport.messagesFor("alice").single()).body)
+        assertEquals("hello everyone", assertIs<Envelope.Text>(s.transport.messagesFor("bob").single()).body)
     }
 
     @Test
@@ -259,14 +400,13 @@ class PeripheralServerCoreTest {
 
     @Test
     fun `one client failing does not stop the broadcast for the others, and is reported`() = runCore { s ->
-        s.core.clientConnected("alice", alice)
-        s.core.clientConnected("bob", bob)
-        advanceUntilIdle()
+        with(aliceApp) { join(s) }
+        with(bobApp) { join(s) }
         s.transport.failFor = "alice"
 
         assertEquals(1, s.core.sendToAll("m-1", "hello"))
 
-        assertEquals("hello", assertIs<Envelope.Text>(s.transport.decodedFor("bob").single()).body)
+        assertEquals("hello", assertIs<Envelope.Text>(s.transport.messagesFor("bob").single()).body)
         assertTrue(s.errors.single().contains("alice"), "the failure was not reported: ${s.errors}")
     }
 
@@ -279,12 +419,11 @@ class PeripheralServerCoreTest {
 
     @Test
     fun `a failing best-effort send is reported, not thrown`() = runCore { s ->
-        s.core.clientConnected("alice", alice)
-        advanceUntilIdle()
+        with(aliceApp) { join(s) }
         s.transport.failWith = IllegalStateException("radio off")
 
         s.core.sendReadReceipt("alice", "m-1")
-        s.core.clientSubscribed("alice", alice) // the profile announcement fails the same way
+        s.core.clientSubscribed("bob", bob) // our Hello to it fails the same way
         advanceUntilIdle()
 
         assertEquals(2, s.errors.size)

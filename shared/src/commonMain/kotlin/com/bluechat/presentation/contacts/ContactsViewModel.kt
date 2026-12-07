@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.presence.PresenceTracker
 import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.ContactRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -16,9 +17,10 @@ class ContactsViewModel(
     private val contactRepository: ContactRepository,
     presenceTracker: PresenceTracker,
     private val bleController: BleController,
+    identity: LocalIdentity,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(ContactsUiState())
+    private val _state = MutableStateFlow(ContactsUiState(ownFingerprint = identity.fingerprint))
 
     val state = combine(
         _state,

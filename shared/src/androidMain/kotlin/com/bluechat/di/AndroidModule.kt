@@ -2,7 +2,9 @@ package com.bluechat.di
 
 import com.bluechat.data.ble.AndroidBlePeripheralServer
 import com.bluechat.data.db.getDatabaseBuilder
+import com.bluechat.data.identity.AndroidIdentityKeyStore
 import com.bluechat.data.preferences.AndroidAppPreferences
+import com.bluechat.domain.identity.IdentityKeyStore
 import com.bluechat.domain.notification.AndroidMessageNotifier
 import com.bluechat.domain.notification.MessageNotifier
 import com.bluechat.domain.repository.AppPreferences
@@ -15,5 +17,6 @@ val androidModule = module {
     single { getDatabaseBuilder(get()) }
     singleOf(::AndroidBlePeripheralServer) bind BlePeripheralServer::class
     singleOf(::AndroidAppPreferences) bind AppPreferences::class
+    singleOf(::AndroidIdentityKeyStore) bind IdentityKeyStore::class
     singleOf(::AndroidMessageNotifier) bind MessageNotifier::class
 }

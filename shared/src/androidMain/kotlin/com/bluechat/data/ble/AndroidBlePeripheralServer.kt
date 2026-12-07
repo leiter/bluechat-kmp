@@ -29,6 +29,7 @@ import android.util.Log
 import com.bluechat.domain.model.ConnectedClient
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.ServerState
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BlePeripheralServer
 import kotlinx.coroutines.CompletableDeferred
@@ -67,6 +68,7 @@ import java.util.concurrent.ConcurrentHashMap
 class AndroidBlePeripheralServer(
     private val context: Context,
     appPreferences: AppPreferences,
+    identity: LocalIdentity,
 ) : BlePeripheralServer {
 
     companion object {
@@ -240,6 +242,7 @@ class AndroidBlePeripheralServer(
 
     private val core = PeripheralServerCore(
         preferences = appPreferences,
+        identity = identity,
         transport = object : PeripheralServerCore.Transport<BluetoothDevice> {
             override fun maxFrameSize(client: BluetoothDevice): Int =
                 (clientMtu[client.address] ?: DEFAULT_ATT_MTU) - ATT_HEADER_SIZE

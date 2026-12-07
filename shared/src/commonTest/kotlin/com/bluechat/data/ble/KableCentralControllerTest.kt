@@ -1,5 +1,7 @@
 package com.bluechat.data.ble
 
+import com.bluechat.data.identity.KeyPairIdentity
+import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
 import com.bluechat.domain.model.ConnectionState
@@ -52,11 +54,16 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalApi::class)
 class KableCentralControllerTest {
 
-    /** Records what the controller did to it, in order, into [events]. */
+    /**
+     * Records what the controller did to it, in order, into [events]. It also plays the server
+     * app's side of the handshake (M3), as [serverIdentity]: its Hello when notifications are
+     * enabled, its signed profile once the controller's Hello arrives.
+     */
     @OptIn(ExperimentalApi::class)
     private class FakePeripheral(
         val name0: String,
         private val events: MutableList<String>,
+        serverIdentity: KeyPairIdentity,
     ) : Peripheral {
         override val scope: CoroutineScope = CoroutineScope(Job())
         private val _state = MutableStateFlow<State>(State.Disconnected())
@@ -73,7 +80,15 @@ class KableCentralControllerTest {
 
         var closed = false
         val written = mutableListOf<ByteArray>()
-        val inbound = MutableSharedFlow<ByteArray>()
+        val inbound = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
+
+        val gate = LinkGate(serverIdentity)
+
+        // Counting ids: the client's reassembler drops a message id it has just completed.
+        private var nextId = 0
+        private val codec = ProtocolCodec(nextMessageId = { nextId++ })
+
+        fun frames(envelope: Envelope) = codec.encode(envelope, maxFrameSize = 100)
 
         override suspend fun connect(): CoroutineScope {
             events += "$name0 connect"
@@ -103,10 +118,28 @@ class KableCentralControllerTest {
         override suspend fun write(characteristic: Characteristic, data: ByteArray, writeType: WriteType) {
             if (hangWrites) awaitCancellation()
             written += data
+            val envelope = codec.decode("client", data, 0L) ?: return
+            if (gate.admit(envelope).answerWithProfile) {
+                // As PeripheralServerCore: a client that asks before it subscribed is answered
+                // on subscribing. The controller writes its Hello before it subscribes.
+                if (subscribed) frames(gate.profile("Server")).forEach { inbound.tryEmit(it) } else owesProfile = true
+            }
         }
 
+        private var subscribed = false
+        private var owesProfile = false
+
         override fun observe(characteristic: Characteristic, onSubscription: suspend () -> Unit): Flow<ByteArray> =
-            inbound.onSubscription { onSubscription() }
+            inbound.onSubscription {
+                // The CCCD write: a real server answers it with its Hello.
+                subscribed = true
+                frames(gate.hello()).forEach { emit(it) }
+                if (owesProfile) {
+                    owesProfile = false
+                    frames(gate.profile("Server")).forEach { emit(it) }
+                }
+                onSubscription()
+            }
 
         override suspend fun read(characteristic: Characteristic): ByteArray = error("not used")
         override suspend fun read(descriptor: Descriptor): ByteArray = error("not used")
@@ -137,9 +170,12 @@ class KableCentralControllerTest {
             val events = mutableListOf<String>()
             val peripherals = mutableListOf<FakePeripheral>()
             val controller = KableCentralController(
-                appPreferences = InMemoryAppPreferences(localPeerId = "peer-me", displayName = "Me"),
+                appPreferences = InMemoryAppPreferences(displayName = "Me"),
+                identity = clientIdentity,
                 scope = scope,
-                peripheralFor = { _ -> FakePeripheral("p${peripherals.size + 1}", events).also { peripherals += it } },
+                peripheralFor = { _ ->
+                    FakePeripheral("p${peripherals.size + 1}", events, serverIdentity).also { peripherals += it }
+                },
                 rssiPollIntervalMillis = 0,
             )
             val received = mutableListOf<PeerMessage>()
@@ -151,11 +187,17 @@ class KableCentralControllerTest {
     }
 
     private val server = "AA:BB:CC:DD:EE:01"
+    private val serverIdentity = KeyPairIdentity.generate()
+    private val clientIdentity = KeyPairIdentity.generate()
 
-    private fun serverFrames(body: String) = ProtocolCodec(nextMessageId = { 0 }).encode(
-        Envelope.Text(senderId = "peer-server", messageId = "m-$body", sentAt = 0L, body = body),
-        maxFrameSize = 100,
-    )
+    /** Ids well clear of the fake's handshake frames, which count from 0. */
+    private var serverMessageIds = 1000
+
+    private fun serverFrames(body: String, senderId: String = serverIdentity.peerId) =
+        ProtocolCodec(nextMessageId = { serverMessageIds++ }).encode(
+            Envelope.Text(senderId = senderId, messageId = "m-$body", sentAt = 0L, body = body),
+            maxFrameSize = 100,
+        )
 
     /**
      * Defect #21: a scan that died because Bluetooth or Location was off left its message on
@@ -168,7 +210,8 @@ class KableCentralControllerTest {
         try {
             var locationOn = false
             val controller = KableCentralController(
-                appPreferences = InMemoryAppPreferences(localPeerId = "peer-me", displayName = "Me"),
+                appPreferences = InMemoryAppPreferences(displayName = "Me"),
+                identity = clientIdentity,
                 scope = scope,
                 peripheralFor = { null },
                 rssiPollIntervalMillis = 0,
@@ -332,6 +375,31 @@ class KableCentralControllerTest {
         assertEquals(1, s.peripherals.size, "a reconnect was started behind the user's back")
         assertEquals(ConnectionState.Disconnected, s.controller.connectionState.value)
         assertFailsWith<IllegalStateException> { s.controller.send("m1", "nobody there") }
+    }
+
+    @Test
+    fun `a connection completes the handshake both ways before anything is sent`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+
+        assertTrue(s.latest.gate.verified, "the server could not verify us")
+        val profile = s.received.filterIsInstance<PeerMessage.Profile>().single()
+        assertEquals(serverIdentity.peerId, profile.peerId)
+
+        s.controller.send("m1", "after the handshake")
+        assertEquals(listOf("after the handshake"), s.textsOn(s.latest))
+    }
+
+    @Test
+    fun `a message from the server naming someone else is refused`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+
+        serverFrames("I am someone else", senderId = KeyPairIdentity.generate().peerId).forEach { s.latest.inbound.emit(it) }
+        serverFrames("I am the server").forEach { s.latest.inbound.emit(it) }
+        advanceUntilIdle()
+
+        assertEquals(listOf("I am the server"), s.received.filterIsInstance<PeerMessage.Text>().map { it.body })
     }
 
     @Test

@@ -66,12 +66,13 @@ fun demoModule(): Module = module {
             scanRefreshMillis = 2_000,
         )
     }
-    single<BleController> { SimulatedCentral(get(), DemoAddresses.THIS_DEVICE, get(), scope) }
+    single<BleController> { SimulatedCentral(get(), DemoAddresses.THIS_DEVICE, get(), get(), scope) }
     single<BlePeripheralServer> {
         SimulatedPeripheralServer(
             air = get(),
             address = DemoAddresses.THIS_DEVICE,
             prefs = get(),
+            identity = get(),
             scope = scope,
             confined = Dispatchers.Main,
         )

@@ -4,9 +4,10 @@ BLE peer-to-peer chat app. Kotlin Multiplatform with Compose Multiplatform UI, f
 (primary) and iOS. Read `README.md` for setup. For status and decisions, `doc/roadmap.md`
 is the source of truth. `doc/plan.md` Part 1 is the architecture reference (routes, wire
 protocol, GATT, schema). Its Part 2 is history.
-`doc/design-identity-conversations.md` is the *proposed* next phase (identity keys, conversation
-ids, protocol versions, export, interactions). It is not implemented yet; do not describe it as
-existing.
+`doc/design-identity-conversations.md` is the identity/conversations phase. M1–M3 are
+implemented (protocol versions, conversation ids, identity keys; see each "As built" note).
+M4–M6 (topics and groups for real, export, interactions) are still proposals; do not describe
+them as existing.
 
 ## Build and verify
 
@@ -21,8 +22,11 @@ existing.
   system JDK is 17, so kable sits on plain `main` at that commit (checked 2026-11-19). On a
   machine without JDK 17, kable needs the extra local commit adding the foojay resolver — the
   README calls that branch `bluechat-pin`. Kable 0.43+ needs Gradle 9.5+ and Kotlin 2.3+
-  (0.44+ also AGP 9), so it does not build here. Do not bump kable without bumping this
+  (0.44+ also AGP 9), so it does not build here: since M3 this project is on Kotlin 2.3.21, but
+  Gradle is still too old. kable compiles with its own Kotlin 2.2.21. Do not bump kable without bumping this
   project's toolchain too, and do not move kable off `dbb7599`.
+- **Kotlin 2.3.21 / KSP 2.3.15** since M3: `cryptography-kotlin` 0.6.0 (Ed25519) is built
+  with 2.3, and a Kotlin/Native 2.2 compiler cannot read its klibs. Do not go back to 2.2.
 - If the build says "Cannot find a Java installation ... 17", there is no JDK 17 on the machine
   and kable lacks the foojay commit. Add it (see README) or install a JDK 17.
 - A full clean build (Android + tests + iOS compile) takes about 11 minutes on this machine,
@@ -51,6 +55,7 @@ existing.
 | Preferences | `SharedPreferences` (`bluechat_prefs`) | `NSUserDefaults` |
 | Database file | app database dir | `Library/Application Support/bluechat.db` |
 | Peer id in transport | MAC address | CoreBluetooth UUID |
+| Identity key (M3) | `AndroidIdentityKeyStore`: raw Ed25519 key, AES-GCM under a Keystore key | `IosIdentityKeyStore`: Keychain, after first unlock, this device only (survives an uninstall) |
 
 ## Architecture: what to know before changing things
 
@@ -60,6 +65,17 @@ existing.
 - **Identity:** conversations and contacts are keyed on a **stable per-install peer id**
   that is exchanged in an `Envelope.Profile`, never on the transport address. The address
   maps to the peer id through `PeerDirectory`. Do not key new persistence on MAC/UUID.
+  Since M3 the peer id **is the install's Ed25519 public key** (`LocalIdentity`, base64url,
+  43 characters); `AppPreferences` no longer holds an id.
+- **Every link runs a handshake, and `LinkGate` decides what passes** (M3, `data/identity/`).
+  Each side sends a `Hello` with a nonce and answers the other's with a profile signed over it.
+  One gate per link, in all three transports (server core per client, `KableCentralController`
+  per `Link`, the simulated client). Before the handshake nothing passes; after it, only
+  envelopes whose `senderId` is the link's peer. **Never trust an envelope's `senderId` on its
+  own**, and never let a message reach the app around the gate. A key-shaped id gets in only
+  with a valid signature; a pre-M3 build (UUID id) is let in unsigned as "Unverified" until F0
+  (D4), so `Contact.isVerified` simply follows from the id. Sends wait for the handshake
+  (`HANDSHAKE_TIMEOUT_MILLIS`, 5 s): the other side's gate drops anything earlier.
 - **Inbound messages:** `IncomingMessageCoordinator` is the **only** subscriber to both
   inbound flows (central and server). It persists every message once and raises
   notifications. ViewModels read from Room and must **never** collect `incomingMessages`
@@ -89,8 +105,8 @@ existing.
   `capabilities` (M1), stored on the contact. Check `Contact.supports(...)` before sending
   anything newer than version 1, and fall back otherwise. Add a capability to
   `PeerProtocol.CAPABILITIES` in the same change that teaches this build to receive it.
-- **Wire protocol** (`data/protocol/`): payload = JSON `Envelope` (`text`, `profile`, `read`,
-  `typing`), split into frames with a 10-byte header (`Frame.kt` documents the layout),
+- **Wire protocol** (`data/protocol/`): payload = JSON `Envelope` (`hello`, `text`, `profile`,
+  `read`, `typing`), split into frames with a 10-byte header (`Frame.kt` documents the layout),
   reassembled by `Reassembler`. Decode UTF-8 only after reassembly. Writes use
   `WriteType.WithResponse`, because the characteristic has no write-without-response.
 - **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,
@@ -186,6 +202,12 @@ banner through their `lastError` flows; screens get the coordinator's as `Messag
 - **Kotlin functions starting with `init` are renamed for Swift.** Kotlin/Native exports
   `initKoin()` as `doInitKoin()`, because Objective-C reserves the `init` prefix. Check the
   generated `ComposeApp.h` when Swift can't find a Kotlin symbol.
+- **A test fake that encodes with a constant message id loses messages.** The `Reassembler`
+  drops a message id it has just completed, so a fake's Hello, profile and text all at id 0
+  arrive as the Hello alone. Count the ids (`nextMessageId = { n++ }`).
+- **The client writes its Hello before it has subscribed to notifications.** A server, or a
+  fake one, must hold a profile it owes until the client subscribes, and send its own Hello
+  first (`PeripheralServerCore.clientSubscribed`).
 - **Endless ticker flows hang `advanceUntilIdle()`.** `PresenceTracker` re-evaluates every
   5 s. Tests construct it with `tickMillis = 0`, which evaluates once.
 - **Don't hard-code `JAVA_HOME` in the Xcode build phase.** It used to point at a Homebrew

@@ -1,6 +1,6 @@
 # Bluechat-KMP — Roadmap to a Standard Chat Application
 
-**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-04, `dev`
+**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-07, `m3-identity-keys`
 (`dev` was merged into `main` on 2026-11-18)
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
@@ -102,6 +102,24 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
 - **Tested:** unit tests (205), including an e2e topic between two simulated phones, and the
   iOS UI tests. Nothing in M2 changes what a phone sends for a direct chat.
 
+**M3 — CODE DONE (2026-12-07, branch `m3-identity-keys`, on top of M2, not merged).**
+- **Identity:** each install has an Ed25519 key pair, made on first launch; the peer id *is*
+  the public key (D2). The private key is in the Android Keystore (wrapped, AES-GCM) or the
+  iOS Keychain (this device only).
+- **Handshake:** on every link both sides send a `Hello` with a fresh nonce and answer with a
+  profile signed over the other's nonce (`LinkGate`, in the server core, the Kable client and
+  the simulator). Nothing else passes before it, and afterwards only messages in the peer's
+  own name: the envelope's `senderId` is no longer simply believed.
+- **Older builds (D4):** let in until F0 under their UUID id, shown as "Unverified". A key id
+  is only ever accepted with a valid signature.
+- **Screens:** Contacts → menu → "Compare keys" shows both fingerprints to compare side by side.
+- **Library (D6):** `cryptography-kotlin` 0.6.0. It needs Kotlin 2.3, so the project moved to
+  Kotlin 2.3.21 and KSP 2.3.15; kable keeps its own Kotlin 2.2.21.
+- Schema version 12 (no table changed; wipes contacts keyed on pre-M3 ids).
+- **Tested:** unit tests (237), with the two-phone e2e suite now running the real handshake, and the iOS UI tests in demo mode.
+  Not on a phone: whether the handshake's extra round trip slows a connect, and the
+  Keystore/Keychain stores themselves (no unit test reaches them).
+
 **Next: verify M1 on two phones**, mainly the advertised name in the picker. Check it in both
 directions, and after a rename while the server is advertising. Then M2. Decisions D1–D3 were
 made on 2026-12-04:
@@ -109,7 +127,8 @@ made on 2026-12-04:
 - **D2:** the peer id is the public key itself.
 - **D3:** the host holds group messages for offline members.
 
-See §10 of `design-identity-conversations.md`; D4–D7 are still open. **F2 on an iPhone/iPad** remains the first
+D4 (unverified old builds allowed until F0) and D6 (`cryptography-kotlin`) followed on
+2026-12-07. See §10 of `design-identity-conversations.md`; D5 and D7 are still open. **F2 on an iPhone/iPad** remains the first
 run of this code on Apple hardware and covers the iOS half of the batch. Carried forward: the
 central gives up after five reconnect attempts, so an outage longer than ~2 minutes still needs
 a manual reconnect once the server is back (#17).
@@ -673,3 +692,19 @@ id. It now checks `isKnownContact` and says the peer is not in contacts instead.
     scan response;
   - that an Android stack accepts a scan response filled to exactly 31 bytes. If it does
     not, the server retries without the name, so advertising still works.
+
+### M3 — `cryptography-kotlin`, and Kotlin 2.3 to get it (decided 2026-12-07, D6)
+
+- **Why this library:** it is the only multiplatform one with Ed25519 on both platforms that
+  also brings X25519, ChaCha20-Poly1305, HKDF and PBKDF2 for F1 and export (§6). On Android it
+  uses BouncyCastle, because the platform has Ed25519 only from API 33 (minSdk is 24); on iOS
+  CryptoKit, which Kotlin/Native cannot call directly.
+- **Why not the libsodium binding** (the design's front runner): its current release needs
+  Kotlin 2.4. Ed25519 arrived in `cryptography-kotlin` only with 0.6.0.
+- **The cost:** 0.6.0 is built with Kotlin 2.3.20, and a Kotlin/Native 2.2 compiler cannot read
+  its klibs, so the project moved from Kotlin 2.2.21 to 2.3.21 (KSP 2.3.15). Everything else
+  stayed: Compose Multiplatform 1.10.1, AGP 8.12.2, Gradle, Room. kable is a composite build
+  and compiles with its own Kotlin 2.2.21, at the same commit. The Android build also gains
+  BouncyCastle (`bcprov-jdk18on`), which R8 trims in release.
+- **No `signed` capability:** a build that sends a `Hello` signs; a peer is verified exactly
+  when its id is a key. See the design doc, §5.5.

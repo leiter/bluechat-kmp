@@ -1,7 +1,8 @@
 # Design: identity, conversations and protocol versions
 
-**Status:** proposal, 2026-12-03. Nothing here is implemented. Open questions are marked
-**Decide** and collected at the end.
+**Status:** proposal of 2026-12-03. **M1–M3 are implemented** (2026-12-04 to 2026-12-07; each
+has an "As built" note), M4–M6 are not. Open questions are marked **Decide** and collected at
+the end.
 
 **Why now:** three things the app wants next all rest on the same foundations:
 - moving to a new phone (identity and data portability);
@@ -243,9 +244,8 @@ B → A   Profile(displayName, sig = signB("bluechat-v2" ‖ nonceA ‖ pubKeyA 
   two real devices. Stopping that needs a key exchange whose result protects the messages:
   an ephemeral X25519 exchange signed with the identity key, then ChaCha20-Poly1305. That is
   F1. The handshake leaves room for it; adding `ephemeralKey` to `Hello` is the start.
-- A peer without the `signed` capability (today's builds) is shown as "unverified". **Decide:**
-  allow unverified peers while only test phones exist and refuse them from F0, or refuse them
-  at once. Recommendation: allow them until F0, with the label.
+- A peer on a build before M3 is shown as "unverified". **Decided (D4, 2026-12-07):** they are
+  let in until F0, with the label, and refused from F0.
 
 ### 5.3 Key storage and library
 
@@ -273,6 +273,42 @@ B → A   Profile(displayName, sig = signB("bluechat-v2" ‖ nonceA ‖ pubKeyA 
 - If someone you know shows up with a *different* key under the same name, they appear as a
   new contact. That is what should happen, so nothing needs designing for it beyond a hint
   ("You already have a contact named Anna").
+
+### 5.5 As built (M3, 2026-12-07)
+
+- **Library (D6).** `cryptography-kotlin` 0.6.0: the JDK provider backed by BouncyCastle on
+  Android (Ed25519 at API 24), CryptoKit on iOS. It covers X25519, ChaCha20-Poly1305, HKDF and
+  PBKDF2 too, which F1 and §6 need. The libsodium binding was the front runner, but its current
+  release needs Kotlin 2.4, and `cryptography-kotlin` is the first release with Ed25519 at all.
+  0.6.0 is built with Kotlin 2.3.20, whose klibs a 2.2 compiler cannot read, so the project went
+  to **Kotlin 2.3.21** (KSP 2.3.15). kable is a composite build and keeps its own Kotlin 2.2.21.
+- **The handshake is `LinkGate`** (`data/identity/`), one per link, in all three transports:
+  the server core (per client), `KableCentralController` (per `Link`) and the simulated client.
+  It is the flow of §5.2 without `protocol`/`capabilities` in `Hello`: those stay in `Profile`,
+  which the signature covers. The signed transcript is length-prefixed: a context string, the
+  verifier's nonce, the verifier's id, then the signer's id, name, protocol and capabilities.
+- **No `signed` capability.** A build that sends a `Hello` is a build that signs. A peer is
+  "verified" exactly when its id is a key, and the gate lets a key id in only through a
+  signature; a build before M3 has a UUID id, which can never look like a key. So the contact
+  needs no stored flag: `Contact.isVerified` follows from the id.
+- **The gate also binds every later message to the link's peer.** Before M3 the `senderId`
+  inside an envelope was believed as it stood. Now anything that is not the handshake is let
+  through only after it, and only under the peer's own id.
+- **Order on the wire.** The client writes its Hello before it has subscribed to notifications,
+  so a server that is asked for its profile too early holds it until the client subscribes,
+  and always sends its own Hello first. Sends wait up to 5 s for the handshake; a text that
+  cannot wait fails rather than being dropped unseen by the other side.
+- **Older builds.** They drop `hello` unread and send their unsigned profile as before. The gate
+  accepts it (UUID id only), answers with our unsigned profile once, and the contact shows as
+  "Unverified".
+- **Keys.** Android: `AndroidIdentityKeyStore`, the raw key under AES-GCM with a Keystore key.
+  A blob that cannot be opened (restored onto another phone) means a new identity. iOS:
+  `IosIdentityKeyStore`, a Keychain item, after-first-unlock, this device only. It survives an
+  uninstall, while the database does not.
+- **Fingerprint.** The first 10 bytes of SHA-256 of the key, five groups of four hex digits.
+  Contacts → a contact's menu → "Compare keys" shows theirs and ours. A contact named but not
+  verified reads "Unverified" in its row.
+- **Schema 12.** No table changed. The bump wipes every contact and chat keyed on a pre-M3 UUID.
 
 ---
 
@@ -361,7 +397,7 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 |---|---|---|---|
 | **M1** | Protocol versions | §3: `protocol` and `capabilities` in `Profile`, stored per contact, fallback rule, e2e "old build" case | Small, and every later step depends on it |
 | **M2** ✅ | Conversation ids, plumbing only | §4.2, §4.5, §4.6: schema, `conversationId` on the wire, topics received, stored and answered. **No new UI**; the app looks the same. *As built:* the group keeps `broadcast` and the chat ViewModels stay two (topics via `?topic=`); the `conversations` capability waits for M4 | The biggest refactor; it is easiest while behaviour does not change. The e2e tests prove it |
-| **M3** | Keys and handshake | §5: spike and library choice, key per install, the id is the public key, signed `Profile`, fingerprint on the contact screen | Changes every stored peer id. That is free under the wipe rule, and must happen before F0 |
+| **M3** ✅ | Keys and handshake | §5: spike and library choice, key per install, the id is the public key, signed `Profile`, fingerprint on the contact screen. *As built:* see §5.5 | Changes every stored peer id. That is free under the wipe rule, and must happen before F0 |
 | **M4** | Topics and groups for real | §4.3, §4.4: announce `conversations`, `ConversationUpdate`, topics created by either side, groups with real ids, relay through the host, signed relayed messages, several groups, the host holding messages for offline members (D3), UI to create topics and groups and manage members | Needs M2 (ids) and M3 (signatures for relayed messages) |
 | **M5** | Export and import | §6: Identity and Full bundles, passphrase, import at first launch | Needs M3 (there is a key to move) and M2 (the shape of the data is final) |
 | **M6** | Interactions | §7, with yes/no votes as the first kind; then estimation, then a game | Needs M1 (capabilities) and M2 (conversation ids); groups (M4) are where votes are most useful |
@@ -394,14 +430,15 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 
 ## 10. Decisions
 
-D1–D3 were decided on 2026-12-04 (marked **Decided** below). D4–D7 are still open.
+D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07 (marked **Decided** below). D5 and
+D7 are still open.
 
 | # | Question | Recommendation |
 |---|---|---|
 | D1 | Separate `topic` conversations with one person, or only groups (including a group of two)? | **Decided: topics are in**, either side can create one; UI in M4 |
 | D2 | Peer id = the public key, or a hash of it? | **Decided: the key itself** |
 | D3 | Group messages to members who are offline: host stores and forwards, or connected members only? | **Decided: the host holds them** and sends them on reconnect; in M4 |
-| D4 | Unverified peers (old builds): allowed with a label until F0, or refused now? | Allowed until F0 |
+| D4 | Unverified peers (old builds): allowed with a label until F0, or refused now? | **Decided: allowed until F0**, labelled "Unverified" |
 | D5 | Export bundles: Identity and Full, or Full only? | Both |
-| D6 | Crypto library | Decided by the M3 spike; libsodium binding is the front runner because it also covers F1 and §6 |
+| D6 | Crypto library | **Decided: `cryptography-kotlin` 0.6.0** (BouncyCastle provider on Android, CryptoKit on iOS). It needed Kotlin 2.3, so M3 moved the project to Kotlin 2.3.21. See §5.5 |
 | D7 | Hidden votes: held by the host, or commit-reveal? | Decide when designing estimation (M6) |

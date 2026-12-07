@@ -1,7 +1,7 @@
 [versions]
 agp = "8.12.2"
-kotlin = "2.2.21"
-ksp = "2.2.21-2.0.4"
+kotlin = "2.3.21"
+ksp = "2.3.15"
 compose-multiplatform = "1.10.1"
 coroutines = "1.10.2"
 serialization = "1.9.0"
@@ -14,6 +14,7 @@ activity-compose = "1.10.1"
 androidx-core = "1.17.0"
 android-compileSdk = "36"
 android-minSdk = "24"
+cryptography = "0.6.0"
 android-targetSdk = "35"
 
 [libraries]
@@ -50,6 +51,12 @@ androidx-core = { module = "androidx.core:core", version.ref = "androidx-core" }
 # Kable
 # No version: resolved by the composite build in settings.gradle.kts.
 kable-core = { module = "com.juul.kable:kable-core" }
+
+# Crypto (M3): Ed25519 identity keys. JDK provider backed by BouncyCastle on Android (the
+# platform has Ed25519 only from API 33), CryptoKit on iOS.
+cryptography-core = { module = "dev.whyoleg.cryptography:cryptography-core", version.ref = "cryptography" }
+cryptography-provider-jdk-bc = { module = "dev.whyoleg.cryptography:cryptography-provider-jdk-bc", version.ref = "cryptography" }
+cryptography-provider-cryptokit = { module = "dev.whyoleg.cryptography:cryptography-provider-cryptokit", version.ref = "cryptography" }
 
 # Testing
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }

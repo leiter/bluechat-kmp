@@ -3,6 +3,8 @@ package com.bluechat.data.ble.simulated
 import com.bluechat.data.ble.InboundConnection
 import com.bluechat.data.ble.PeripheralServerCore
 import com.bluechat.data.ble.inboundMessages
+import com.bluechat.data.ble.bleLog
+import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
 import com.bluechat.domain.model.BleDevice
@@ -10,9 +12,11 @@ import com.bluechat.domain.model.ConnectedClient
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.ServerState
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.BlePeripheralServer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
 /*
@@ -47,9 +52,11 @@ import kotlin.time.Clock
  *    frame by frame, as they do on a real radio.
  *
  * Behaviour copied from the real adapters, because the app depends on it:
- *  - the server announces its profile only once the client has subscribed to notifications
- *    (the CCCD write), which is when a real notification can first reach the client;
- *  - the client announces its profile right after connecting (KableCentralController.onConnected);
+ *  - the handshake (M3, `LinkGate`): the server sends its Hello only once the client has
+ *    subscribed to notifications (the CCCD write), which is when a real notification can first
+ *    reach the client; the client sends its Hello right after connecting
+ *    (KableCentralController.onConnected); each answers the other's Hello with a signed profile,
+ *    and sends nothing else before that;
  *  - `send` (client) and `sendTo` (server) throw when the peer is not connected, while
  *    receipts and typing silently do nothing.
  */
@@ -87,6 +94,7 @@ class SimulatedPeripheralServer(
     private val air: SimulatedAir,
     val address: String,
     prefs: AppPreferences,
+    identity: LocalIdentity,
     scope: CoroutineScope,
     confined: CoroutineDispatcher,
     val advertisedName: String? = null,
@@ -100,6 +108,7 @@ class SimulatedPeripheralServer(
 
     private val core = PeripheralServerCore(
         preferences = prefs,
+        identity = identity,
         transport = object : PeripheralServerCore.Transport<SimulatedCentral> {
             override fun maxFrameSize(client: SimulatedCentral) = air.frameSize
 
@@ -173,6 +182,7 @@ class SimulatedCentral(
     private val air: SimulatedAir,
     val address: String,
     private val prefs: AppPreferences,
+    private val identity: LocalIdentity,
     private val scope: CoroutineScope,
 ) : BleController {
 
@@ -196,16 +206,27 @@ class SimulatedCentral(
 
     private val connection = MutableStateFlow<SimulatedPeripheralServer?>(null)
 
+    /** The current link's handshake, as `KableCentralController.Link` carries one (M3). */
+    private class Handshake(identity: LocalIdentity) {
+        val gate = LinkGate(identity)
+        val helloSent = CompletableDeferred<Unit>()
+        val profileSent = CompletableDeferred<Unit>()
+    }
+
+    private var handshake: Handshake? = null
+
     /** Notifications from the connected server, as the radio would deliver them. */
     private val notifications = MutableSharedFlow<ByteArray>(extraBufferCapacity = 1024)
 
     override val incomingMessages: Flow<PeerMessage> = inboundMessages(
         connection = connection.map { server ->
             server?.let {
+                val link = handshake
                 InboundConnection(
                     transportId = it.address,
                     // Subscribing is the CCCD write: only now can the server reach us.
                     frames = notifications.onSubscription { it.onSubscribed(this@SimulatedCentral) },
+                    admit = { envelope -> link?.let { h -> admit(h, it, envelope) } },
                 )
             }
         },
@@ -222,6 +243,7 @@ class SimulatedCentral(
     internal fun onLinkLost() {
         val server = connection.value ?: return
         connection.value = null
+        handshake = null
         codec.forget(server.address)
         _connectedDeviceId.value = null
         _connectionState.value = ConnectionState.Disconnected
@@ -235,11 +257,35 @@ class SimulatedCentral(
         }
         _connectionState.value = ConnectionState.Connecting
         _connectedDeviceId.value = deviceId
+        val link = Handshake(identity)
+        handshake = link
         server.accept(this)
         connection.value = server
         _connectionState.value = ConnectionState.Connected
-        // As KableCentralController.onConnected: tell the peer who we are.
-        writeEnvelope(server, Envelope.Profile.announce(senderId = prefs.localPeerId, displayName = prefs.displayName.first()))
+        // As KableCentralController.onConnected: the handshake starts with our Hello.
+        writeEnvelope(server, link.gate.hello())
+        link.helloSent.complete(Unit)
+    }
+
+    private fun admit(link: Handshake, server: SimulatedPeripheralServer, envelope: Envelope): Envelope? {
+        val admission = link.gate.admit(envelope)
+        admission.refused?.let { bleLog("Simulated", "refused from ${server.address}: $it") }
+        if (admission.answerWithProfile) {
+            scope.launch {
+                link.helloSent.await()
+                if (handshake !== link) return@launch
+                writeEnvelope(server, link.gate.profile(prefs.displayName.first()))
+                link.profileSent.complete(Unit)
+            }
+        }
+        return admission.deliver
+    }
+
+    /** As `KableCentralController.handshakenLink`: the server, once it has our profile. */
+    private suspend fun handshakenServer(): SimulatedPeripheralServer? {
+        val server = connection.value ?: return null
+        val link = handshake ?: return null
+        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) { link.profileSent.await() }?.let { server }
     }
 
     override suspend fun disconnect() {
@@ -253,11 +299,12 @@ class SimulatedCentral(
     }
 
     override suspend fun send(messageId: String, body: String, conversationId: String?) {
-        val server = connection.value ?: error("Not connected")
+        connection.value ?: error("Not connected")
+        val server = handshakenServer() ?: error("The other phone has not confirmed who it is yet")
         writeEnvelope(
             server,
             Envelope.Text(
-                senderId = prefs.localPeerId,
+                senderId = identity.peerId,
                 messageId = messageId,
                 sentAt = Clock.System.now().toEpochMilliseconds(),
                 body = body,
@@ -267,13 +314,13 @@ class SimulatedCentral(
     }
 
     override suspend fun sendReadReceipt(messageId: String) {
-        val server = connection.value ?: return
-        writeEnvelope(server, Envelope.ReadReceipt(senderId = prefs.localPeerId, messageId = messageId))
+        val server = handshakenServer() ?: return
+        writeEnvelope(server, Envelope.ReadReceipt(senderId = identity.peerId, messageId = messageId))
     }
 
     override suspend fun sendTypingIndicator(isTyping: Boolean) {
-        val server = connection.value ?: return
-        writeEnvelope(server, Envelope.Typing(senderId = prefs.localPeerId, isTyping = isTyping))
+        val server = connection.value?.takeIf { handshake?.profileSent?.isCompleted == true } ?: return
+        writeEnvelope(server, Envelope.Typing(senderId = identity.peerId, isTyping = isTyping))
     }
 
     private suspend fun writeEnvelope(server: SimulatedPeripheralServer, envelope: Envelope) {
@@ -324,5 +371,6 @@ class SimulatedCentral(
 
     private companion object {
         const val SCAN_HOLDER_PICKER = "picker"
+        const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
     }
 }

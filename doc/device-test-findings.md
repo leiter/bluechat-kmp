@@ -958,3 +958,20 @@ that nothing a user does looks or behaves differently.
       in the host's Group Chat (the mirror).
 - [ ] Notification tap opens the right chat, in both roles.
 - Topics cannot be created on a phone yet (M4). They are covered by the e2e and unit tests.
+
+**M3 (branch `m3-identity-keys`, includes M1 and M2): who is on the other end.** Schema 12,
+so the database is wiped again; each phone also makes its key on first launch.
+
+- [ ] Connect both ways as above. Contacts → the other person → menu → **Compare keys**: the
+      phones show the same two keys, swapped ("Their key" on one is "Your key" on the other).
+- [ ] No contact reads "Unverified" while both phones run this build.
+- [ ] Every M1/M2 check above still passes; the handshake must not cost a message. Send the
+      first message **immediately** after "Connected", in both roles: it must arrive, not fail.
+- [ ] Time a connect (tap to "Connected" and first message through) against the M2 build. The
+      handshake adds one round trip; note it if it is noticeable.
+- [ ] Reinstall the app on one phone (`adb uninstall`, then install): it gets a new key and the
+      other phone sees a **new** contact, not the old one. The old contact is not reused.
+- [ ] Optional, an old build: one phone on `dev` (before M3). They still chat both ways; on
+      the M3 phone that contact reads **Unverified**, and Compare keys says so.
+- In `adb logcat -s Bluechat/Server Bluechat/Central`, a line `refused from …` means a gate
+  dropped something. During a normal session there should be none.

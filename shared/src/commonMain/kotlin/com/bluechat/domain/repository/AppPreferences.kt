@@ -2,15 +2,11 @@ package com.bluechat.domain.repository
 
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * The user's settings. This install's identity is not one of them: it is a key pair since M3,
+ * see [com.bluechat.domain.identity.LocalIdentity].
+ */
 interface AppPreferences {
-
-    /**
-     * Stable identity for this install, generated once and kept for the life of the app data.
-     *
-     * Conversations are keyed on this rather than on a Bluetooth address, which changes under
-     * Android's address randomisation and is a different kind of value entirely on iOS.
-     */
-    val localPeerId: String
 
     val displayName: Flow<String>
     val themePreference: Flow<ThemePreference>

@@ -31,7 +31,8 @@ import com.bluechat.presentation.components.EmptyState
 
 /**
  * Everyone the app has met: a search field and [ContactRow]s, each with a menu to rename,
- * favourite, block or delete. Dialogs: [RenameDialog], [DeleteContactDialog].
+ * compare keys, favourite, block or delete. Dialogs: [RenameDialog], [CompareKeysDialog],
+ * [DeleteContactDialog].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,6 +48,7 @@ fun ContactsScreen(
 ) {
     var renaming by remember { mutableStateOf<Contact?>(null) }
     var deleting by remember { mutableStateOf<Contact?>(null) }
+    var comparingKeys by remember { mutableStateOf<Contact?>(null) }
 
     Scaffold(
         topBar = {
@@ -89,6 +91,7 @@ fun ContactsScreen(
                             onToggleFavourite = { onSetFavourite(contact.contactId, !contact.isFavourite) },
                             onToggleBlocked = { onSetBlocked(contact.contactId, !contact.isBlocked) },
                             onDelete = { deleting = contact },
+                            onShowKey = { comparingKeys = contact },
                         )
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant,
@@ -109,6 +112,10 @@ fun ContactsScreen(
                 renaming = null
             },
         )
+    }
+
+    comparingKeys?.let { contact ->
+        CompareKeysDialog(contact = contact, ownFingerprint = state.ownFingerprint, onDismiss = { comparingKeys = null })
     }
 
     deleting?.let { contact ->

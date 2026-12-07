@@ -63,11 +63,18 @@ kotlin {
             implementation(libs.sqlite.bundled)
 
             implementation(libs.kable.core)
+
+            implementation(libs.cryptography.core)
+        }
+
+        iosMain.dependencies {
+            implementation(libs.cryptography.provider.cryptokit)
         }
 
         androidMain.dependencies {
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.koin.android)
+            implementation(libs.cryptography.provider.jdk.bc)
         }
 
         commonTest.dependencies {

@@ -9,6 +9,8 @@ data class ContactsUiState(
     /** B5: presence per contact id. Absent means [Presence.NotNearby]. */
     val presence: Map<String, Presence> = emptyMap(),
     val isLoaded: Boolean = false,
+    /** M3: this install's own key fingerprint, shown beside a contact's to compare them. */
+    val ownFingerprint: String = "",
 ) {
     /**
      * Search matches the resolved name, the name the peer claimed, and the id.

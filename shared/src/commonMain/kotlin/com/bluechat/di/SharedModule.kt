@@ -30,6 +30,8 @@ import com.bluechat.presentation.server.BroadcastChatViewModel
 import com.bluechat.presentation.server.ServerChatViewModel
 import com.bluechat.presentation.server.ServerViewModel
 import com.bluechat.presentation.settings.SettingsViewModel
+import com.bluechat.data.identity.KeyPairIdentity
+import com.bluechat.domain.identity.LocalIdentity
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
@@ -48,7 +50,9 @@ val sharedModule = module {
     singleOf(::MessageQueueRepositoryImpl) bind MessageQueueRepository::class
     singleOf(::PeerDirectoryImpl) bind PeerDirectory::class
     singleOf(::ConversationDirectoryImpl) bind ConversationDirectory::class
-    single { KableCentralController(get()) } bind BleController::class
+    single { KableCentralController(get(), get()) } bind BleController::class
+    // M3: this install's key pair, from the platform's IdentityKeyStore, created on first use.
+    single<LocalIdentity> { KeyPairIdentity.loadOrCreate(get()) }
     // Spelled out: singleOf would also try to inject the test-only `scope` parameter.
     single {
         IncomingMessageCoordinator(

@@ -18,7 +18,19 @@ data class Contact(
     val isBlocked: Boolean = false,
     /** What this peer's build can receive (M1); `null` until it has sent a profile. */
     val protocol: PeerProtocol? = null,
+    /**
+     * M3: what two people compare to be sure this is the right key, e.g. `3F7A 91C2 0B4E 77D1
+     * A0C3`. `null` for a peer on a build before M3, whose id is not a key.
+     */
+    val fingerprint: String? = null,
 ) {
+    /**
+     * Whether this peer proved it holds its key (M3). A contact's id is its key, and a key id
+     * only gets in through a signed handshake, so this follows from the id. `false` for a
+     * build before M3, let in until F0 and shown as "unverified" (D4).
+     */
+    val isVerified: Boolean get() = fingerprint != null
+
     /**
      * Whether a message needing [capability] may be sent to this peer. `false` for a peer that
      * never sent a profile: when in doubt, fall back.

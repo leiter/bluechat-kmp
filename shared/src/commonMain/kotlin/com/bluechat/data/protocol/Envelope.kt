@@ -59,17 +59,29 @@ sealed interface Envelope {
          */
         val protocol: Int = PeerProtocol.LEGACY.version,
         val capabilities: Set<String> = PeerProtocol.LEGACY.capabilities,
-    ) : Envelope {
-        companion object {
-            /** Our own profile, announcing what this build can receive. */
-            fun announce(senderId: String, displayName: String) = Profile(
-                senderId = senderId,
-                displayName = displayName,
-                protocol = PeerProtocol.LOCAL.version,
-                capabilities = PeerProtocol.LOCAL.capabilities,
-            )
-        }
-    }
+        /**
+         * M3: the sender's signature (base64url) over the handshake transcript, which includes
+         * the *receiver's* nonce from its [Hello] -- see `HandshakeTranscript`. `null` from a
+         * build before M3, and when answering one: it sent no nonce to sign. Left out of the
+         * JSON when `null`.
+         */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val signature: String? = null,
+    ) : Envelope
+
+    /**
+     * M3: the first thing each side sends on a new link. Claims an identity ([senderId], a
+     * public key) and carries a fresh [nonce], which the other side must sign in its
+     * [Profile] to prove it holds that key. A build before M3 drops this type unread, sends its
+     * unsigned profile as before, and is let in as "unverified" (D4).
+     */
+    @Serializable
+    @SerialName("hello")
+    data class Hello(
+        override val senderId: String,
+        /** base64url, [com.bluechat.data.identity.LinkGate.NONCE_BYTES] random bytes. */
+        val nonce: String,
+    ) : Envelope
 
     /**
      * Acknowledges that a message was read. Carries the id the sender assigned in [Text], so

@@ -54,7 +54,7 @@ class DemoContactTest {
         return World(me)
     }
 
-    private val contactId = "demo-contact"
+    private val contactId = DemoContact.identity.peerId
 
     @Test
     fun `the demo contact can be found by scanning, under its name`() = runTest {

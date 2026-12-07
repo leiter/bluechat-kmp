@@ -3,10 +3,12 @@ package com.bluechat.testing
 import com.bluechat.data.ble.simulated.SimulatedAir
 import com.bluechat.data.ble.simulated.SimulatedCentral
 import com.bluechat.data.ble.simulated.SimulatedPeripheralServer
+import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.data.repository.ChatRepositoryImpl
 import com.bluechat.data.repository.ContactRepositoryImpl
 import com.bluechat.data.repository.MessageQueueRepositoryImpl
 import com.bluechat.data.repository.PeerDirectoryImpl
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.messaging.IncomingMessageCoordinator
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.presentation.chat.ChatViewModel
@@ -30,11 +32,15 @@ class SimulatedDevice(
     air: SimulatedAir,
     val name: String,
     scope: CoroutineScope,
-    val peerId: String = "peer-$name",
     /** This phone's Bluetooth address, shared by both roles as on a real device. */
     val address: String = "addr-$name",
+    /** Its key pair (M3); a fresh one unless a test needs a particular identity. */
+    val identity: LocalIdentity = KeyPairIdentity.generate(),
 ) {
-    val prefs = InMemoryAppPreferences(localPeerId = peerId, displayName = name)
+    /** The peer id the other phones know this one by: its public key. */
+    val peerId: String = identity.peerId
+
+    val prefs = InMemoryAppPreferences(displayName = name)
 
     val chatDao = InMemoryChatMessageDao()
     val contactDao = InMemoryContactDao()
@@ -50,11 +56,12 @@ class SimulatedDevice(
     val notifier = RecordingMessageNotifier()
     val visibility = ConversationVisibility()
 
-    val client = SimulatedCentral(air, address, prefs, scope)
+    val client = SimulatedCentral(air, address, prefs, identity, scope)
     val server = SimulatedPeripheralServer(
         air = air,
         address = address,
         prefs = prefs,
+        identity = identity,
         scope = scope,
         // Tests run on one thread, so the scope's own dispatcher is a valid confinement.
         confined = requireNotNull(scope.coroutineContext[CoroutineDispatcher]),

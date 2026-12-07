@@ -1,5 +1,6 @@
 package com.bluechat.data.repository
 
+import com.bluechat.data.identity.PeerIds
 import com.bluechat.data.db.CapabilityColumn
 import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.data.db.ContactDao
@@ -47,6 +48,7 @@ class ContactRepositoryImpl(
 
 internal fun ContactEntity.toDomain() = Contact(
     contactId = contactId,
+    fingerprint = PeerIds.fingerprint(contactId),
     announcedName = announcedName,
     nickname = nickname,
     lastTransportId = lastTransportId,

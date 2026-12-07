@@ -205,7 +205,6 @@ class InMemoryConversationFlags : ConversationRepository {
 }
 
 class InMemoryAppPreferences(
-    override val localPeerId: String,
     displayName: String,
 ) : AppPreferences {
     private val name = MutableStateFlow(displayName)

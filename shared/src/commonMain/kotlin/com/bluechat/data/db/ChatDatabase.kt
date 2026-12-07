@@ -36,8 +36,11 @@ import androidx.room.RoomDatabaseConstructor
     // 11: M2. `chat_messages` and `pending_messages` keyed on `conversationId` (was `deviceId`),
     //     `chat_messages.senderId`, `conversations.kind/title/ownerId/createdAt`, and
     //     `conversation_members`, for topics.
+    // 12: M3. No table changed: peer ids became public keys, and the bump wipes every contact
+    //     and conversation still keyed on a pre-M3 UUID, which would otherwise linger beside the
+    //     same person's new, verified contact.
     // No migrations -- see the schema policy above.
-    version = 11,
+    version = 12,
 )
 @ConstructedBy(ChatDatabaseConstructor::class)
 abstract class ChatDatabase : RoomDatabase() {

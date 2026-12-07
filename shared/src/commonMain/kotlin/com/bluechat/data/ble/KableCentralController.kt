@@ -1,10 +1,12 @@
 package com.bluechat.data.ble
 
+import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.PeerMessage
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BleController
 import com.juul.kable.Advertisement
@@ -19,6 +21,7 @@ import com.juul.kable.characteristicOf
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -63,6 +66,7 @@ import kotlin.time.Clock
  */
 class KableCentralController internal constructor(
     private val appPreferences: AppPreferences,
+    private val identity: LocalIdentity,
     private val scope: CoroutineScope,
     peripheralFor: ((deviceId: String) -> Peripheral?)?,
     /** 0 turns RSSI polling off: tests, whose `advanceUntilIdle()` an endless poll would hang. */
@@ -76,8 +80,9 @@ class KableCentralController internal constructor(
     scanDispatcher: CoroutineContext? = null,
 ) : BleController {
 
-    constructor(appPreferences: AppPreferences) : this(
+    constructor(appPreferences: AppPreferences, identity: LocalIdentity) : this(
         appPreferences = appPreferences,
+        identity = identity,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         peripheralFor = null,
         advertisements = null,
@@ -85,10 +90,19 @@ class KableCentralController internal constructor(
     )
 
     /** One connection attempt to one device. Replaced, never reused, on every (re)connect. */
-    private class Link(val deviceId: String, val peripheral: Peripheral) {
+    private inner class Link(val deviceId: String, val peripheral: Peripheral) {
         /** Reached Connected at least once: only then is losing it a reason to reconnect. */
         @Volatile
         var wasConnected = false
+
+        /** Who is at the other end (M3). Only the inbound decoder calls [LinkGate.admit]. */
+        val gate = LinkGate(identity)
+
+        /** Our Hello went out; our profile must follow it, or the server's gate refuses it. */
+        val helloSent = CompletableDeferred<Unit>()
+
+        /** The server has our profile. Its gate drops anything from us before that. */
+        val profileSent = CompletableDeferred<Unit>()
     }
 
     /** Tests hand in fake peripherals; the app builds them from the last advertisement seen. */
@@ -168,7 +182,11 @@ class KableCentralController internal constructor(
      */
     override val incomingMessages: Flow<PeerMessage> = inboundMessages(
         connection = _connection.map { link ->
-            link?.let { InboundConnection(it.deviceId, it.peripheral.observe(messageCharacteristic)) }
+            link?.let {
+                InboundConnection(it.deviceId, it.peripheral.observe(messageCharacteristic)) { envelope ->
+                    admit(it, envelope)
+                }
+            }
         },
         codec = codec,
         scope = scope,
@@ -649,23 +667,46 @@ class KableCentralController internal constructor(
         maxFrameSize = frameSize
         log("connected to ${link.deviceId}, frame size $frameSize")
 
-        runCatching {
-            writeEnvelope(
-                link,
-                Envelope.Profile.announce(
-                    senderId = appPreferences.localPeerId,
-                    displayName = appPreferences.displayName.first(),
-                ),
-            )
-        }
+        // M3: the handshake starts with our Hello. Our profile follows once the server's Hello
+        // (or, from an older build, its unsigned profile) arrives: see [admit].
+        runCatching { writeEnvelope(link, link.gate.hello()) }
+            .onFailure { log("hello to ${link.deviceId} failed: ${it.message}") }
+        link.helloSent.complete(Unit)
+    }
+
+    /** Runs [link]'s gate over one inbound envelope; returns what may reach the app. */
+    private fun admit(link: Link, envelope: Envelope): Envelope? {
+        val admission = link.gate.admit(envelope)
+        admission.refused?.let { log("refused from ${link.deviceId}: $it") }
+        if (admission.answerWithProfile) scope.launch { sendProfile(link) }
+        return admission.deliver
+    }
+
+    private suspend fun sendProfile(link: Link) {
+        withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) { link.helloSent.await() } ?: return
+        if (_connection.value !== link) return
+        runCatching { writeEnvelope(link, link.gate.profile(appPreferences.displayName.first())) }
+            .onSuccess { link.profileSent.complete(Unit) }
+            .onFailure { log("profile to ${link.deviceId} failed: ${it.message}") }
+    }
+
+    /**
+     * The current link once the server has our profile, waiting up to
+     * [HANDSHAKE_TIMEOUT_MILLIS] for a link that has just come up; `null` if it does not get
+     * there. Sending earlier would be dropped by the server's gate.
+     */
+    private suspend fun handshakenLink(): Link? {
+        val link = _connection.value ?: return null
+        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) { link.profileSent.await() }?.let { link }
     }
 
     override suspend fun send(messageId: String, body: String, conversationId: String?) {
-        val link = _connection.value ?: error("Not connected")
+        _connection.value ?: error("Not connected")
+        val link = handshakenLink() ?: error("The other phone has not confirmed who it is yet")
         writeEnvelope(
             link,
             Envelope.Text(
-                senderId = appPreferences.localPeerId,
+                senderId = identity.peerId,
                 messageId = messageId,
                 sentAt = Clock.System.now().toEpochMilliseconds(),
                 body = body,
@@ -675,22 +716,23 @@ class KableCentralController internal constructor(
     }
 
     override suspend fun sendReadReceipt(messageId: String) {
-        val link = _connection.value ?: return
+        val link = handshakenLink() ?: return
         runCatching {
             writeEnvelope(
                 link,
-                Envelope.ReadReceipt(senderId = appPreferences.localPeerId, messageId = messageId),
+                Envelope.ReadReceipt(senderId = identity.peerId, messageId = messageId),
             )
         }
     }
 
     override suspend fun sendTypingIndicator(isTyping: Boolean) {
-        val link = _connection.value ?: return
         // Best effort by design: a dropped typing signal is not worth surfacing to the user.
+        // Not worth waiting for a handshake either.
+        val link = _connection.value?.takeIf { it.profileSent.isCompleted } ?: return
         runCatching {
             writeEnvelope(
                 link,
-                Envelope.Typing(senderId = appPreferences.localPeerId, isTyping = isTyping),
+                Envelope.Typing(senderId = identity.peerId, isTyping = isTyping),
             )
         }
     }
@@ -744,6 +786,9 @@ class KableCentralController internal constructor(
 
         /** How long one frame may wait for the peer's write response. */
         const val WRITE_TIMEOUT_MILLIS = 5_000L
+
+        /** How long a send waits for a link that has just come up to finish its handshake (M3). */
+        const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
 
         /** How long tearing down a link may take before it is released regardless. */
         const val CLOSE_TIMEOUT_MILLIS = 5_000L

@@ -1,12 +1,15 @@
 package com.bluechat.data.ble
 
+import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
 import com.bluechat.data.protocol.toPeerMessage
 import com.bluechat.domain.model.ConnectedClient
 import com.bluechat.domain.model.PeerMessage
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -20,14 +23,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
 /**
  * Everything the GATT server does that is not a Bluetooth API call, shared by
  * `AndroidBlePeripheralServer`, `IosBlePeripheralServer` and the simulated server in tests.
  *
- * It owns the list of connected clients, decodes what they write, announces our profile when
- * one subscribes, and turns outgoing envelopes into frames sent one after another. The
+ * It owns the list of connected clients, decodes what they write, runs each client's handshake
+ * (M3: a [LinkGate] per client decides who it is and lets through only what that peer sent),
+ * and turns outgoing envelopes into frames sent one after another. The
  * platform classes are left with the radio: they translate Bluetooth callbacks into calls on
  * this class and implement [Transport] for sending one frame.
  *
@@ -47,6 +52,7 @@ import kotlin.time.Clock
  */
 internal class PeripheralServerCore<C : Any>(
     private val preferences: AppPreferences,
+    private val identity: LocalIdentity,
     private val transport: Transport<C>,
     private val confined: CoroutineDispatcher,
     private val scope: CoroutineScope,
@@ -70,12 +76,45 @@ internal class PeripheralServerCore<C : Any>(
      * [profileName] is what the client announced in its `Profile`, and wins: it is the name
      * the user chose, and the one the rest of the app shows.
      */
-    private class Client<C>(val handle: C, val transportName: String?) {
+    private inner class Client(val handle: C, val transportName: String?) {
         var profileName: String? = null
         val name: String? get() = profileName ?: transportName
+
+        var gate = LinkGate(identity)
+            private set
+
+        /** Notifications enabled: only now can anything reach it. */
+        var subscribed = false
+
+        /** It asked for our profile before it could receive one; send it on subscribe. */
+        var owesProfile = false
+
+        /** Our Hello went out. The profile must follow it, or the client's gate refuses it. */
+        var helloSent = CompletableDeferred<Unit>()
+            private set
+
+        /**
+         * Our profile reached it. Its gate drops everything from us before that, so nothing
+         * else is sent until then.
+         */
+        var profileSent = CompletableDeferred<Unit>()
+            private set
+
+        /**
+         * A new handshake under a known transport id: the phone reconnected before we heard the
+         * old link go. Everything learned on the old link is dropped, and nothing is sent until
+         * the new one subscribes -- it writes its Hello before it does.
+         */
+        fun newLink() {
+            gate = LinkGate(identity)
+            subscribed = false
+            owesProfile = false
+            helloSent = CompletableDeferred()
+            profileSent = CompletableDeferred()
+        }
     }
 
-    private val clients = linkedMapOf<String, Client<C>>()
+    private val clients = linkedMapOf<String, Client>()
 
     private var nextMessageId = 0
     private val codec = ProtocolCodec(nextMessageId = { nextMessageId++ })
@@ -97,11 +136,21 @@ internal class PeripheralServerCore<C : Any>(
 
     /**
      * A client enabled notifications (the CCCD write). This, not the connection coming up, is
-     * the first moment a notification can reach it, so this is where we announce who we are.
+     * the first moment a notification can reach it, so this is where our handshake starts: our
+     * Hello, then our profile if the client already asked for it.
      */
     fun clientSubscribed(id: String, handle: C, name: String? = null) = onConfined {
         add(id, handle, name)
-        scope.launch { announceProfileTo(id) }
+        val client = clients.getValue(id)
+        if (client.subscribed) return@onConfined
+        client.subscribed = true
+        val answer = client.owesProfile
+        client.owesProfile = false
+        scope.launch {
+            send(id, client.gate.hello(), Mode.BestEffort)
+            client.helloSent.complete(Unit)
+            if (answer) sendProfileTo(id, client)
+        }
     }
 
     /**
@@ -129,14 +178,26 @@ internal class PeripheralServerCore<C : Any>(
     fun frameReceived(id: String, handle: C, frame: ByteArray, name: String? = null) = onConfined {
         add(id, handle, name)
         val envelope = codec.decode(id, frame, Clock.System.now().toEpochMilliseconds()) ?: return@onConfined
-        if (envelope is Envelope.Profile) nameClient(id, envelope.displayName)
-        _incomingMessages.tryEmit(envelope.toPeerMessage(id))
+        val client = clients.getValue(id)
+        if (envelope is Envelope.Hello && client.gate.handshakeStarted) {
+            bleLog("Server", "new handshake from $id on a link we thought was up; starting over")
+            client.newLink()
+        }
+        val admission = client.gate.admit(envelope)
+        admission.refused?.let { bleLog("Server", "refused from $id: $it") }
+        if (admission.answerWithProfile) {
+            if (client.subscribed) scope.launch { sendProfileTo(id, client) } else client.owesProfile = true
+        }
+        val admitted = admission.deliver ?: return@onConfined
+        if (admitted is Envelope.Profile) nameClient(id, admitted.displayName)
+        admitted.toPeerMessage(id)?.let(_incomingMessages::tryEmit)
     }
 
     // --- Sending. ---------------------------------------------------------------------------
 
     /** @throws IllegalStateException if [id] is not connected, or leaves part-way. */
     suspend fun sendTo(id: String, messageId: String, body: String, conversationId: String? = null) {
+        check(awaitHandshake(id)) { "Client $id has not finished the handshake" }
         send(id, textEnvelope(messageId, body, conversationId), Mode.Required)
     }
 
@@ -147,24 +208,32 @@ internal class PeripheralServerCore<C : Any>(
     suspend fun sendToAll(messageId: String, body: String): Int {
         val envelope = textEnvelope(messageId, body)
         val ids = withContext(confined) { clients.keys.toList() }
-        return ids.count { send(it, envelope, Mode.BestEffort) }
+        return ids.count { awaitHandshake(it) && send(it, envelope, Mode.BestEffort) }
     }
 
     /** Best effort: does nothing if [id] is no longer connected. */
     suspend fun sendReadReceipt(id: String, messageId: String) {
-        send(id, Envelope.ReadReceipt(senderId = preferences.localPeerId, messageId = messageId), Mode.BestEffort)
+        if (!awaitHandshake(id)) return
+        send(id, Envelope.ReadReceipt(senderId = identity.peerId, messageId = messageId), Mode.BestEffort)
     }
 
-    private suspend fun announceProfileTo(id: String) {
-        val profile = Envelope.Profile.announce(
-            senderId = preferences.localPeerId,
-            displayName = preferences.displayName.first(),
-        )
-        send(id, profile, Mode.BestEffort)
+    private suspend fun sendProfileTo(id: String, client: Client) {
+        client.helloSent.await()
+        val profile = client.gate.profile(preferences.displayName.first())
+        if (send(id, profile, Mode.BestEffort)) client.profileSent.complete(Unit)
+    }
+
+    /**
+     * Waits, up to [HANDSHAKE_TIMEOUT_MILLIS], until [id] has our profile. `false` if it never
+     * gets it in that time, or is not connected: anything we sent before would be dropped.
+     */
+    private suspend fun awaitHandshake(id: String): Boolean {
+        val client = withContext(confined) { clients[id] } ?: return false
+        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) { client.profileSent.await() } != null
     }
 
     private fun textEnvelope(messageId: String, body: String, conversationId: String? = null) = Envelope.Text(
-        senderId = preferences.localPeerId,
+        senderId = identity.peerId,
         messageId = messageId,
         sentAt = Clock.System.now().toEpochMilliseconds(),
         body = body,
@@ -234,5 +303,10 @@ internal class PeripheralServerCore<C : Any>(
 
     private fun onConfined(block: () -> Unit) {
         scope.launch(confined) { block() }
+    }
+
+    companion object {
+        /** How long a send waits for a client that has just connected to finish its handshake. */
+        const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
     }
 }

@@ -1,5 +1,6 @@
 package com.bluechat.presentation.contacts
 
+import com.bluechat.data.identity.KeyPairIdentity
 import app.cash.turbine.test
 import com.bluechat.domain.presence.PresenceTracker
 import com.bluechat.presentation.conversations.FakePeripheralServer
@@ -40,7 +41,10 @@ class ContactsViewModelTest {
         contactRepository = repository,
         presenceTracker = PresenceTracker(bleController, FakePeripheralServer(), repository, tickMillis = 0),
         bleController = bleController,
+        identity = identity,
     )
+
+    private val identity = KeyPairIdentity.generate()
 
     private suspend fun stateAfterLoad(viewModel: ContactsViewModel): ContactsUiState {
         var result: ContactsUiState? = null

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.DropdownMenu
@@ -58,10 +59,12 @@ fun ContactRow(
     onToggleFavourite: () -> Unit,
     onToggleBlocked: () -> Unit,
     onDelete: () -> Unit,
+    onShowKey: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val actions = listOf(
         ContactAction("Rename", Icons.Outlined.Edit, onRename),
+        ContactAction("Compare keys", Icons.Outlined.Key, onShowKey),
         ContactAction(
             if (contact.isFavourite) "Remove favourite" else "Add favourite",
             if (contact.isFavourite) Icons.Outlined.StarOutline else Icons.Filled.Star,
@@ -78,8 +81,10 @@ fun ContactRow(
         // of quietly hiding what the peer calls itself.
         contact.nickname != null && !contact.announcedName.isNullOrBlank() ->
             "Calls itself “${contact.announcedName}”"
-        !contact.isNamed -> contact.contactId
-        else -> contact.contactId.take(Contact.SHORT_ID_LENGTH)
+        // M3, D4: an older build cannot prove who it is. Said in words, never colour alone.
+        !contact.isVerified -> "Unverified"
+        !contact.isNamed -> contact.fingerprint
+        else -> null
     }
 
     Box {
@@ -109,7 +114,7 @@ fun ContactRow(
             },
             supportingContent = {
                 Text(
-                    text = if (contact.isBlocked) "Blocked" else "$reachability · $detail",
+                    text = if (contact.isBlocked) "Blocked" else listOfNotNull(reachability, detail).joinToString(" · "),
                     color = if (contact.isBlocked) {
                         MaterialTheme.colorScheme.error
                     } else {

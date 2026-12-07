@@ -1,5 +1,6 @@
 package com.bluechat.data.ble
 
+import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
 import com.bluechat.data.protocol.toPeerMessage
 import com.bluechat.domain.model.PeerMessage
@@ -18,8 +19,15 @@ import kotlin.time.Clock
 /**
  * The raw notification stream of one live connection: the peer's transport id and the frames
  * it sends us.
+ *
+ * [admit] sees every decoded envelope first and returns what may reach the app, or `null`:
+ * the link's handshake (M3, `LinkGate`) lives there.
  */
-internal class InboundConnection(val transportId: String, val frames: Flow<ByteArray>)
+internal class InboundConnection(
+    val transportId: String,
+    val frames: Flow<ByteArray>,
+    val admit: (Envelope) -> Envelope? = { it },
+)
 
 /**
  * Turns whatever connection is current into decoded messages, **decoding each frame exactly
@@ -63,6 +71,7 @@ internal fun inboundMessages(
                         // Frames are reassembled before being decoded; a partial message
                         // yields null and is simply not emitted.
                         codec.decode(current.transportId, frame, Clock.System.now().toEpochMilliseconds())
+                            ?.let(current.admit)
                             ?.toPeerMessage(current.transportId)
                     }
                     .catch { e -> onStreamError(e) }

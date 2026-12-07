@@ -3,8 +3,13 @@ package com.bluechat.data.protocol
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.PeerProtocol
 
-/** Maps a decoded wire [Envelope] onto the domain type, keeping the wire format in this layer. */
-internal fun Envelope.toPeerMessage(transportId: String): PeerMessage = when (this) {
+/**
+ * Maps a decoded wire [Envelope] onto the domain type, keeping the wire format in this layer.
+ * `null` for a [Envelope.Hello], which belongs to the link's handshake and means nothing above it.
+ */
+internal fun Envelope.toPeerMessage(transportId: String): PeerMessage? = when (this) {
+    is Envelope.Hello -> null
+
     is Envelope.Text -> PeerMessage.Text(
         transportId = transportId,
         peerId = senderId,
