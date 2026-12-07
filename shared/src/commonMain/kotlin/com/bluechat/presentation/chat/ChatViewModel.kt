@@ -9,10 +9,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.bluechat.data.ble.bleLog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.ConnectionState
-import com.bluechat.domain.model.DeliveryStatus
 import com.bluechat.domain.model.PeerMessage
+import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.BluetoothRadio
@@ -36,7 +35,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
-import kotlin.uuid.Uuid
 
 /**
  * @param transportId how the peer is currently reachable (Bluetooth address / CoreBluetooth
@@ -52,12 +50,14 @@ class ChatViewModel(
     private val bleController: BleController,
     private val chatRepository: ChatRepository,
     private val peerDirectory: PeerDirectory,
+    /** Only for the outbox's count; [MessageSender] fills and drains it. */
     private val messageQueueRepository: MessageQueueRepository,
     private val conversationVisibility: ConversationVisibility,
     private val topicId: String? = null,
     private val conversationDirectory: ConversationDirectory? = null,
     /** While Bluetooth cannot be used, that is the error to show, in the radio's words. */
     radio: BluetoothRadio? = null,
+    private val sender: MessageSender,
 ) : ViewModel() {
 
     private val error: Flow<String?> = radio?.state
@@ -142,58 +142,10 @@ class ChatViewModel(
 
     fun sendMessage(text: String) {
         if (text.isBlank()) return
-        viewModelScope.launch {
-            // The same id goes on the wire, so the peer can de-duplicate a re-delivery and
-            // acknowledge this exact message with a read receipt.
-            val messageId = Uuid.random().toString()
-            val conversationId = conversationKey.first()
-            val connected = bleController.connectionState.value == ConnectionState.Connected
-
-            val message = ChatMessage(
-                conversationId = conversationId,
-                message = text,
-                isFromLocalUser = true,
-                timestamp = Clock.System.now().toEpochMilliseconds(),
-                deliveryStatus = if (connected) DeliveryStatus.Sending else DeliveryStatus.Queued,
-                messageUuid = messageId,
-            )
-            val id = chatRepository.insertMessage(message)
-
-            if (!connected) {
-                messageQueueRepository.queueMessage(conversationId, "$id:$messageId:$text")
-                return@launch
-            }
-
-            try {
-                bleController.send(messageId, text, topicId)
-                chatRepository.updateMessageStatus(id, DeliveryStatus.Sent)
-            } catch (_: Exception) {
-                chatRepository.updateMessageStatus(id, DeliveryStatus.Failed)
-            }
-        }
+        viewModelScope.launch { sender.sendAsClient(conversationKey.first(), text, topicId) }
     }
 
-    /** Drains the outbox. Queue entries are `"chatMessageId:messageUuid:text"`. */
-    private suspend fun sendQueuedMessages() {
-        val conversationId = conversationKey.first()
-        for (pending in messageQueueRepository.getMessagesToSend(conversationId)) {
-            val parts = pending.message.split(":", limit = 3)
-            val chatMessageId = parts.getOrNull(0)?.toLongOrNull()
-            val messageId = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
-                ?: Uuid.random().toString()
-            val body = parts.getOrNull(2) ?: pending.message
-
-            try {
-                chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Sending) }
-                bleController.send(messageId, body, topicId)
-                chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Sent) }
-                messageQueueRepository.removeMessage(pending.id)
-            } catch (_: Exception) {
-                messageQueueRepository.incrementRetryCount(pending.id)
-                chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Failed) }
-            }
-        }
-    }
+    private suspend fun sendQueuedMessages() = sender.drainOutbox(conversationKey.first(), topicId)
 
     /** Tells the peer we have seen everything of theirs that is on screen. */
     private suspend fun acknowledgeUnreadMessages() {

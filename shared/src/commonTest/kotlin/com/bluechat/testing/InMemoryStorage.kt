@@ -1,5 +1,7 @@
 package com.bluechat.testing
 
+import com.bluechat.domain.messaging.MessageSender
+
 import com.bluechat.data.db.ChatMessageDao
 import com.bluechat.data.db.ChatMessageEntity
 import com.bluechat.data.db.ContactDao
@@ -16,6 +18,7 @@ import com.bluechat.domain.repository.ConversationRepository
 import com.bluechat.domain.repository.ThemePreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -186,13 +189,41 @@ class InMemoryPendingMessageDao : PendingMessageDao {
 }
 
 /**
- * Only the conversation flags the message path reads (muted). The real repository derives
- * its list from a summary SQL join that is out of scope for an in-memory stand-in.
+ * The conversation flags the message path reads (muted), and -- given the stores -- a rough
+ * chat list: one row per conversation with messages, carrying what a notification reply needs
+ * (the peer's address and the role it was reached in). The real repository derives the list
+ * from a summary SQL join; topics are not modelled here.
  */
-class InMemoryConversationFlags : ConversationRepository {
+class InMemoryConversationFlags(
+    private val chats: InMemoryChatMessageDao? = null,
+    private val contacts: InMemoryContactDao? = null,
+) : ConversationRepository {
     private val muted = mutableSetOf<String>()
 
-    override fun observeAll(): Flow<List<Conversation>> = flowOf(emptyList())
+    override fun observeAll(): Flow<List<Conversation>> = flow {
+        val chats = chats ?: return@flow emit(emptyList())
+        emit(
+            chats.all.map { it.conversationId }.distinct().map { id ->
+                val contact = contacts?.all?.firstOrNull { it.contactId == id }
+                Conversation(
+                    conversationId = id,
+                    title = contact?.announcedName ?: id,
+                    lastMessageAt = 0L,
+                    preview = null,
+                    previewIsFromLocalUser = false,
+                    unreadCount = 0,
+                    isGroup = id == Conversation.BROADCAST_ID,
+                    isKnownContact = contact != null,
+                    peerTransportId = contact?.lastTransportId,
+                    peerReachedAsServer = contact?.lastReachedAsServer,
+                    isBlocked = contact?.isBlocked == true,
+                    isPinned = false,
+                    isMuted = id in muted,
+                    isArchived = false,
+                )
+            },
+        )
+    }
     override fun observeTotalUnread(): Flow<Int> = flowOf(0)
     override suspend fun markRead(conversationId: String) {}
     override suspend fun setPinned(conversationId: String, pinned: Boolean) {}
@@ -228,6 +259,12 @@ class RecordingMessageNotifier : MessageNotifier {
 
     override fun cancel(conversationId: String) {
         cancelled += conversationId
+    }
+
+    val replies = mutableListOf<Triple<String, String, MessageSender.Outcome>>()
+
+    override fun showReply(conversationId: String, text: String, outcome: MessageSender.Outcome) {
+        replies += Triple(conversationId, text, outcome)
     }
 }
 

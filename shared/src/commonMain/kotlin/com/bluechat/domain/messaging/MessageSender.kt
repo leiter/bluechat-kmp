@@ -1,0 +1,140 @@
+package com.bluechat.domain.messaging
+
+import com.bluechat.domain.model.ChatMessage
+import com.bluechat.domain.model.ConnectionState
+import com.bluechat.domain.model.ConversationKind
+import com.bluechat.domain.model.DeliveryStatus
+import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.repository.BlePeripheralServer
+import com.bluechat.domain.repository.ChatRepository
+import com.bluechat.domain.repository.ConversationRepository
+import com.bluechat.domain.repository.MessageQueueRepository
+import kotlinx.coroutines.flow.first
+import kotlin.time.Clock
+import kotlin.uuid.Uuid
+
+/**
+ * Sending a message, in one place: the chat screens and a reply from a notification (E4) go
+ * through here. Each send stores the message first, under the id that goes on the wire (so
+ * the peer's read receipt finds the row), then sends and records how it went.
+ *
+ * Which role reaches a peer is the caller's to know on a chat screen (it is the screen's). A
+ * notification reply has no screen, so [reply] works it out as the chat list does.
+ */
+class MessageSender(
+    private val chatRepository: ChatRepository,
+    private val queue: MessageQueueRepository,
+    private val client: BleController,
+    private val server: BlePeripheralServer,
+    private val conversations: ConversationRepository,
+) {
+    enum class Outcome {
+        Sent,
+
+        /** In the outbox: it goes when the chat with this peer is next connected. */
+        Queued,
+
+        /** Stored and marked Failed; the chat shows it. */
+        Failed,
+
+        /** Nothing was stored: no such conversation, a blocked one, or an empty text. */
+        Impossible,
+    }
+
+    /**
+     * Through our client connection. Not connected -- or, with [peerAddress], connected to
+     * someone else -- the message goes into the outbox.
+     */
+    suspend fun sendAsClient(
+        conversationId: String,
+        text: String,
+        topicId: String? = null,
+        peerAddress: String? = null,
+    ): Outcome {
+        val connected = client.connectionState.value == ConnectionState.Connected &&
+            (peerAddress == null || client.connectedDeviceId.value == peerAddress)
+        val messageId = Uuid.random().toString()
+        val id = store(conversationId, text, messageId, if (connected) DeliveryStatus.Sending else DeliveryStatus.Queued)
+        if (!connected) {
+            queue.queueMessage(conversationId, "$id:$messageId:$text")
+            return Outcome.Queued
+        }
+        return record(id) { client.send(messageId, text, topicId) }
+    }
+
+    /** Sends what [conversationId]'s outbox holds. Entries are `"chatMessageId:messageUuid:text"`. */
+    suspend fun drainOutbox(conversationId: String, topicId: String? = null) {
+        for (pending in queue.getMessagesToSend(conversationId)) {
+            val parts = pending.message.split(":", limit = 3)
+            val chatMessageId = parts.getOrNull(0)?.toLongOrNull()
+            val messageId = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: Uuid.random().toString()
+            val body = parts.getOrNull(2) ?: pending.message
+            try {
+                chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Sending) }
+                client.send(messageId, body, topicId)
+                chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Sent) }
+                queue.removeMessage(pending.id)
+            } catch (_: Exception) {
+                queue.incrementRetryCount(pending.id)
+                chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Failed) }
+            }
+        }
+    }
+
+    /** Through our server, to the client [clientId]. There is no outbox on this side. */
+    suspend fun sendAsServer(conversationId: String, clientId: String, text: String, topicId: String? = null): Outcome {
+        val messageId = Uuid.random().toString()
+        val id = store(conversationId, text, messageId, DeliveryStatus.Sending)
+        return record(id) { server.sendTo(clientId, messageId, text, topicId) }
+    }
+
+    /** To every client of our server, in the group thread. */
+    suspend fun broadcast(conversationId: String, text: String): Outcome {
+        val messageId = Uuid.random().toString()
+        val id = store(conversationId, text, messageId, DeliveryStatus.Sending)
+        // Nobody connected, or nobody got all of it: that is not "Sent".
+        return record(id) { check(server.sendToAll(messageId, text) > 0) { "nobody received it" } }
+    }
+
+    /**
+     * A reply typed into [conversationId]'s notification. Goes the way a tap on that row of the
+     * chat list would open it: the role the peer was last reached in, recorded on its contact
+     * (defect #19), or the live client list for a peer never reached yet.
+     */
+    suspend fun reply(conversationId: String, text: String): Outcome {
+        if (text.isBlank()) return Outcome.Impossible
+        val conversation = conversations.observeAll().first().firstOrNull { it.conversationId == conversationId }
+            ?: return Outcome.Impossible
+        if (conversation.isBlocked) return Outcome.Impossible
+        if (conversation.isGroup) return broadcast(conversationId, text)
+        val address = conversation.peerTransportId ?: return Outcome.Impossible
+        val topicId = conversationId.takeIf { conversation.kind == ConversationKind.Topic }
+        val serverSide = conversation.peerReachedAsServer
+            ?: server.connectedClients.value.any { it.identifier == address }
+        return if (serverSide) sendAsServer(conversationId, address, text, topicId)
+        else sendAsClient(conversationId, text, topicId, peerAddress = address)
+    }
+
+    private suspend fun store(conversationId: String, text: String, messageId: String, status: DeliveryStatus): Long =
+        chatRepository.insertMessage(
+            ChatMessage(
+                conversationId = conversationId,
+                message = text,
+                isFromLocalUser = true,
+                timestamp = Clock.System.now().toEpochMilliseconds(),
+                deliveryStatus = status,
+                messageUuid = messageId,
+            ),
+        )
+
+    private suspend fun record(id: Long, send: suspend () -> Unit): Outcome = try {
+        send()
+        chatRepository.updateMessageStatus(id, DeliveryStatus.Sent)
+        Outcome.Sent
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        chatRepository.updateMessageStatus(id, DeliveryStatus.Failed)
+        Outcome.Failed
+    }
+}

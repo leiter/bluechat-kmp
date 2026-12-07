@@ -52,7 +52,7 @@ them as existing.
 | Peripheral / GATT server | `AndroidBlePeripheralServer` (`BluetoothGattServer` + `BluetoothLeAdvertiser`) — device-verified before the move to `PeripheralServerCore` | `IosBlePeripheralServer` (`CBPeripheralManager`) — not device-verified |
 | MTU negotiation | `MtuNegotiation.android.kt` (`requestMtu(517)`) | `MtuNegotiation.ios.kt` (OS-negotiated) |
 | Background session | `BluechatService` foreground service (`connectedDevice` type) | `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral`; state restoration for the **server** only (`AppDelegate` → `onAppLaunch`, `LinkMemory`): a terminated app is relaunched for a client's write. A terminated central is not (see roadmap F2). Not device-verified |
-| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat | `IosMessageNotifier`: grouped per conversation, shown in the foreground too, tap opens the chat (`UNUserNotificationCenterDelegate`); `IosAppBadge`: icon badge = total unread |
+| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat, Reply action (`NotificationReplyReceiver`) | `IosMessageNotifier`: grouped per conversation, shown in the foreground too, tap opens the chat (`UNUserNotificationCenterDelegate`), Reply text action; `IosAppBadge`: icon badge = total unread |
 | Preferences | `SharedPreferences` (`bluechat_prefs`) | `NSUserDefaults` |
 | Database file | app database dir | `Library/Application Support/bluechat.db` |
 | Peer id in transport | MAC address | CoreBluetooth UUID |
@@ -84,6 +84,9 @@ them as existing.
   transport writes through `gate.seal(...)`**; a new send path that skips it sends plaintext
   the other side will refuse. An M3 build (no `sealed` capability) stays unsealed (D8,
   proposed).
+- **Outbound messages go through `MessageSender`** (a single): the chat screens and a reply
+  from a notification (`NotificationReplies`). It stores first, under the id that goes on the
+  wire, then sends or queues and records the outcome. Do not send from a ViewModel directly.
 - **Inbound messages:** `IncomingMessageCoordinator` is the **only** subscriber to both
   inbound flows (central and server). It persists every message once and raises
   notifications. ViewModels read from Room and must **never** collect `incomingMessages`

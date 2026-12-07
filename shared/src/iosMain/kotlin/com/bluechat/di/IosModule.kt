@@ -10,6 +10,7 @@ import com.bluechat.domain.identity.IdentityKeyStore
 import com.bluechat.domain.notification.IosAppBadge
 import com.bluechat.domain.notification.IosMessageNotifier
 import com.bluechat.domain.notification.MessageNotifier
+import com.bluechat.domain.notification.NotificationReplies
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BlePeripheralServer
 import org.koin.core.module.dsl.singleOf
@@ -22,6 +23,6 @@ val iosModule = module {
     singleOf(::IosIdentityKeyStore) bind IdentityKeyStore::class
     singleOf(::IosBluetoothRadio) bind BluetoothRadio::class
     singleOf(::IosBlePeripheralServer) bind BlePeripheralServer::class
-    singleOf(::IosMessageNotifier) bind MessageNotifier::class
+    single<MessageNotifier> { IosMessageNotifier(get(), lazy { get<NotificationReplies>() }) }
     singleOf(::IosAppBadge)
 }

@@ -1,13 +1,12 @@
 package com.bluechat.presentation.server
 
+import com.bluechat.domain.messaging.MessageSender
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
 import com.bluechat.domain.repository.ConversationDirectory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bluechat.domain.model.ChatMessage
-import com.bluechat.domain.model.DeliveryStatus
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.repository.BlePeripheralServer
 import com.bluechat.domain.repository.ChatRepository
@@ -26,7 +25,6 @@ import kotlinx.coroutines.flow.stateIn
 import com.bluechat.presentation.chat.observePeerIdentity
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
-import kotlin.uuid.Uuid
 
 /**
  * @param transportId the client's Bluetooth address. As with [com.bluechat.presentation.chat.ChatViewModel],
@@ -42,6 +40,7 @@ class ServerChatViewModel(
     private val conversationVisibility: ConversationVisibility,
     private val topicId: String? = null,
     private val conversationDirectory: ConversationDirectory? = null,
+    private val sender: MessageSender,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -82,26 +81,7 @@ class ServerChatViewModel(
 
     fun sendMessage(text: String) {
         if (text.isBlank()) return
-        viewModelScope.launch {
-            val messageId = Uuid.random().toString()
-            val message = ChatMessage(
-                conversationId = conversationKey.first(),
-                message = text,
-                isFromLocalUser = true,
-                timestamp = Clock.System.now().toEpochMilliseconds(),
-                deliveryStatus = DeliveryStatus.Sending,
-                // Must match the id put on the wire, or the peer's read receipt has no row
-                // to update and is silently dropped.
-                messageUuid = messageId,
-            )
-            val id = chatRepository.insertMessage(message)
-            try {
-                server.sendTo(transportId, messageId, text, topicId)
-                chatRepository.updateMessageStatus(id, DeliveryStatus.Sent)
-            } catch (_: Exception) {
-                chatRepository.updateMessageStatus(id, DeliveryStatus.Failed)
-            }
-        }
+        viewModelScope.launch { sender.sendAsServer(conversationKey.first(), transportId, text, topicId) }
     }
 
     private var visibilityJob: Job? = null

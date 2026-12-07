@@ -1,5 +1,10 @@
 package com.bluechat.presentation.server
 
+import com.bluechat.domain.messaging.MessageSender
+import com.bluechat.presentation.conversations.FakeConversationRepository
+import com.bluechat.presentation.chat.FakeBleController
+import com.bluechat.presentation.chat.FakeMessageQueue
+
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.Contact
 import com.bluechat.domain.model.PeerProtocol
@@ -50,6 +55,7 @@ class ServerChatViewModelTest {
         peerDirectory = SinglePeerDirectory(peerId),
         conversationVisibility = visibility,
         topicId = topicId,
+        sender = MessageSender(chat, FakeMessageQueue(), FakeBleController(), server, FakeConversationRepository()),
     )
 
     @Test

@@ -1,5 +1,9 @@
 package com.bluechat.e2e
 
+import com.bluechat.domain.messaging.MessageSender
+import com.bluechat.domain.model.Conversation
+import com.bluechat.domain.notification.NotificationReplies
+
 import com.bluechat.domain.messaging.IncomingMessageCoordinator
 import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.messaging.IncomingMessageCoordinator.Companion.BROADCAST_DEVICE_ID
@@ -432,6 +436,96 @@ class TwoPhoneConversationTest {
     }
 
     // --- Connection lifecycle and the outbox ---------------------------------------------
+
+    // --- Replying from a notification (E4) -------------------------------------------------
+
+    @Test
+    fun `the server replies from a notification - down the link the client came in on`() = runTest {
+        val p = phones()
+        connect(p)
+        p.alice.clientChat(p.bob.address).sendMessage("lunch?")
+        advanceUntilIdle()
+
+        val outcome = NotificationReplies(p.bob.sender, p.bob.notifier).reply(p.alice.peerId, "yes, at 12")
+        advanceUntilIdle()
+
+        assertEquals(MessageSender.Outcome.Sent, outcome)
+        assertEquals(listOf("lunch?", "yes, at 12"), p.bob.messagesIn(p.alice.peerId).map { it.message })
+        assertEquals("Sent", p.bob.messagesIn(p.alice.peerId).last().deliveryStatus)
+        assertEquals("yes, at 12", p.alice.messagesIn(p.bob.peerId).last().message)
+        assertEquals(Triple(p.alice.peerId, "yes, at 12", MessageSender.Outcome.Sent), p.bob.notifier.replies.single())
+    }
+
+    @Test
+    fun `the client replies from a notification - through its connection to the server`() = runTest {
+        val p = phones()
+        connect(p)
+        p.bob.serverChat(p.alice.address).sendMessage("are you there?")
+        advanceUntilIdle()
+
+        val outcome = NotificationReplies(p.alice.sender, p.alice.notifier).reply(p.bob.peerId, "on my way")
+        advanceUntilIdle()
+
+        assertEquals(MessageSender.Outcome.Sent, outcome)
+        assertEquals("on my way", p.bob.messagesIn(p.alice.peerId).last().message)
+        assertEquals(p.alice.messagesIn(p.bob.peerId).last().messageUuid, p.bob.messagesIn(p.alice.peerId).last().messageUuid)
+    }
+
+    @Test
+    fun `a reply while the link is down is queued - and goes when the chat connects again`() = runTest {
+        val p = phones()
+        connect(p)
+        p.bob.serverChat(p.alice.address).sendMessage("ping")
+        advanceUntilIdle()
+        p.alice.client.disconnect()
+        advanceUntilIdle()
+
+        assertEquals(MessageSender.Outcome.Queued, p.alice.sender.reply(p.bob.peerId, "pong"))
+        advanceUntilIdle()
+        assertEquals("Queued", p.alice.messagesIn(p.bob.peerId).last().deliveryStatus)
+
+        p.alice.clientChat(p.bob.address)
+        connect(p)
+        assertEquals("pong", p.bob.messagesIn(p.alice.peerId).last().message)
+        assertEquals("Sent", p.alice.messagesIn(p.bob.peerId).last().deliveryStatus)
+    }
+
+    @Test
+    fun `a reply to a client that has left is Failed - and stays in the chat`() = runTest {
+        val p = phones()
+        connect(p)
+        p.alice.clientChat(p.bob.address).sendMessage("bye")
+        advanceUntilIdle()
+        p.alice.client.disconnect()
+        advanceUntilIdle()
+
+        assertEquals(MessageSender.Outcome.Failed, p.bob.sender.reply(p.alice.peerId, "wait"))
+        advanceUntilIdle()
+        assertEquals("Failed", p.bob.messagesIn(p.alice.peerId).last().deliveryStatus)
+    }
+
+    @Test
+    fun `a reply to the group thread goes to every client`() = runTest {
+        val p = phones()
+        connect(p)
+        p.alice.clientChat(p.bob.address).sendMessage("hi all")
+        advanceUntilIdle()
+
+        assertEquals(MessageSender.Outcome.Sent, p.bob.sender.reply(Conversation.BROADCAST_ID, "hi everyone"))
+        advanceUntilIdle()
+        assertEquals("hi everyone", p.alice.messagesIn(p.bob.peerId).last().message)
+    }
+
+    @Test
+    fun `nothing is stored for an unknown conversation or an empty reply`() = runTest {
+        val p = phones()
+        connect(p)
+        assertEquals(MessageSender.Outcome.Impossible, p.bob.sender.reply("nobody", "hello?"))
+        p.alice.clientChat(p.bob.address).sendMessage("hi")
+        advanceUntilIdle()
+        assertEquals(MessageSender.Outcome.Impossible, p.bob.sender.reply(p.alice.peerId, "   "))
+        assertEquals(1, p.bob.messagesIn(p.alice.peerId).size)
+    }
 
     @Test
     fun `a message written offline is queued and delivered on reconnect`() = runTest {

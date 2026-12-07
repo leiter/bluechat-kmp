@@ -4,9 +4,10 @@
 (`dev` was merged into `main` on 2026-11-18)
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
-B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02); on 2026-12-07, in code only: iOS server state restoration and the unread badge (F2), and the
+B2, C1, C2, C3, C5, E4, B5, the code side of F2 (2026-12-02); on 2026-12-07, in code only: iOS server state restoration and the unread badge (F2), and the
 Bluetooth error pass (see Deferred), and **F1, end-to-end encryption of each link**
-(`design-f1-encryption.md`; unit-tested on both crypto providers, not device-verified).
+(`design-f1-encryption.md`; unit-tested on both crypto providers, not device-verified), and
+E4's direct reply from a notification (not device-verified).
 
 **#15 and #16 are both fixed and device-verified** (`device-test-findings.md`). #15
 (server→client messaging broken because the GATT server never receives `onMtuChanged`) was
@@ -367,7 +368,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
   explicitly told to be "Server Mode". A standard chat app is both roles at once, so any two
   installs simply talk. This is a genuine architectural change and should be decided early,
   because Phases B and C assume symmetry.
-- **E4. Notification fixes.** **DONE except direct reply (2026-11-18).** Previously every
+- **E4. Notification fixes.** **DONE (2026-11-18; direct reply 2026-12-07, not device-verified).** Previously every
   message spawned its own notification (`notificationId++`) with no `contentIntent`, so tapping
   one did nothing. Now:
   - one `MessagingStyle` notification per conversation, posted under the conversation id as tag.
@@ -383,9 +384,16 @@ This is what makes the app *feel* like a chat app rather than a demo.
   - iOS: notifications grouped per conversation (`threadIdentifier`) and cleared on open, and
     the app now **asks for notification permission**. It never did, so iOS could not show any.
 
-  **Not done:** direct reply. Sending lives inside the chat ViewModels (the client one also
-  owns the outbox), so a reply from a notification first needs sending extracted into a shared
-  component. iOS tap-to-open needs a `UNUserNotificationCenterDelegate`. Both are in Deferred.
+  **Direct reply (2026-12-07):** sending moved out of the three chat ViewModels into
+  `MessageSender` (a single), which also serves `NotificationReplies`. A reply resolves its
+  route as the chat list does (`peerReachedAsServer`, defect #19), so it goes as client, as
+  server, or to the group. A client not connected to that peer queues it; the outbox still
+  drains only when that chat is next connected. Android: a Reply action (`RemoteInput`,
+  `NotificationReplyReceiver`); the reply is added to the notification as ours, marked if it
+  did not go. iOS: a text-input action in the `message` category; a reply that did not go is
+  followed by a short notification. Tested in the two-phone suite (6 cases); the platform
+  halves (the actions, the receiver, the iOS delegate) build, but have not been tried on a
+  device or a simulator yet. iOS tap-to-open was done in F2.
   Verified: unit tests, Android build, iOS simulator build and launch. Not yet verified on a
   phone.
 - **E5. Connection-state UX** — **PARTLY DONE** (Phase 9, merged): a reconnecting banner and a
@@ -412,8 +420,8 @@ This is what makes the app *feel* like a chat app rather than a demo.
   `Envelope.Sealed` (ChaCha20-Poly1305, a 64-wide replay window). Capability `sealed`; a
   peer that announces it without sending a key is refused as a downgrade. Sends now wait for
   *both* profiles, since the keys are trusted only then. The chat's top bar says "Encrypted".
-  iOS state restoration keeps a resumed link's keys in `LinkMemory` (NSUserDefaults) while the
-  link lives — moving that to the Keychain is open. Tested: RFC 7748 and RFC 8439 vectors on
+  iOS state restoration keeps a resumed link's keys in `LinkMemory`, in the Keychain, while the
+  link lives. A review pass fixed a replayed profile resetting the replay window (design §5c). Tested: RFC 7748 and RFC 8439 vectors on
   BouncyCastle and CryptoKit, gate and transport tests, the two-phone e2e suite sealed end to
   end. Design: `design-f1-encryption.md`.
 - **F2. iOS parity.** Run the same two-device matrix cross-platform, add Info.plist usage
@@ -496,7 +504,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
 1. ~~**A1 + A2 + A3 as a single piece of work.**~~ Done.
 2. ~~**E1 (foreground service).**~~ Done.
 3. ~~**B + C.**~~ Done (2026-11-17/18), except C4 (parked, see Deferred).
-4. ~~**E4 (notification fixes).**~~ Done (2026-11-18), except direct reply.
+4. ~~**E4 (notification fixes).**~~ Done (2026-11-18; direct reply 2026-12-07).
 5. **Next:** verify E4, B5 and C3 on two phones (none of them has run on a device yet), then
    F2 (iOS on a device).
 6. **Proposed:** M1–M6 from `design-identity-conversations.md`, then F0. F1 can start once
@@ -515,7 +523,6 @@ Tracked in claude-mem work state as `deferred-debts`, so it resurfaces at sessio
 | **Seeded database fixtures** | Parked indefinitely (user, 2026-11-18). Every test builds its world from fakes; no test opens a real Room database. | No date. Revisit only if something a fixture would have caught actually bites — the `ConversationDao` summary join is the exposed surface. |
 | **`DeliveryStatus.Delivered`** | Never set; the status jumps `Sent` → `Read`. | Needs a transport-level ack distinct from the read receipt. |
 | **Read receipts from the server's Group Chat** | A message mirrored into `broadcast` does not record which client sent it, so there is no one to address a receipt to. | If group chat gets real use: store the sender's peer id on mirrored rows. |
-| **E4 direct reply** | Needs sending pulled out of the chat ViewModels into a shared component first. | Do that extraction when a second caller (direct reply, or a share target) needs it. |
 | **Typing indicator on server screens** | Wired client-side only. | Cheap; fold into B/C when touching those screens. |
 | **D3 message grouping, D2 tap-to-retry** | Separators and relative times shipped; these did not. | Polish pass after C. |
 | ~~**Naming a peer before you connect to it**~~ | **Done in M1 (2026-12-04):** a server advertises its display name (service data on Android, local name on iOS), so the picker shows it before anyone connects. Left over: the default display name is still the literal `"Bluechat"` until the user sets one. | Change the default when it bites: a first-run prompt, or the device model as a default. |

@@ -11,7 +11,10 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import com.bluechat.domain.messaging.MessageSender
+import kotlin.time.Clock
 
 /**
  * One `MessagingStyle` notification per conversation (E4).
@@ -24,6 +27,10 @@ import androidx.core.content.ContextCompat
  *
  * Tapping opens the app on that conversation. The launch intent carries
  * [EXTRA_CONVERSATION_ID], which `MainActivity` hands to `ConversationDeepLinks`.
+ *
+ * **Reply** (E4) answers without opening the app: [NotificationReplyReceiver] gets the text
+ * and sends it through `NotificationReplies`; [showReply] then adds it to the notification as
+ * ours. Android shows a spinner on the notification until it is posted again, so it always is.
  */
 class AndroidMessageNotifier(
     private val context: Context,
@@ -52,6 +59,25 @@ class AndroidMessageNotifier(
         val sender = Person.Builder().setName(senderName).setKey(conversationId).build()
         val style = activeStyle(conversationId) ?: NotificationCompat.MessagingStyle(self)
         style.addMessage(text, timestamp, sender)
+        post(conversationId, style, alertOnce = false)
+    }
+
+    override fun showReply(conversationId: String, text: String, outcome: MessageSender.Outcome) {
+        if (!canNotify()) return
+        // Dismissed meanwhile: there is nothing left to update, and no reason to bring it back.
+        val style = activeStyle(conversationId) ?: return
+        val shown = when (outcome) {
+            MessageSender.Outcome.Sent -> text
+            MessageSender.Outcome.Queued -> "$text (sends when connected)"
+            MessageSender.Outcome.Failed -> "$text (not sent: open the chat to try again)"
+            MessageSender.Outcome.Impossible -> "Cannot reply here: open the chat"
+        }
+        // A null person is the style's own user: shown as ours.
+        style.addMessage(shown, Clock.System.now().toEpochMilliseconds(), null as Person?)
+        post(conversationId, style, alertOnce = true)
+    }
+
+    private fun post(conversationId: String, style: NotificationCompat.MessagingStyle, alertOnce: Boolean) {
         // Keep the notification readable. The full history is one tap away.
         while (style.messages.size > MAX_MESSAGES) style.messages.removeAt(0)
 
@@ -61,10 +87,27 @@ class AndroidMessageNotifier(
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openConversationIntent(conversationId))
+            .addAction(replyAction(conversationId))
+            .setOnlyAlertOnce(alertOnce)
             .setAutoCancel(true)
             .build()
 
         manager.notify(conversationId, NOTIFICATION_ID, notification)
+    }
+
+    private fun replyAction(conversationId: String): NotificationCompat.Action {
+        val input = RemoteInput.Builder(KEY_REPLY_TEXT).setLabel("Reply").build()
+        val intent = Intent(context, NotificationReplyReceiver::class.java)
+            .putExtra(EXTRA_CONVERSATION_ID, conversationId)
+        // Mutable: the system writes the typed text into it. One per conversation, as below.
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val pending = PendingIntent.getBroadcast(context, conversationId.hashCode(), intent, flags)
+        return NotificationCompat.Action.Builder(android.R.drawable.ic_menu_send, "Reply", pending)
+            .addRemoteInput(input)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(false)
+            .build()
     }
 
     override fun cancel(conversationId: String) {
@@ -105,6 +148,7 @@ class AndroidMessageNotifier(
 
     companion object {
         const val EXTRA_CONVERSATION_ID = "com.bluechat.extra.CONVERSATION_ID"
+        internal const val KEY_REPLY_TEXT = "com.bluechat.extra.REPLY_TEXT"
 
         private const val CHANNEL_ID = "bluechat_messages"
         private const val CHANNEL_NAME = "Messages"

@@ -1,5 +1,7 @@
 package com.bluechat.di
 
+import com.bluechat.domain.notification.NotificationReplies
+
 import com.bluechat.data.ble.KableCentralController
 import com.bluechat.data.db.ChatDatabase
 import com.bluechat.data.db.createDatabase
@@ -10,6 +12,7 @@ import com.bluechat.data.repository.ConversationRepositoryImpl
 import com.bluechat.data.repository.MessageQueueRepositoryImpl
 import com.bluechat.data.repository.PeerDirectoryImpl
 import com.bluechat.domain.messaging.IncomingMessageCoordinator
+import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.domain.messaging.MessageIntake
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.presence.PresenceTracker
@@ -70,6 +73,8 @@ val sharedModule = module {
     // Spelled out: singleOf would also try to inject the clock and tick parameters.
     single { PresenceTracker(bleController = get(), server = get(), contactRepository = get()) }
     singleOf(::ConversationDeepLinks)
+    singleOf(::MessageSender)
+    singleOf(::NotificationReplies)
     singleOf(::BleSessionMonitor)
 
     viewModelOf(::ContactsViewModel)
@@ -83,6 +88,7 @@ val sharedModule = module {
             topicId = params.values.getOrNull(1) as String?,
             conversationDirectory = get(),
             radio = get(),
+            sender = get(),
         )
     }
     viewModelOf(::ServerViewModel)
@@ -91,6 +97,7 @@ val sharedModule = module {
             params[0], get(), get(), get(), get(),
             topicId = params.values.getOrNull(1) as String?,
             conversationDirectory = get(),
+            sender = get(),
         )
     }
     viewModelOf(::BroadcastChatViewModel)

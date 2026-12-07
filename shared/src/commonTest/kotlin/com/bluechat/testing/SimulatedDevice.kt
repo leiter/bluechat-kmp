@@ -1,5 +1,7 @@
 package com.bluechat.testing
 
+import com.bluechat.domain.messaging.MessageSender
+
 import com.bluechat.data.ble.simulated.SimulatedAir
 import com.bluechat.data.ble.simulated.SimulatedCentral
 import com.bluechat.data.ble.simulated.SimulatedPeripheralServer
@@ -50,7 +52,7 @@ class SimulatedDevice(
     val peerDirectory = PeerDirectoryImpl(contactDao)
     val contactRepository = ContactRepositoryImpl(contactDao)
     val queueRepository = MessageQueueRepositoryImpl(pendingDao)
-    val conversations = InMemoryConversationFlags()
+    val conversations = InMemoryConversationFlags(chatDao, contactDao)
     val conversationDirectory = InMemoryConversationDirectory()
 
     val notifier = RecordingMessageNotifier()
@@ -67,6 +69,9 @@ class SimulatedDevice(
         confined = requireNotNull(scope.coroutineContext[CoroutineDispatcher]),
         advertisedName = name,
     )
+
+    /** Sending, as the app's single: the chat screens and notification replies share it. */
+    val sender by lazy { MessageSender(chatRepository, queueRepository, client, server, conversations) }
 
     init {
         IncomingMessageCoordinator(
@@ -90,6 +95,7 @@ class SimulatedDevice(
         peerDirectory = peerDirectory,
         messageQueueRepository = queueRepository,
         conversationVisibility = visibility,
+        sender = sender,
     )
 
     /** The server-role chat screen for the client at [clientAddress]. */
@@ -99,9 +105,10 @@ class SimulatedDevice(
         chatRepository = chatRepository,
         peerDirectory = peerDirectory,
         conversationVisibility = visibility,
+        sender = sender,
     )
 
-    fun groupChat() = BroadcastChatViewModel(server = server, chatRepository = chatRepository)
+    fun groupChat() = BroadcastChatViewModel(server = server, chatRepository = chatRepository, sender = sender)
 
     /** Everything stored for one conversation, oldest first. */
     fun messagesIn(conversationId: String) =

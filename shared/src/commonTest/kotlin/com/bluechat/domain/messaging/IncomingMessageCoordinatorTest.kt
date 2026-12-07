@@ -366,6 +366,8 @@ private class RecordingNotifier : MessageNotifier {
     override fun cancel(conversationId: String) {
         cancelled += conversationId
     }
+
+    override fun showReply(conversationId: String, text: String, outcome: MessageSender.Outcome) {}
 }
 
 private class FakePeerDirectory : PeerDirectory {

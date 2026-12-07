@@ -1,5 +1,9 @@
 package com.bluechat.presentation.chat
 
+import com.bluechat.domain.messaging.MessageSender
+import com.bluechat.presentation.conversations.FakeConversationRepository
+import com.bluechat.presentation.conversations.FakePeripheralServer
+
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import com.bluechat.domain.model.Contact
@@ -63,10 +67,13 @@ class ChatViewModelTest {
         bleController = fakeBleController,
         chatRepository = fakeChatRepository,
         peerDirectory = FakePeerDirectory(key, contact),
-        messageQueueRepository = FakeMessageQueue(),
+        messageQueueRepository = queue,
         conversationVisibility = ConversationVisibility(),
         topicId = topicId,
+        sender = MessageSender(fakeChatRepository, queue, fakeBleController, FakePeripheralServer(), FakeConversationRepository()),
     )
+
+    private val queue = FakeMessageQueue()
 
     @Test
     fun `in a topic - a message is stored there and sent with the topic's id - M2`() = runTest {

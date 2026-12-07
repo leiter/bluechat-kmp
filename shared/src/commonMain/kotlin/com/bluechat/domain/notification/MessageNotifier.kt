@@ -1,5 +1,7 @@
 package com.bluechat.domain.notification
 
+import com.bluechat.domain.messaging.MessageSender
+
 /**
  * Shows incoming messages as system notifications, **one per conversation** (E4).
  *
@@ -19,4 +21,10 @@ interface MessageNotifier {
 
     /** Removes [conversationId]'s notification, if one is showing. */
     fun cancel(conversationId: String)
+
+    /**
+     * A reply typed into [conversationId]'s notification went out as [outcome] (E4): show it
+     * there, and say so if it was not sent.
+     */
+    fun showReply(conversationId: String, text: String, outcome: MessageSender.Outcome)
 }
