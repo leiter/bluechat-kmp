@@ -118,6 +118,8 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
   Kotlin 2.3.21 and KSP 2.3.15; kable keeps its own Kotlin 2.2.21.
 - Schema version 12 (no table changed; wipes contacts keyed on pre-M3 ids).
 - **Tested:** unit tests (237), with the two-phone e2e suite now running the real handshake, and the iOS UI tests in demo mode.
+- **Follow-ups (2026-12-07):** own key in Settings, "Verified"/"Unverified" in the chat's top
+  bar, and the namesake hint in Contacts (design §5.5).
   Since 2026-12-07 the unit tests (240, with the RFC 8032 Ed25519 vectors) also run on the iOS
   simulator (`./gradlew :shared:iosSimulatorArm64Test`), so the handshake is tested against
   CryptoKit as well as BouncyCastle: both derive the RFC's public keys and accept its

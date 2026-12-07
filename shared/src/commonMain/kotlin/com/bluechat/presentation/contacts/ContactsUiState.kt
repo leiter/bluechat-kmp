@@ -32,6 +32,24 @@ data class ContactsUiState(
 
     fun presenceOf(contact: Contact): Presence = presence[contact.contactId] ?: Presence.NotNearby
 
+    /**
+     * M3 (design §5.4): the name an *older* contact already goes by, if [contact] shares it.
+     * Someone you know showing up with a new key is a new contact, which is right, but it
+     * should not pass for the one you know: "You already have a contact named Anna". Only the
+     * newer of the two carries it. Renaming either one makes it go away.
+     */
+    fun olderNamesakeOf(contact: Contact): String? {
+        if (!contact.isNamed) return null
+        val name = contact.displayName.trim()
+        return contacts.firstOrNull { other ->
+            other.contactId != contact.contactId &&
+                other.isNamed &&
+                other.displayName.trim().equals(name, ignoreCase = true) &&
+                (other.firstSeenAt < contact.firstSeenAt ||
+                    (other.firstSeenAt == contact.firstSeenAt && other.contactId < contact.contactId))
+        }?.displayName?.trim()
+    }
+
     val isEmpty: Boolean get() = isLoaded && contacts.isEmpty()
     val hasNoMatches: Boolean get() = isLoaded && contacts.isNotEmpty() && visibleContacts.isEmpty()
 }

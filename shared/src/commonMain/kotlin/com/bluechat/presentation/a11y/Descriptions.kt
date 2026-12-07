@@ -44,6 +44,12 @@ fun connectionStateLabel(state: ConnectionState): String = when (state) {
     ConnectionState.Disconnected -> "Not connected"
 }
 
+/** M3: whether the chat's peer proved who it is. */
+fun peerIdentityLabel(identity: com.bluechat.presentation.chat.PeerIdentity): String = when (identity) {
+    com.bluechat.presentation.chat.PeerIdentity.Verified -> "Verified"
+    com.bluechat.presentation.chat.PeerIdentity.Unverified -> "Unverified"
+}
+
 fun serverStateLabel(state: ServerState): String = when (state) {
     ServerState.Advertising -> "Running: others can find you"
     ServerState.WaitingForBluetooth -> "Waiting for Bluetooth"

@@ -4,7 +4,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.GppMaybe
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -19,6 +25,7 @@ import com.bluechat.domain.model.ConnectionState
 import com.bluechat.presentation.components.BackButton
 import com.bluechat.presentation.components.ConnectionStatus
 import com.bluechat.presentation.components.SignalStrengthIndicator
+import com.bluechat.presentation.a11y.peerIdentityLabel
 import com.bluechat.util.SignalStrength
 
 /**
@@ -38,6 +45,8 @@ fun ChatTopBar(
     canDisconnect: Boolean,
     onDisconnect: () -> Unit,
     onBack: () -> Unit,
+    /** M3: said in words beside the status, never colour alone; nothing when unknown. */
+    peerIdentity: PeerIdentity? = null,
 ) {
     TopAppBar(
         title = {
@@ -54,6 +63,10 @@ fun ChatTopBar(
                         Spacer(Modifier.width(8.dp))
                         SignalStrengthIndicator(signalStrength)
                     }
+                    if (peerIdentity != null) {
+                        Spacer(Modifier.width(8.dp))
+                        PeerIdentityLabel(peerIdentity)
+                    }
                 }
             }
         },
@@ -69,4 +82,29 @@ fun ChatTopBar(
             }
         },
     )
+}
+
+/** "Verified" with a shield, or "Unverified" with a warning sign; the icon is decoration. */
+@Composable
+private fun PeerIdentityLabel(identity: PeerIdentity) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = when (identity) {
+                PeerIdentity.Verified -> Icons.Outlined.VerifiedUser
+                PeerIdentity.Unverified -> Icons.Outlined.GppMaybe
+            },
+            contentDescription = null,
+            tint = when (identity) {
+                PeerIdentity.Verified -> MaterialTheme.colorScheme.onSurfaceVariant
+                PeerIdentity.Unverified -> MaterialTheme.colorScheme.error
+            },
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = peerIdentityLabel(identity),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }

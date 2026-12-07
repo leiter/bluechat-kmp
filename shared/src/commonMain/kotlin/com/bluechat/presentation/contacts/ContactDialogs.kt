@@ -15,10 +15,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.bluechat.domain.model.Contact
+import com.bluechat.presentation.components.Fingerprint
 
 /** A local nickname; empty falls back to the name the peer announced. */
 @Composable
@@ -103,13 +102,4 @@ fun CompareKeysDialog(contact: Contact, ownFingerprint: String, onDismiss: () ->
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
-}
-
-/** One labelled fingerprint, read out as one element so the digits are not split from their label. */
-@Composable
-private fun Fingerprint(label: String, fingerprint: String) {
-    Column(Modifier.semantics(mergeDescendants = true) {}) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        Text(fingerprint, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
-    }
 }

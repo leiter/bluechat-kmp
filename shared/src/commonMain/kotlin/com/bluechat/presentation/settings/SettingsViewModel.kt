@@ -3,6 +3,7 @@ package com.bluechat.presentation.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.demo.DemoModeSettings
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.ThemePreference
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.launch
 class SettingsViewModel(
     private val appPreferences: AppPreferences,
     private val demoMode: DemoModeSettings,
+    private val identity: LocalIdentity,
 ) : ViewModel() {
 
     private val demoModeEnabled = MutableStateFlow(demoMode.isEnabled)
@@ -29,8 +31,9 @@ class SettingsViewModel(
             demoModeAvailable = demoMode.isAvailable,
             demoModeEnabled = demoEnabled,
             demoModeActive = demoMode.isActive,
+            ownFingerprint = identity.fingerprint,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState(ownFingerprint = identity.fingerprint))
 
     /** Stored now, applied at the next app start: the Bluetooth objects are created once. */
     fun setDemoMode(enabled: Boolean) {

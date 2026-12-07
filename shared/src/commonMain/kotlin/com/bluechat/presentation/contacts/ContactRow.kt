@@ -60,6 +60,8 @@ fun ContactRow(
     onToggleBlocked: () -> Unit,
     onDelete: () -> Unit,
     onShowKey: () -> Unit,
+    /** The name of an older contact this one shares its name with (M3); see `olderNamesakeOf`. */
+    olderNamesake: String? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val actions = listOf(
@@ -77,6 +79,8 @@ fun ContactRow(
     // B5: reachability first, because it decides what the user can do next.
     val reachability = presenceLabel(presence) ?: "Last seen ${formatRelativeTime(contact.lastSeenAt)}"
     val detail = when {
+        // M3: first, because it is the one that matters for trust. A new key under a known name.
+        olderNamesake != null -> "You already have a contact named “$olderNamesake”"
         // Showing the claimed name only when it differs makes a local rename visible, instead
         // of quietly hiding what the peer calls itself.
         contact.nickname != null && !contact.announcedName.isNullOrBlank() ->

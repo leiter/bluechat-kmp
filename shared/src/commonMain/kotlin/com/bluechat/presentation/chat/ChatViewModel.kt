@@ -103,11 +103,13 @@ class ChatViewModel(
         conversationKey.flatMapLatest(messageQueueRepository::getPendingCount),
         bleController.reconnectAttempt,
         bleController.rssi,
-    ) { base, pendingCount, reconnectAttempt, rssi ->
+        peerDirectory.observePeerIdentity(transportId),
+    ) { base, pendingCount, reconnectAttempt, rssi, peerIdentity ->
         base.copy(
             pendingMessageCount = pendingCount,
             reconnectAttempt = reconnectAttempt,
             signalStrength = SignalStrength.fromRssi(rssi),
+            peerIdentity = peerIdentity,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
 

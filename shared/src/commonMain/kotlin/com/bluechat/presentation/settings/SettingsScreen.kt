@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bluechat.domain.repository.ThemePreference
 import com.bluechat.presentation.components.BackButton
+import com.bluechat.presentation.components.Fingerprint
 import com.bluechat.presentation.components.SectionHeader
 
 /**
@@ -73,6 +74,20 @@ fun SettingsScreen(
                     supportingText = { Text("Shown to the people you chat with.") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+
+                SectionHeader("Your key")
+                Fingerprint(
+                    label = "Fingerprint",
+                    fingerprint = state.ownFingerprint,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Text(
+                    "Others see this under Contacts → Compare keys. If it matches what their " +
+                        "phone shows for you, they are talking to this phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
                 )
 
                 SectionHeader("Appearance")

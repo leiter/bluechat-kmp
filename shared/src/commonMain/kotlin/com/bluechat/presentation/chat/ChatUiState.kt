@@ -16,4 +16,6 @@ data class ChatUiState(
     val signalStrength: SignalStrength = SignalStrength.None,
     /** A manual Connect is running: the offline notice says so instead of inviting another tap. */
     val isConnecting: Boolean = false,
+    /** M3: verified or not, beside the connection status; `null` for the group chat or an unknown peer. */
+    val peerIdentity: PeerIdentity? = null,
 )

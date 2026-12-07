@@ -11,4 +11,6 @@ data class SettingsUiState(
     val demoModeEnabled: Boolean = false,
     /** Whether this run is in demo mode. Differs from [demoModeEnabled] until a restart. */
     val demoModeActive: Boolean = false,
+    /** M3: this install's key fingerprint, to compare before there is any contact to compare with. */
+    val ownFingerprint: String = "",
 )

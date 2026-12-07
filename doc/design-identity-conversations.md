@@ -309,6 +309,12 @@ B → A   Profile(displayName, sig = signB("bluechat-v2" ‖ nonceA ‖ pubKeyA 
   Contacts → a contact's menu → "Compare keys" shows theirs and ours. A contact named but not
   verified reads "Unverified" in its row.
 - **Schema 12.** No table changed. The bump wipes every contact and chat keyed on a pre-M3 UUID.
+- **Follow-ups (2026-12-07).** Settings shows your own key ("Your key"), so it can be compared
+  before there is a contact. The chat's top bar says "Verified" or "Unverified" beside the
+  connection status, derived from the peer's id like `Contact.isVerified`
+  (`observePeerIdentity`). A contact whose name an *older* contact already has reads "You
+  already have a contact named …" in its row (`ContactsUiState.olderNamesakeOf`); renaming
+  either ends it.
 
 ---
 

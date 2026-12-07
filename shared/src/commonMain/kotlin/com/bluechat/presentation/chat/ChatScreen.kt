@@ -48,6 +48,7 @@ fun ChatScreen(
                 canDisconnect = leavesConnection && state.connectionState != ConnectionState.Disconnected,
                 onDisconnect = onLeave,
                 onBack = onBack ?: onLeave,
+                peerIdentity = state.peerIdentity,
             )
         },
         modifier = modifier,

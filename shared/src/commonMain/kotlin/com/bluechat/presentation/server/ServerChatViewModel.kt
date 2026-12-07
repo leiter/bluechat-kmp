@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.stateIn
+import com.bluechat.presentation.chat.observePeerIdentity
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -60,10 +61,12 @@ class ServerChatViewModel(
         conversationKey.flatMapLatest(chatRepository::getMessagesForConversation),
         title,
         server.connectedClients,
-    ) { ui, messages, peerName, clients ->
+        peerDirectory.observePeerIdentity(transportId),
+    ) { ui, messages, peerName, clients, peerIdentity ->
         ui.copy(
             messages = messages,
             deviceName = peerName,
+            peerIdentity = peerIdentity,
             // Read from the live client list rather than hardcoded true. Since #19 the chat
             // list opens this screen for a client of ours whether or not it is connected --
             // that is the point, because no other screen can reply to one -- so the indicator

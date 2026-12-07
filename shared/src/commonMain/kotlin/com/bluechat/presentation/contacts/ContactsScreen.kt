@@ -92,6 +92,7 @@ fun ContactsScreen(
                             onToggleBlocked = { onSetBlocked(contact.contactId, !contact.isBlocked) },
                             onDelete = { deleting = contact },
                             onShowKey = { comparingKeys = contact },
+                            olderNamesake = state.olderNamesakeOf(contact),
                         )
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant,
