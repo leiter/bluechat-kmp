@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.repository.BluetoothRadio
 import com.bluechat.domain.repository.ContactRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,15 +16,30 @@ import kotlinx.coroutines.launch
 class DeviceViewModel(
     private val bleController: BleController,
     private val contactRepository: ContactRepository,
+    radio: BluetoothRadio,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(DeviceUiState())
+
+    /** The radio's problem, if any, else the client's error. */
+    private val error = combine(radio.state, bleController.lastError) { radioState, error ->
+        radioState.problem ?: error
+    }
+
+    init {
+        // The sticky copy below outlived its cause (#21's family): whatever the picker last
+        // complained about is superseded once the radio is the problem, and must not come back
+        // when the radio does.
+        viewModelScope.launch {
+            radio.state.collect { if (it.isProblem) _state.update { s -> s.copy(errorMessage = null) } }
+        }
+    }
 
     val state = combine(
         _state,
         bleController.scannedDevices,
         bleController.connectionState,
-        bleController.lastError,
+        error,
         contactRepository.observeAll(),
     ) { state, devices, connState, error, contacts ->
         state.copy(

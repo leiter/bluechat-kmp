@@ -49,6 +49,8 @@ import kotlin.time.Clock
  * @param scope where profile announcements and callback work run.
  * @param reportError receives failures of best-effort sends (profile, read receipt), which
  *   have no caller to throw to. The platform server shows these as its `lastError`.
+ * @param retractError withdraws a message this core reported, once its cause is gone, but only
+ *   if it is still the one showing: `lastError.compareAndSet(message, null)`.
  * @param linkMemory where finished handshakes are kept for a relaunched process ([resumeClients]);
  *   iOS only.
  */
@@ -60,6 +62,7 @@ internal class PeripheralServerCore<C : Any>(
     private val scope: CoroutineScope,
     private val reportError: (String) -> Unit,
     private val linkMemory: LinkMemory? = null,
+    private val retractError: (String) -> Unit = {},
 ) {
 
     /** The platform's half: how to reach one client. */
@@ -119,6 +122,9 @@ internal class PeripheralServerCore<C : Any>(
 
     private val clients = linkedMapOf<String, Client>()
 
+    /** Clients whose identity check failed (M3); the message stays while any of them is here. */
+    private val failedIdentity = mutableSetOf<String>()
+
     private var nextMessageId = 0
     private val codec = ProtocolCodec(nextMessageId = { nextMessageId++ })
 
@@ -162,6 +168,8 @@ internal class PeripheralServerCore<C : Any>(
      */
     fun clientGone(id: String) = onConfined {
         linkMemory?.forget(id)
+        identityCleared(id)
+        retractError(HANDSHAKE_TIMEOUT_MESSAGE)
         if (clients.remove(id) != null) {
             codec.forget(id)
             publish()
@@ -171,6 +179,9 @@ internal class PeripheralServerCore<C : Any>(
     /** The server stopped, or Bluetooth turned off: every connection is gone. */
     fun allClientsGone() = onConfined {
         linkMemory?.forgetAll()
+        failedIdentity.clear()
+        retractError(IDENTITY_FAILED_MESSAGE)
+        retractError(HANDSHAKE_TIMEOUT_MESSAGE)
         clients.keys.forEach(codec::forget)
         clients.clear()
         publish()
@@ -191,11 +202,17 @@ internal class PeripheralServerCore<C : Any>(
         }
         val admission = client.gate.admit(envelope)
         admission.refused?.let { bleLog("Server", "refused from $id: $it") }
+        if (admission.identityFailure) {
+            // Not only the log (M3): the user should know why a connected phone says nothing.
+            failedIdentity += id
+            reportError(IDENTITY_FAILED_MESSAGE)
+        }
         if (admission.answerWithProfile) {
             if (client.subscribed) scope.launch { sendProfileTo(id, client) } else client.owesProfile = true
         }
         val admitted = admission.deliver ?: return@onConfined
         if (admitted is Envelope.Profile) {
+            identityCleared(id)
             nameClient(id, admitted.displayName)
             linkMemory?.remember(id, RememberedLink(admitted.senderId, client.gate.verified, client.profileName))
         }
@@ -234,7 +251,12 @@ internal class PeripheralServerCore<C : Any>(
 
     /** @throws IllegalStateException if [id] is not connected, or leaves part-way. */
     suspend fun sendTo(id: String, messageId: String, body: String, conversationId: String? = null) {
-        check(awaitHandshake(id)) { "Client $id has not finished the handshake" }
+        if (!awaitHandshake(id)) {
+            // The chat screen only marks the message Failed; this says why. Retracted when the
+            // client gets our profile (sendProfileTo) or leaves.
+            if (withContext(confined) { id in clients }) reportError(HANDSHAKE_TIMEOUT_MESSAGE)
+            error(HANDSHAKE_TIMEOUT_MESSAGE)
+        }
         send(id, textEnvelope(messageId, body, conversationId), Mode.Required)
     }
 
@@ -257,7 +279,10 @@ internal class PeripheralServerCore<C : Any>(
     private suspend fun sendProfileTo(id: String, client: Client) {
         client.helloSent.await()
         val profile = client.gate.profile(preferences.displayName.first())
-        if (send(id, profile, Mode.BestEffort)) client.profileSent.complete(Unit)
+        if (send(id, profile, Mode.BestEffort)) {
+            client.profileSent.complete(Unit)
+            retractError(HANDSHAKE_TIMEOUT_MESSAGE)
+        }
     }
 
     /**
@@ -334,6 +359,11 @@ internal class PeripheralServerCore<C : Any>(
         publish()
     }
 
+    /** [id] proved itself, or left: the identity message goes once no failed client is left. */
+    private fun identityCleared(id: String) {
+        if (failedIdentity.remove(id) && failedIdentity.isEmpty()) retractError(IDENTITY_FAILED_MESSAGE)
+    }
+
     private fun publish() {
         _connectedClients.value = clients.map { (id, client) -> ConnectedClient(identifier = id, name = client.name) }
     }
@@ -345,5 +375,11 @@ internal class PeripheralServerCore<C : Any>(
     companion object {
         /** How long a send waits for a client that has just connected to finish its handshake. */
         const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
+
+        const val IDENTITY_FAILED_MESSAGE =
+            "A phone connected to you failed the identity check, so Bluechat ignores what it sends."
+        const val HANDSHAKE_TIMEOUT_MESSAGE =
+            "That phone has not finished the identity check yet, so the message was not sent. " +
+                "Try again in a moment."
     }
 }

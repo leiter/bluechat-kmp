@@ -1,5 +1,6 @@
 package com.bluechat.data.ble
 
+import com.bluechat.domain.model.RadioState
 import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
@@ -78,6 +79,9 @@ class KableCentralControllerTest {
         /** When true, writes are never acknowledged. */
         var hangWrites = false
 
+        /** A server that never sends its Hello: the handshake cannot finish. */
+        var silent = false
+
         var closed = false
         val written = mutableListOf<ByteArray>()
         val inbound = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
@@ -133,6 +137,7 @@ class KableCentralControllerTest {
             inbound.onSubscription {
                 // The CCCD write: a real server answers it with its Hello.
                 subscribed = true
+                if (silent) return@onSubscription onSubscription()
                 frames(gate.hello()).forEach { emit(it) }
                 if (owesProfile) {
                     owesProfile = false
@@ -164,7 +169,11 @@ class KableCentralControllerTest {
     }
 
     /** Not `backgroundScope`, which `advanceUntilIdle()` does not drain. */
-    private fun runController(block: suspend TestScope.(Setup) -> Unit) = runTest {
+    private fun runController(
+        radio: FixedBluetoothRadio = FixedBluetoothRadio(),
+        silentServer: Boolean = false,
+        block: suspend TestScope.(Setup) -> Unit,
+    ) = runTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         try {
             val events = mutableListOf<String>()
@@ -174,9 +183,12 @@ class KableCentralControllerTest {
                 identity = clientIdentity,
                 scope = scope,
                 peripheralFor = { _ ->
-                    FakePeripheral("p${peripherals.size + 1}", events, serverIdentity).also { peripherals += it }
+                    FakePeripheral("p${peripherals.size + 1}", events, serverIdentity)
+                        .also { it.silent = silentServer }
+                        .also { peripherals += it }
                 },
                 rssiPollIntervalMillis = 0,
+                radio = radio,
             )
             val received = mutableListOf<PeerMessage>()
             controller.incomingMessages.onEach { received += it }.launchIn(scope)
@@ -412,5 +424,57 @@ class KableCentralControllerTest {
         assertTrue("not allowed" in s.controller.describeScanFailure(unauthorized))
         assertTrue("does not support" in s.controller.describeScanFailure(unsupported))
         assertEquals("Scan failed: Scanning too frequently", s.controller.describeScanFailure(other))
+    }
+
+    // --- The Bluetooth error pass -------------------------------------------------------------
+
+    @Test
+    fun `while Bluetooth is off a dropped link waits for it - without using up its attempts`() {
+        val radio = FixedBluetoothRadio()
+        runController(radio) { s ->
+            s.controller.connect(server)
+            advanceUntilIdle()
+
+            radio.state.value = RadioState.Off
+            s.latest.drop()
+            // Far longer than the five attempts' backoff: before, the link was abandoned here.
+            advanceTimeBy(30 * 60_000L)
+            runCurrent()
+            assertEquals(1, s.peripherals.size, "it tried to reconnect with Bluetooth off")
+            assertEquals(ConnectionState.Reconnecting, s.controller.connectionState.value)
+            assertNull(s.controller.lastError.value)
+
+            radio.state.value = RadioState.On
+            advanceUntilIdle()
+            assertEquals(2, s.peripherals.size)
+            assertEquals(ConnectionState.Connected, s.controller.connectionState.value)
+        }
+    }
+
+    @Test
+    fun `a send that times out in the handshake says why - until the handshake completes`() =
+        runController(silentServer = true) { s ->
+            s.controller.connect(server)
+            advanceUntilIdle()
+
+            assertFailsWith<IllegalStateException> { s.controller.send("m1", "too early") }
+            assertEquals(KableCentralController.HANDSHAKE_TIMEOUT_MESSAGE, s.controller.lastError.value)
+
+            // The server finally says hello; our profile goes out, and the message retires.
+            s.latest.frames(s.latest.gate.hello()).forEach { s.latest.inbound.emit(it) }
+            advanceUntilIdle()
+            assertNull(s.controller.lastError.value)
+        }
+
+    @Test
+    fun `a server that names someone else is reported - not only logged`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+
+        serverFrames("forged", senderId = KeyPairIdentity.generate().peerId).forEach { s.latest.inbound.emit(it) }
+        advanceUntilIdle()
+
+        assertEquals(KableCentralController.IDENTITY_FAILED_MESSAGE, s.controller.lastError.value)
+        assertTrue(s.received.none { it is PeerMessage.Text })
     }
 }

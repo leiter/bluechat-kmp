@@ -9,6 +9,7 @@ import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.repository.BluetoothRadio
 import com.juul.kable.Advertisement
 import com.juul.kable.ExperimentalApi
 import com.juul.kable.Peripheral
@@ -78,15 +79,18 @@ class KableCentralController internal constructor(
      * their scheduler's, so `advanceTimeBy` drives the scan's own delays too.
      */
     scanDispatcher: CoroutineContext? = null,
+    /** Whether Bluetooth can be used at all; reconnects and scan retries wait for it. */
+    private val radio: BluetoothRadio = FixedBluetoothRadio(),
 ) : BleController {
 
-    constructor(appPreferences: AppPreferences, identity: LocalIdentity) : this(
+    constructor(appPreferences: AppPreferences, identity: LocalIdentity, radio: BluetoothRadio) : this(
         appPreferences = appPreferences,
         identity = identity,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         peripheralFor = null,
         advertisements = null,
         scanDispatcher = null,
+        radio = radio,
     )
 
     /** One connection attempt to one device. Replaced, never reused, on every (re)connect. */
@@ -270,7 +274,16 @@ class KableCentralController internal constructor(
                         // and a scan failure that left no trace cost time to diagnose twice.
                         log("scan failed: ${e::class.simpleName}: ${e.message}")
                         _lastError.value = describeScanFailure(e)
-                        delay(SCAN_RETRY_MILLIS)
+                        // With the radio off, retry the moment it is back rather than up to
+                        // 10 s later; only then can the scan clear this message. One scan per
+                        // switch-on stays well inside Android's five per 30 seconds.
+                        if (radio.state.value.isProblem) {
+                            radio.state.first { !it.isProblem }
+                            // The cause is gone; don't leave it up for the retry's grace period.
+                            _lastError.compareAndSet(BLUETOOTH_OFF_SCAN_MESSAGE, null)
+                        } else {
+                            delay(SCAN_RETRY_MILLIS)
+                        }
                     }
                 }
             } finally {
@@ -486,10 +499,21 @@ class KableCentralController internal constructor(
         reconnectJob = scope.launch {
             val deviceId = lost.deviceId
             var current = lost
-            for (attempt in 0 until MAX_RECONNECT_ATTEMPTS) {
+            var attempt = 0
+            while (attempt < MAX_RECONNECT_ATTEMPTS) {
                 if (_connection.value !== current) return@launch
-                _reconnectAttempt.value = attempt + 1
                 _connectionState.value = ConnectionState.Reconnecting
+                if (radio.state.value.isProblem) {
+                    // Off (or not allowed): every attempt would fail at once and use up the
+                    // five, so an outage of more than ~2 minutes used to need a manual
+                    // reconnect. Wait for the radio instead, however long, and count afresh.
+                    log("waiting for Bluetooth to reconnect to $deviceId")
+                    _reconnectAttempt.value = 0
+                    radio.state.first { !it.isProblem }
+                    attempt = 0
+                    continue
+                }
+                _reconnectAttempt.value = attempt + 1
 
                 var peripheral = newPeripheral(deviceId)
                 if (peripheral == null) {
@@ -542,9 +566,13 @@ class KableCentralController internal constructor(
                     }
                 }
 
+                // The radio went off during this attempt: that is why it failed, so it does not
+                // count. The loop waits for the radio at the top.
+                if (radio.state.value.isProblem) continue
                 if (attempt < MAX_RECONNECT_ATTEMPTS - 1) {
                     delay(RECONNECT_BACKOFF_MILLIS[attempt])
                 }
+                attempt++
             }
 
             // This job is reconnectJob: unregister it, or detaching would cancel it mid-way.
@@ -562,7 +590,7 @@ class KableCentralController internal constructor(
     internal fun describeScanFailure(e: Throwable): String {
         if (e is UnmetRequirementException) {
             return when (e.reason) {
-                UnmetRequirementReason.BluetoothDisabled -> "Bluetooth is off. Turn it on to find people nearby."
+                UnmetRequirementReason.BluetoothDisabled -> BLUETOOTH_OFF_SCAN_MESSAGE
                 UnmetRequirementReason.LocationServicesDisabled ->
                     "Location is off. This Android version needs it to scan for Bluetooth devices."
             }
@@ -678,6 +706,14 @@ class KableCentralController internal constructor(
     private fun admit(link: Link, envelope: Envelope): Envelope? {
         val admission = link.gate.admit(envelope)
         admission.refused?.let { log("refused from ${link.deviceId}: $it") }
+        if (admission.identityFailure && _connection.value === link) {
+            // Not only the log (M3): the user sees a server that says nothing, and should know why.
+            _lastError.value = IDENTITY_FAILED_MESSAGE
+        }
+        if (admission.deliver is Envelope.Profile) {
+            // The peer proved itself after all (or a later, clean handshake did).
+            _lastError.compareAndSet(IDENTITY_FAILED_MESSAGE, null)
+        }
         if (admission.answerWithProfile) scope.launch { sendProfile(link) }
         return admission.deliver
     }
@@ -686,7 +722,11 @@ class KableCentralController internal constructor(
         withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) { link.helloSent.await() } ?: return
         if (_connection.value !== link) return
         runCatching { writeEnvelope(link, link.gate.profile(appPreferences.displayName.first())) }
-            .onSuccess { link.profileSent.complete(Unit) }
+            .onSuccess {
+                link.profileSent.complete(Unit)
+                // A send that timed out waiting for this can be tried again now.
+                _lastError.compareAndSet(HANDSHAKE_TIMEOUT_MESSAGE, null)
+            }
             .onFailure { log("profile to ${link.deviceId} failed: ${it.message}") }
     }
 
@@ -702,7 +742,12 @@ class KableCentralController internal constructor(
 
     override suspend fun send(messageId: String, body: String, conversationId: String?) {
         _connection.value ?: error("Not connected")
-        val link = handshakenLink() ?: error("The other phone has not confirmed who it is yet")
+        val link = handshakenLink() ?: run {
+            // The chat screen only marks the message Failed; this says why, until the handshake
+            // completes (see sendProfile) or the next link comes up.
+            _lastError.value = HANDSHAKE_TIMEOUT_MESSAGE
+            error(HANDSHAKE_TIMEOUT_MESSAGE)
+        }
         writeEnvelope(
             link,
             Envelope.Text(
@@ -789,6 +834,14 @@ class KableCentralController internal constructor(
 
         /** How long a send waits for a link that has just come up to finish its handshake (M3). */
         const val HANDSHAKE_TIMEOUT_MILLIS = 5_000L
+
+        internal const val BLUETOOTH_OFF_SCAN_MESSAGE = "Bluetooth is off. Turn it on to find people nearby."
+
+        internal const val IDENTITY_FAILED_MESSAGE =
+            "The other phone failed the identity check, so Bluechat ignores what it sends."
+        internal const val HANDSHAKE_TIMEOUT_MESSAGE =
+            "The other phone has not finished the identity check yet, so the message was not sent. " +
+                "Try again in a moment."
 
         /** How long tearing down a link may take before it is released regardless. */
         const val CLOSE_TIMEOUT_MILLIS = 5_000L

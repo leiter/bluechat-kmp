@@ -15,6 +15,7 @@ import com.bluechat.domain.model.DeliveryStatus
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.repository.BluetoothRadio
 import com.bluechat.domain.repository.ChatRepository
 import com.bluechat.domain.repository.MessageQueueRepository
 import com.bluechat.domain.repository.PeerDirectory
@@ -55,7 +56,13 @@ class ChatViewModel(
     private val conversationVisibility: ConversationVisibility,
     private val topicId: String? = null,
     private val conversationDirectory: ConversationDirectory? = null,
+    /** While Bluetooth cannot be used, that is the error to show, in the radio's words. */
+    radio: BluetoothRadio? = null,
 ) : ViewModel() {
+
+    private val error: Flow<String?> = radio?.state
+        ?.combine(bleController.lastError) { radioState, error -> radioState.problem ?: error }
+        ?: bleController.lastError
 
     private val _uiState = MutableStateFlow(ChatUiState())
 
@@ -83,7 +90,7 @@ class ChatViewModel(
             messages,
             title,
             bleController.connectionState,
-            bleController.lastError,
+            error,
         ) { ui, msgs, peerName, connState, error ->
             ui.copy(
                 messages = msgs,

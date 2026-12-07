@@ -200,6 +200,7 @@ the open screen. Everything opened from the list replaces the right pane
 | Peripheral server | `BluetoothGattServer` + `BluetoothLeAdvertiser`; one frame at a time, each waiting for `onNotificationSent` | `CBPeripheralManager`; waits for "ready to update" when the transmit queue is full (not device-verified). Both delegate everything but Bluetooth calls to the common `PeripheralServerCore` |
 | MTU | `requestMtu(517)` | Negotiated by CoreBluetooth |
 | Background | `BluechatService` foreground service | `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral`; state restoration for the server only (F2, 2026-12-07) |
+| Bluetooth on/off (`BluetoothRadio`) | `AndroidBluetoothRadio`: `ACTION_STATE_CHANGED` | `IosBluetoothRadio`: a state-only `CBCentralManager` (also reports "not allowed") |
 | Preferences | `SharedPreferences` (`bluechat_prefs`) | `NSUserDefaults` |
 | Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation (tag = conversation id), tap opens the chat | `IosMessageNotifier`: grouped by `threadIdentifier`; asks for permission at start; shown in the foreground too; tap opens the chat (`UNUserNotificationCenterDelegate`) |
 

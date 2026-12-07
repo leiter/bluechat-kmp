@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.messaging.MessageIntake
 import com.bluechat.domain.presence.PresenceTracker
 import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.repository.BluetoothRadio
 import com.bluechat.domain.repository.BlePeripheralServer
 import com.bluechat.domain.repository.ConversationRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,18 +22,25 @@ class ConversationsViewModel(
     presenceTracker: PresenceTracker,
     private val bleController: BleController,
     intake: MessageIntake,
+    radio: BluetoothRadio,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ConversationsUiState())
 
     /**
      * The newest problem from the parts that run whether or not their screen is open: message
-     * intake first (a lost message is the worst of them), then the server, then the client.
-     * Each of them keeps its error until the next one, so the banner hides an error the user
-     * dismissed until a different one turns up.
+     * intake first (a lost message is the worst of them), then the radio, then the server,
+     * then the client. The radio's message is derived from its state, so it goes as soon as
+     * Bluetooth is back; the server and client no longer report the radio themselves. A
+     * dismissed error stays hidden until a different one turns up.
      */
-    private val currentError = combine(intake.lastError, server.lastError, bleController.lastError) { intakeError, serverError, clientError ->
-        intakeError ?: serverError ?: clientError
+    private val currentError = combine(
+        intake.lastError,
+        radio.state,
+        server.lastError,
+        bleController.lastError,
+    ) { intakeError, radioState, serverError, clientError ->
+        intakeError ?: radioState.problem ?: serverError ?: clientError
     }
     private val dismissedError = MutableStateFlow<String?>(null)
     private val error = combine(currentError, dismissedError) { current, dismissed ->

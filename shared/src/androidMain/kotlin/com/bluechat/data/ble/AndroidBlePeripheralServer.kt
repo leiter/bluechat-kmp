@@ -1,7 +1,6 @@
 package com.bluechat.data.ble
 
 import android.annotation.SuppressLint
-import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
@@ -19,10 +18,7 @@ import android.bluetooth.le.AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTIS
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
@@ -32,6 +28,8 @@ import com.bluechat.domain.model.ServerState
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BlePeripheralServer
+import com.bluechat.domain.repository.BluetoothRadio
+import com.bluechat.domain.model.RadioState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,8 +58,8 @@ import java.util.concurrent.ConcurrentHashMap
  * `peripheralManagerDidUpdateState`; Android tells a GATT server nothing at all when the radio
  * is switched off, and delivers no `onConnectionStateChange` for the clients lost with it. The
  * server was therefore left advertising nothing, still listing a client, while its UI said
- * "Advertising" -- and it never came back when the radio did (defect #17). [adapterStateReceiver]
- * is the missing callback.
+ * "Advertising" -- and it never came back when the radio did (defect #17). The adapter's state
+ * from [BluetoothRadio] is the missing callback (it used to be a receiver of this class's own).
  */
 @SuppressLint("MissingPermission")
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -69,14 +67,13 @@ class AndroidBlePeripheralServer(
     private val context: Context,
     appPreferences: AppPreferences,
     identity: LocalIdentity,
+    private val radio: BluetoothRadio,
 ) : BlePeripheralServer {
 
     companion object {
         private const val TAG = "BlePeripheralServer"
         private const val DEFAULT_ATT_MTU = 23
 
-        /** Same wording as the iOS server's, so both platforms tell the user what to do. */
-        private const val BLUETOOTH_OFF_MESSAGE = "Bluetooth is off. Turn it on to keep the server running."
         private const val ATT_HEADER_SIZE = 3
 
         /**
@@ -132,25 +129,17 @@ class AndroidBlePeripheralServer(
     private var shouldAdvertise: Boolean = false
 
     /**
-     * The adapter going off or on. Registered for the server's whole life, not just while
-     * advertising: the off event is precisely what we would otherwise miss.
+     * The adapter going off or on, for the server's whole life, not just while advertising: the
+     * off event is precisely what we would otherwise miss. The first value is the current
+     * state, which both handlers ignore when there is nothing to do.
      */
-    private val adapterStateReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
-            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
-                BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> onAdapterOff()
-                BluetoothAdapter.STATE_ON -> onAdapterOn()
+    private val adapterWatch = scope.launch(Dispatchers.Main) {
+        radio.state.collect { state ->
+            when (state) {
+                RadioState.Off -> onAdapterOff()
+                RadioState.On -> onAdapterOn()
+                else -> Unit
             }
-        }
-    }
-
-    init {
-        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(adapterStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            context.registerReceiver(adapterStateReceiver, filter)
         }
     }
 
@@ -166,8 +155,9 @@ class AndroidBlePeripheralServer(
         Log.i(TAG, "Bluetooth turned off; releasing the server")
         releaseRadio()
         core.allClientsGone()
-        _lastError.value = BLUETOOTH_OFF_MESSAGE
-        _serverState.value = ServerState.Error
+        // No message of its own: the radio's ("Bluetooth is off") is shown wherever this was.
+        _lastError.value = null
+        _serverState.value = if (shouldAdvertise) ServerState.WaitingForBluetooth else ServerState.Idle
     }
 
     /** The radio is back. Re-publish and re-advertise, but only if the server should be up. */
@@ -264,6 +254,7 @@ class AndroidBlePeripheralServer(
         confined = Dispatchers.Default.limitedParallelism(1),
         scope = scope,
         reportError = { _lastError.value = it },
+        retractError = { _lastError.compareAndSet(it, null) },
     )
 
     override val connectedClients: StateFlow<List<ConnectedClient>> = core.connectedClients
@@ -458,8 +449,9 @@ class AndroidBlePeripheralServer(
         shouldAdvertise = true
 
         if (!bluetoothAdapter.isEnabled) {
-            _lastError.value = BLUETOOTH_OFF_MESSAGE
-            _serverState.value = ServerState.Error
+            // Comes up by itself when the radio does (onAdapterOn); the radio says why.
+            _lastError.value = null
+            _serverState.value = ServerState.WaitingForBluetooth
             return
         }
 
@@ -602,7 +594,7 @@ class AndroidBlePeripheralServer(
     }
 
     override fun release() {
-        runCatching { context.unregisterReceiver(adapterStateReceiver) }
+        adapterWatch.cancel()
         stopAdvertising()
         scope.cancel()
     }

@@ -13,6 +13,8 @@ import com.bluechat.presentation.device.FakeContactRepository
 import com.bluechat.domain.model.ConnectedClient
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.ServerState
+import com.bluechat.domain.model.RadioState
+import com.bluechat.data.ble.FixedBluetoothRadio
 import com.bluechat.domain.repository.BlePeripheralServer
 import com.bluechat.domain.repository.ConversationRepository
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +58,10 @@ class ConversationsViewModelTest {
         presenceTracker = PresenceTracker(bleController, server, contacts, tickMillis = 0),
         bleController = bleController,
         intake = intake,
+        radio = radio,
     )
+
+    private val radio = FixedBluetoothRadio()
 
     private val intake = object : MessageIntake {
         override val lastError = MutableStateFlow<String?>(null)
@@ -85,6 +90,45 @@ class ConversationsViewModelTest {
 
         intake.lastError.value = "Could not process an incoming message: disk full"
         assertEquals("Could not process an incoming message: disk full", state().errorMessage)
+    }
+
+    @Test
+    fun `while Bluetooth is off the banner says so - and the message goes when it is back`() = runTest {
+        val viewModel = createViewModel()
+        val state = shownState(viewModel)
+        server.lastError.value = "Advertising failed"
+
+        radio.state.value = RadioState.Off
+        assertEquals(RadioState.Off.problem, state().errorMessage)
+
+        // Nobody has to retire it: it is derived from the radio. What was there before is back.
+        radio.state.value = RadioState.On
+        assertEquals("Advertising failed", state().errorMessage)
+    }
+
+    @Test
+    fun `a lost message still outranks Bluetooth being off`() = runTest {
+        val viewModel = createViewModel()
+        val state = shownState(viewModel)
+        radio.state.value = RadioState.Unauthorized
+        assertEquals(RadioState.Unauthorized.problem, state().errorMessage)
+
+        intake.lastError.value = "Could not process an incoming message: disk full"
+        assertEquals("Could not process an incoming message: disk full", state().errorMessage)
+    }
+
+    @Test
+    fun `a dismissed Bluetooth-off comes back the next time Bluetooth goes off`() = runTest {
+        val viewModel = createViewModel()
+        val state = shownState(viewModel)
+        radio.state.value = RadioState.Off
+        viewModel.dismissError()
+        assertNull(state().errorMessage)
+
+        radio.state.value = RadioState.On
+        assertNull(state().errorMessage)
+        radio.state.value = RadioState.Off
+        assertEquals(RadioState.Off.problem, state().errorMessage)
     }
 
     @Test

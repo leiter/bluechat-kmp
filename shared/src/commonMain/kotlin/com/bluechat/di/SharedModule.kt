@@ -50,7 +50,7 @@ val sharedModule = module {
     singleOf(::MessageQueueRepositoryImpl) bind MessageQueueRepository::class
     singleOf(::PeerDirectoryImpl) bind PeerDirectory::class
     singleOf(::ConversationDirectoryImpl) bind ConversationDirectory::class
-    single { KableCentralController(get(), get()) } bind BleController::class
+    single { KableCentralController(get(), get(), get()) } bind BleController::class
     // M3: this install's key pair, from the platform's IdentityKeyStore, created on first use.
     single<LocalIdentity> { KeyPairIdentity.loadOrCreate(get()) }
     // Spelled out: singleOf would also try to inject the test-only `scope` parameter.
@@ -82,6 +82,7 @@ val sharedModule = module {
             params[0], get(), get(), get(), get(), get(),
             topicId = params.values.getOrNull(1) as String?,
             conversationDirectory = get(),
+            radio = get(),
         )
     }
     viewModelOf(::ServerViewModel)

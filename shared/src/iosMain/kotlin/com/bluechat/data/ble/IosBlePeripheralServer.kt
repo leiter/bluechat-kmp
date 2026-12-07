@@ -132,6 +132,7 @@ class IosBlePeripheralServer(
         scope = scope,
         reportError = { _lastError.value = it },
         linkMemory = linkMemory,
+        retractError = { _lastError.compareAndSet(it, null) },
     )
 
     override val connectedClients: StateFlow<List<ConnectedClient>> = core.connectedClients
@@ -152,6 +153,13 @@ class IosBlePeripheralServer(
             // service, so nobody is subscribed any more.
             serviceRestored = false
             core.allClientsGone()
+            if (state == CBManagerStatePoweredOff) {
+                // No message of its own: the radio's ("Bluetooth is off") is shown wherever
+                // this was. Comes back by itself when CoreBluetooth reports powered on.
+                _lastError.value = null
+                _serverState.value = if (wantAdvertising) ServerState.WaitingForBluetooth else ServerState.Idle
+                return
+            }
             val problem = describeUnavailable(state)
             if (problem == null) {
                 // Unknown or Resetting: passing states at start-up or while the stack restarts.
@@ -355,7 +363,6 @@ class IosBlePeripheralServer(
          * passing states (Unknown, Resetting) that are not worth an error.
          */
         fun describeUnavailable(state: CBManagerState): String? = when (state) {
-            CBManagerStatePoweredOff -> "Bluetooth is off. Turn it on to keep the server running."
             CBManagerStateUnauthorized ->
                 "Bluechat is not allowed to use Bluetooth. Allow it in Settings → Bluechat → Bluetooth."
             CBManagerStateUnsupported -> "This device does not support Bluetooth Low Energy."

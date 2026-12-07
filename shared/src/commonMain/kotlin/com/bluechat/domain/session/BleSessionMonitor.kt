@@ -1,8 +1,8 @@
 package com.bluechat.domain.session
 
 import com.bluechat.domain.model.ConnectionState
-import com.bluechat.domain.model.ServerState
 import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.repository.BluetoothRadio
 import com.bluechat.domain.repository.BlePeripheralServer
 import com.bluechat.domain.repository.PeerDirectory
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +33,7 @@ class BleSessionMonitor(
     server: BlePeripheralServer,
     bleController: BleController,
     peerDirectory: PeerDirectory,
+    radio: BluetoothRadio,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -42,18 +43,23 @@ class BleSessionMonitor(
         server.connectedClients,
         bleController.connectionState,
         bleController.connectedDeviceId,
-    ) { serverState, clients, connectionState, transportId ->
+        radio.state,
+    ) { serverState, clients, connectionState, transportId, radioState ->
         BleSession(
-            isServerActive = serverState == ServerState.Advertising,
+            // Waiting for Bluetooth counts: the server comes back by itself when the radio
+            // does, which it can only if the process is still there.
+            isServerActive = serverState.isWanted,
             connectedClientCount = clients.size,
             isClientConnected = connectionState == ConnectionState.Connected,
+            isClientReconnecting = connectionState == ConnectionState.Reconnecting,
             clientTransportId = transportId,
+            isWaitingForBluetooth = radioState.isProblem,
         )
     }.flatMapLatest { snapshot ->
         // Resolve the peer's announced name so the notification can say who we are talking to
         // rather than quoting a MAC address at the user.
         val transportId = snapshot.clientTransportId
-        if (transportId == null || !snapshot.isClientConnected) {
+        if (transportId == null || !(snapshot.isClientConnected || snapshot.isClientReconnecting)) {
             flowOf(snapshot)
         } else {
             peerDirectory.observeDisplayName(transportId)
@@ -67,12 +73,17 @@ data class BleSession(
     val isServerActive: Boolean = false,
     val connectedClientCount: Int = 0,
     val isClientConnected: Boolean = false,
+    /** The link dropped and the client is getting it back, possibly waiting for Bluetooth. */
+    val isClientReconnecting: Boolean = false,
     val clientTransportId: String? = null,
     val clientPeerName: String? = null,
+    /** Bluetooth is off or not allowed: whatever is active is waiting for it. */
+    val isWaitingForBluetooth: Boolean = false,
 ) {
     /**
-     * True while messaging can actually happen. This is what gates the Android foreground
-     * service: anything less and the process has no reason to outlive its last screen.
+     * True while messaging can happen, or will again by itself: a server waiting for Bluetooth
+     * and a client reconnecting count. This is what gates the Android foreground service:
+     * without it, the process that would bring them back could be gone when the radio is back.
      */
-    val isActive: Boolean get() = isServerActive || isClientConnected
+    val isActive: Boolean get() = isServerActive || isClientConnected || isClientReconnecting
 }

@@ -198,6 +198,16 @@ Android, `Platform.isDebugBinary` on iOS). Do not add BuildKonfig or flavors for
 **Errors from background parts** (message intake, server, client) reach the chat list's
 banner through their `lastError` flows; screens get the coordinator's as `MessageIntake`.
 
+**Bluetooth on/off has one source: `BluetoothRadio`** (`RadioState`, error pass 2026-12-07).
+Android: `AndroidBluetoothRadio` (`ACTION_STATE_CHANGED`); iOS: `IosBluetoothRadio` (a
+state-only `CBCentralManager`); demo mode and tests: `FixedBluetoothRadio`. Screens show
+`RadioState.problem` ahead of the server's and client's errors (intake still outranks it), so
+the message goes by itself when the radio is back. Servers and client do **not** report "Bluetooth
+is off" themselves any more: the server goes to `ServerState.WaitingForBluetooth`, the client's
+reconnect waits without spending attempts. Do not add a sixth way of finding out. An error a
+producer reports must say what retires it: `PeripheralServerCore` withdraws its own messages
+through `retractError` (compare-and-set, so it never clears someone else's).
+
 ## Traps
 
 - **iOS state restoration needs the manager back during launch.** Kotlin starts in
@@ -246,12 +256,13 @@ banner through their `lastError` flows; screens get the coordinator's as `Messag
 - **The GATT server watches the adapter itself.** Android tells a GATT server *nothing*
   when the radio is switched off, and sends no `onConnectionStateChange` for the clients lost
   with it, so the server used to sit there advertising nothing, still listing a client, saying
-  "Advertising" — and never came back (defect #17). `AndroidBlePeripheralServer` registers an
-  `ACTION_STATE_CHANGED` receiver for its whole life: off releases the radio and drops the
-  clients through the core, on re-advertises if `shouldAdvertise`. iOS needs none of this —
-  `peripheralManagerDidUpdateState` already does it. Do not make the server's state depend on
-  a GATT callback arriving. Note the central still gives up after five reconnect attempts, so
-  an outage over ~2 min needs a manual reconnect.
+  "Advertising" — and never came back (defect #17). `AndroidBlePeripheralServer` follows
+  `BluetoothRadio.state` for its whole life (it used to have its own `ACTION_STATE_CHANGED`
+  receiver): off releases the radio and drops the clients through the core, on re-advertises
+  if `shouldAdvertise`. iOS needs none of this — `peripheralManagerDidUpdateState` already does
+  it. Do not make the server's state depend on a GATT callback arriving. The central's
+  reconnect waits for the radio without counting attempts (error pass), so a long outage no
+  longer needs a manual reconnect; five failed attempts *with the radio on* still give up.
 - **Don't read kable's MTU state right after `requestMtu`.** `onMtuChanged` unblocks the
   channel `requestMtu` awaits *before* it stores the value, so `maximumWriteValueLengthForType`
   can still read `null` and hand back 20 usable bytes — for the life of that link, since
@@ -281,10 +292,10 @@ banner through their `lastError` flows; screens get the coordinator's as `Messag
   talks to the radio from a chat screen must resolve the address first (the contact's
   `lastTransportId`); handing a peer id to `BleController.connect` matches no advertisement
   that will ever arrive, and fails with "Device is no longer in range".
-- **Nothing clears an error when its cause goes away** (defects #20, #21). The chat list's
-  `dismissedError` is never reset, so a dismissed message never shows again; the picker's
-  `_lastError` is only cleared by `startScan`/`connectToDevice`, so fixing Bluetooth or
-  Location leaves the banner up. When adding an error path, decide what retires it.
+- **An error nobody retires stays up for good** (defects #20, #21). Both were fixed, and the
+  error pass made the radio's message derived rather than latched, but every producer's
+  `lastError` is still a latch. When adding an error path, decide what retires it (the cause
+  going away, not the next unrelated success) and test that it does.
 - **Android silently degrades an app that starts more than five scans in 30 seconds** to an
   opportunistic scan: no error, no results. `setScanHold`'s grace period handles normal
   navigation; when testing, leave the picker open for 30 s before believing "nothing found".

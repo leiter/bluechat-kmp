@@ -4,7 +4,8 @@
 (`dev` was merged into `main` on 2026-11-18)
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
-B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02).
+B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02); on 2026-12-07, in code only: iOS server state restoration and the unread badge (F2), and the
+Bluetooth error pass (see Deferred).
 
 **#15 and #16 are both fixed and device-verified** (`device-test-findings.md`). #15
 (server→client messaging broken because the GATT server never receives `onMtuChanged`) was
@@ -439,8 +440,8 @@ This is what makes the app *feel* like a chat app rather than a demo.
   - **Badge count.** `IosAppBadge` sets the icon badge to the total unread count
     (`observeTotalUnread`, the chat list's number), following the database, so it also counts
     messages stored while the app runs in the background.
-  Still open on iOS: the two-device matrix, central-side restoration, clearer
-  Bluetooth-state errors (partly done, see the Bluetooth error pass). The iPad layout is done
+  Still open on iOS: the two-device matrix, central-side restoration. Bluetooth-state errors
+  ("not allowed" vs "off") come from `IosBluetoothRadio` since the error pass (2026-12-07). The iPad layout is done
   (two panes, Split View; 2026-12-03).
   2026-12-07: the iOS `bleLog` passed Kotlin strings to `NSLog`'s `%@` through C varargs, which
   crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
@@ -505,7 +506,7 @@ Tracked in claude-mem work state as `deferred-debts`, so it resurfaces at sessio
 | **Typing indicator on server screens** | Wired client-side only. | Cheap; fold into B/C when touching those screens. |
 | **D3 message grouping, D2 tap-to-retry** | Separators and relative times shipped; these did not. | Polish pass after C. |
 | ~~**Naming a peer before you connect to it**~~ | **Done in M1 (2026-12-04):** a server advertises its display name (service data on Android, local name on iOS), so the picker shows it before anyone connects. Left over: the default display name is still the literal `"Bluechat"` until the user sets one. | Change the default when it bites: a first-run prompt, or the device model as a default. |
-| **Rethink the Bluetooth on/off error behaviour as a whole** (user, 2026-12-04) | #20 and #21 were each fixed where they showed, but the radio going off and on touches the chat list banner, the picker, the server state, the client's reconnect and the session service, and each learned about it a different way. Worth looking at once, rather than per banner. | A pass over every `lastError` producer and what retires it, with the adapter state as one observed source instead of five independent guesses. Do it before M1 adds protocol-level errors on top. |
+| ~~**Rethink the Bluetooth on/off error behaviour as a whole**~~ (user, 2026-12-04) | **Code done 2026-12-07, not device-verified.** One source, `BluetoothRadio` (Android: `ACTION_STATE_CHANGED`; iOS: a state-only `CBCentralManager`). The chat list, picker, chat and server screens show its message first, derived, so it goes when the radio is back. The Android server follows it instead of its own receiver; both servers go to `ServerState.WaitingForBluetooth` instead of `Error`. The client's reconnect waits for the radio without spending its five attempts, and a failed scan retries the moment the radio is back. The session service stays up while a server waits for Bluetooth or a client reconnects. M3's silent failures now show: a peer failing the identity check, and a send that timed out in the handshake, each retired when its cause goes. Tests: `ConversationsViewModelTest`, `DeviceViewModelTest`, `KableCentralControllerTest`, `PeripheralServerCoreTest`. | On two phones: radio off/on with the server running, with a client connected (now beyond 2 min), and the picker open. |
 
 ---
 

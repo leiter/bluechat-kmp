@@ -121,6 +121,7 @@ class SimulatedPeripheralServer(
         confined = confined,
         scope = scope,
         reportError = { _lastError.value = it },
+        retractError = { _lastError.compareAndSet(it, null) },
     )
 
     override val connectedClients: StateFlow<List<ConnectedClient>> = core.connectedClients

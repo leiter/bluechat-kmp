@@ -1,6 +1,8 @@
 package com.bluechat.di
 
 import com.bluechat.data.ble.IosBlePeripheralServer
+import com.bluechat.data.ble.IosBluetoothRadio
+import com.bluechat.domain.repository.BluetoothRadio
 import com.bluechat.data.db.getDatabaseBuilder
 import com.bluechat.data.identity.IosIdentityKeyStore
 import com.bluechat.data.preferences.IosAppPreferences
@@ -18,6 +20,7 @@ val iosModule = module {
     single { getDatabaseBuilder() }
     singleOf(::IosAppPreferences) bind AppPreferences::class
     singleOf(::IosIdentityKeyStore) bind IdentityKeyStore::class
+    singleOf(::IosBluetoothRadio) bind BluetoothRadio::class
     singleOf(::IosBlePeripheralServer) bind BlePeripheralServer::class
     singleOf(::IosMessageNotifier) bind MessageNotifier::class
     singleOf(::IosAppBadge)

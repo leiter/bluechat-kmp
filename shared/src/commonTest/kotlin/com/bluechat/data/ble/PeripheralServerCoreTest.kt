@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The server logic shared by Android, iOS and the simulated server. */
@@ -68,7 +69,12 @@ class PeripheralServerCoreTest {
         val transport: RecordingTransport,
         val errors: MutableList<String>,
         val received: MutableList<PeerMessage>,
-    )
+        /** What the core withdrew; with [errors], the message a platform server would show. */
+        val retracted: MutableList<String> = mutableListOf(),
+    ) {
+        /** The platform's `lastError`, as `reportError` / `retractError` leave it. */
+        var shown: String? = null
+    }
 
     private class InMemoryLinkMemory : LinkMemory {
         val links = mutableMapOf<String, RememberedLink>()
@@ -82,18 +88,20 @@ class PeripheralServerCoreTest {
     private fun TestScope.newCore(scope: CoroutineScope, memory: LinkMemory?): Setup {
         val transport = RecordingTransport()
         val errors = mutableListOf<String>()
+        var setup: Setup? = null
         val core = PeripheralServerCore(
             preferences = InMemoryAppPreferences(displayName = "Server"),
             identity = serverIdentity,
             transport = transport,
             confined = StandardTestDispatcher(testScheduler),
             scope = scope,
-            reportError = { errors += it },
+            reportError = { errors += it; setup?.shown = it },
             linkMemory = memory,
+            retractError = { setup?.retracted?.add(it); if (setup?.shown == it) setup?.shown = null },
         )
         val received = mutableListOf<PeerMessage>()
         core.incomingMessages.onEach { received += it }.launchIn(scope)
-        return Setup(core, transport, errors, received)
+        return Setup(core, transport, errors, received).also { setup = it }
     }
 
     /** Not `backgroundScope`, which `advanceUntilIdle()` does not drain. */
@@ -548,5 +556,50 @@ class PeripheralServerCoreTest {
         aliceApp.textFrames("hello?").forEach { s.core.frameReceived("alice", alice, it) }
         advanceUntilIdle()
         assertTrue(s.received.isEmpty())
+    }
+
+    // --- M3 errors on screen -------------------------------------------------------------------
+
+    @Test
+    fun `a client that names someone else is reported - until it leaves`() = runCore { s ->
+        aliceApp.run { join(s) }
+        bobApp.run { join(s, name = "Bob") }
+        val forged = Envelope.Text(senderId = KeyPairIdentity.generate().peerId, messageId = "x", sentAt = 0L, body = "forged")
+        aliceApp.write(s, forged)
+        bobApp.write(s, forged.copy(messageId = "y"))
+        advanceUntilIdle()
+        assertEquals(PeripheralServerCore.IDENTITY_FAILED_MESSAGE, s.shown)
+
+        // One of them leaving is not enough: the other is still here.
+        s.core.clientGone("alice")
+        advanceUntilIdle()
+        assertEquals(PeripheralServerCore.IDENTITY_FAILED_MESSAGE, s.shown)
+
+        s.core.clientGone("bob")
+        advanceUntilIdle()
+        assertNull(s.shown)
+    }
+
+    @Test
+    fun `a message before the handshake is only logged`() = runCore { s ->
+        s.core.clientConnected("alice", alice)
+        aliceApp.textFrames("too early").forEach { s.core.frameReceived("alice", alice, it) }
+        advanceUntilIdle()
+        assertNull(s.shown)
+    }
+
+    @Test
+    fun `a send to a client stuck in its handshake says why - until it completes`() = runCore { s ->
+        s.core.clientConnected("alice", alice)
+        s.core.clientSubscribed("alice", alice) // but it never sends its Hello
+        advanceUntilIdle()
+
+        val failure = async { runCatching { s.core.sendTo("alice", "m1", "hello?") } }
+        advanceUntilIdle()
+        assertEquals(PeripheralServerCore.HANDSHAKE_TIMEOUT_MESSAGE, failure.await().exceptionOrNull()?.message)
+        assertEquals(PeripheralServerCore.HANDSHAKE_TIMEOUT_MESSAGE, s.shown)
+
+        aliceApp.run { join(s) }
+        assertNull(s.shown)
     }
 }

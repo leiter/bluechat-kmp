@@ -3,6 +3,9 @@ package com.bluechat.presentation.device
 import app.cash.turbine.test
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
+import com.bluechat.domain.model.RadioState
+import com.bluechat.data.ble.FixedBluetoothRadio
+import kotlinx.coroutines.launch
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.Contact
 import com.bluechat.domain.repository.BleController
@@ -49,7 +52,43 @@ class DeviceViewModelTest {
         return DeviceViewModel(
             bleController = fakeBleController,
             contactRepository = fakeContactRepository,
+            radio = radio,
         )
+    }
+
+    private val radio = FixedBluetoothRadio()
+
+    @Test
+    fun `with Bluetooth off the picker says so - and stops saying it when it is back`() = runTest {
+        viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        radio.state.value = RadioState.Off
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(RadioState.Off.problem, viewModel.state.value.errorMessage)
+
+        radio.state.value = RadioState.On
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(viewModel.state.value.errorMessage)
+    }
+
+    @Test
+    fun `a kept connect error does not outlive Bluetooth going off and on`() = runTest {
+        // #21's family: the picker keeps a failed connect's message. Once the radio was the
+        // problem, that message is stale and must not return with it.
+        fakeBleController.shouldFailConnect = true
+        viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
+        viewModel.connectToDevice("device-1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Connection failed", viewModel.state.value.errorMessage)
+
+        radio.state.value = RadioState.Off
+        testDispatcher.scheduler.advanceUntilIdle()
+        radio.state.value = RadioState.On
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(viewModel.state.value.errorMessage)
     }
 
     @Test

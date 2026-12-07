@@ -64,6 +64,12 @@ internal class LinkGate(
         val answerWithProfile: Boolean = false,
         /** Why it was refused, for the log; `null` if it was not. */
         val refused: String? = null,
+        /**
+         * The refusal is about who the peer is: a signature that does not verify, a key it
+         * cannot prove, a second identity, a downgrade, or a message naming someone else. Worth
+         * telling the user, unlike a message that merely arrived before the handshake.
+         */
+        val identityFailure: Boolean = false,
     )
 
     /** Ours, sent first on every new link. */
@@ -104,7 +110,7 @@ internal class LinkGate(
         is Envelope.Hello -> admitHello(envelope)
         is Envelope.Profile -> if (envelope.signature != null) admitSigned(envelope) else admitUnsigned(envelope)
         else -> when (peerId) {
-            null -> refuse("${envelope.kind} before the handshake")
+            null -> Admission(deliver = null, refused = "${envelope.kind} before the handshake")
             envelope.senderId -> Admission(deliver = envelope)
             else -> refuse("${envelope.kind} naming ${envelope.senderId} on the link of $peerId")
         }
@@ -142,7 +148,7 @@ internal class LinkGate(
         return Admission(deliver = profile, answerWithProfile = answer)
     }
 
-    private fun refuse(why: String) = Admission(deliver = null, refused = why)
+    private fun refuse(why: String) = Admission(deliver = null, refused = why, identityFailure = true)
 
     private val Envelope.kind: String get() = this::class.simpleName ?: "message"
 

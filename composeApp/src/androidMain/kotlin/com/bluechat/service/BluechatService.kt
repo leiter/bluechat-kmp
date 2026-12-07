@@ -164,6 +164,7 @@ class BluechatService : Service() {
     }
 
     private fun describe(session: BleSession): String {
+        if (session.isWaitingForBluetooth) return "Waiting for Bluetooth"
         val parts = buildList {
             if (session.isServerActive) {
                 add(
@@ -174,9 +175,10 @@ class BluechatService : Service() {
                     }
                 )
             }
-            if (session.isClientConnected) {
+            if (session.isClientConnected || session.isClientReconnecting) {
                 val peer = session.clientPeerName ?: session.clientTransportId
-                add(if (peer != null) "Connected to $peer" else "Connected")
+                val verb = if (session.isClientConnected) "Connected" else "Reconnecting"
+                add(if (peer != null) "$verb to $peer" else verb)
             }
         }
         return parts.joinToString(" / ").ifEmpty { "Idle" }

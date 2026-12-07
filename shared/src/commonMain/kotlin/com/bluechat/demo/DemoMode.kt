@@ -1,9 +1,11 @@
 package com.bluechat.demo
 
+import com.bluechat.data.ble.FixedBluetoothRadio
 import com.bluechat.data.ble.simulated.SimulatedAir
 import com.bluechat.data.ble.simulated.SimulatedCentral
 import com.bluechat.data.ble.simulated.SimulatedPeripheralServer
 import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.repository.BluetoothRadio
 import com.bluechat.domain.repository.BlePeripheralServer
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +68,8 @@ fun demoModule(): Module = module {
             scanRefreshMillis = 2_000,
         )
     }
+    // The simulated link has no radio to switch off; the real one must not leak its state in.
+    single<BluetoothRadio> { FixedBluetoothRadio() }
     single<BleController> { SimulatedCentral(get(), DemoAddresses.THIS_DEVICE, get(), get(), scope) }
     single<BlePeripheralServer> {
         SimulatedPeripheralServer(

@@ -46,6 +46,7 @@ fun connectionStateLabel(state: ConnectionState): String = when (state) {
 
 fun serverStateLabel(state: ServerState): String = when (state) {
     ServerState.Advertising -> "Running: others can find you"
+    ServerState.WaitingForBluetooth -> "Waiting for Bluetooth"
     ServerState.Error -> "Stopped by an error"
     ServerState.Idle -> "Stopped"
 }

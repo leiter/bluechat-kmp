@@ -76,7 +76,7 @@ fun ServerScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             ServerStatusCard(
                 serverState = state.serverState,
-                isAdvertising = state.isAdvertising,
+                isRunning = state.serverState.isWanted,
                 onStart = onStartServer,
                 onStop = onStopServer,
             )
@@ -115,7 +115,8 @@ fun ServerScreen(
 @Composable
 private fun ServerStatusCard(
     serverState: ServerState,
-    isAdvertising: Boolean,
+    /** Running or waiting for Bluetooth: either way, Stop is what applies. */
+    isRunning: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -132,6 +133,7 @@ private fun ServerStatusCard(
             StatusLabel(
                 color = when (serverState) {
                     ServerState.Advertising -> colors.statusOnline
+                    ServerState.WaitingForBluetooth -> colors.statusPending
                     ServerState.Error -> MaterialTheme.colorScheme.error
                     ServerState.Idle -> colors.statusOffline
                 },
@@ -143,7 +145,7 @@ private fun ServerStatusCard(
             )
             // Both buttons exist under their own names (the UI tests use them), but only the
             // one that applies is shown.
-            if (isAdvertising) {
+            if (isRunning) {
                 OutlinedButton(onClick = onStop) { Text("Stop Server") }
             } else {
                 Button(onClick = onStart) { Text("Start Server") }
