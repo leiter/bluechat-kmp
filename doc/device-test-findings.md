@@ -915,3 +915,46 @@ a Mac before trusting it.
   thread and once in `broadcast`: the documented server-role mirroring (C2), not a duplicate.
 - **The 7a dropped off USB mid-session.** `adb` then blocks on "waiting for device" rather than
   failing; re-seat the cable and re-run.
+
+## Pending test on two phones: M1 (advertised name) — and M2 if installed from its branch
+
+**Devices:** Pixel 7a and Pixel 2. **Build:** `dev` at `f3148fa` or later tests M1 alone.
+`m2-conversation-ids` tests M1 and M2 together.
+- **The database is wiped on install** (schema 10 on `dev`, 11 on the M2 branch). Every
+  device is then one the other has never met, which is the case the name exists for.
+- **Before starting:** set distinct display names (Settings), e.g. "Anna" on the 7a and "Ben"
+  on the Pixel 2. The default "Bluechat" would make the name indistinguishable from the old
+  fallbacks.
+
+**M1: the name before connecting.** Nothing on a computer can check this part.
+
+- [ ] 7a runs Server Mode ("Advertising", no error). On the Pixel 2, New chat → Start Scan
+      shows the 7a as **Anna**, not "Pixel 7a", not "Bluechat", not a MAC address. Leave the
+      picker 30 s before calling it missing (scan throttling).
+- [ ] Roles swapped: the Pixel 2's server shows up as **Ben** on the 7a.
+- [ ] Long name "Alexandra Sophie" shows as **Alexandra So** (12 bytes). After connecting, the
+      chat title and the contact show the full name.
+- [ ] Accented name "Jürgen Schmidt" shows as **Jürgen Schm**, with the "ü" intact.
+- [ ] Rename in Settings while advertising: the other phone's picker shows the new name within
+      a few seconds, and the server still says "Advertising".
+- [ ] Nothing else broke: connect, one message each way, both reach **Read**. Disconnect and
+      reconnect from the chat's "Connect".
+- If the name is missing but advertising works, look for
+  `Advertisement too large with the name; retrying without it` in
+  `adb logcat -s BlePeripheralServer`. The scan response is exactly 31 bytes, and a stack
+  that counts differently falls back to no name.
+- Optional, the stored protocol: pull `bluechat.db` (plus `-wal`, `-shm`) as described above
+  and check `SELECT announcedName, protocolVersion, capabilities FROM contacts;`. The other
+  phone should show `1` and an empty string.
+
+**M2 (branch only): direct chats must be unchanged.** M2 adds no UI, so the whole check is
+that nothing a user does looks or behaves differently.
+
+- [ ] Direct chat both ways, a multi-frame message (> 450 characters) included: arrives whole,
+      **Read** on both sides.
+- [ ] Chat list: one row per person, the right preview, unread count and presence. Pin, mute,
+      archive and delete work as before.
+- [ ] Server's Group Chat: a group message reaches the client, and the client's messages show
+      in the host's Group Chat (the mirror).
+- [ ] Notification tap opens the right chat, in both roles.
+- Topics cannot be created on a phone yet (M4). They are covered by the e2e and unit tests.
