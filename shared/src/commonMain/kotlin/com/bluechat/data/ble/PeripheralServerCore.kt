@@ -49,6 +49,8 @@ import kotlin.time.Clock
  * @param scope where profile announcements and callback work run.
  * @param reportError receives failures of best-effort sends (profile, read receipt), which
  *   have no caller to throw to. The platform server shows these as its `lastError`.
+ * @param linkMemory where finished handshakes are kept for a relaunched process ([resumeClients]);
+ *   iOS only.
  */
 internal class PeripheralServerCore<C : Any>(
     private val preferences: AppPreferences,
@@ -57,6 +59,7 @@ internal class PeripheralServerCore<C : Any>(
     private val confined: CoroutineDispatcher,
     private val scope: CoroutineScope,
     private val reportError: (String) -> Unit,
+    private val linkMemory: LinkMemory? = null,
 ) {
 
     /** The platform's half: how to reach one client. */
@@ -158,6 +161,7 @@ internal class PeripheralServerCore<C : Any>(
      * CoreBluetooth's only signal that a central has gone (iOS).
      */
     fun clientGone(id: String) = onConfined {
+        linkMemory?.forget(id)
         if (clients.remove(id) != null) {
             codec.forget(id)
             publish()
@@ -166,6 +170,7 @@ internal class PeripheralServerCore<C : Any>(
 
     /** The server stopped, or Bluetooth turned off: every connection is gone. */
     fun allClientsGone() = onConfined {
+        linkMemory?.forgetAll()
         clients.keys.forEach(codec::forget)
         clients.clear()
         publish()
@@ -182,6 +187,7 @@ internal class PeripheralServerCore<C : Any>(
         if (envelope is Envelope.Hello && client.gate.handshakeStarted) {
             bleLog("Server", "new handshake from $id on a link we thought was up; starting over")
             client.newLink()
+            linkMemory?.forget(id)
         }
         val admission = client.gate.admit(envelope)
         admission.refused?.let { bleLog("Server", "refused from $id: $it") }
@@ -189,8 +195,39 @@ internal class PeripheralServerCore<C : Any>(
             if (client.subscribed) scope.launch { sendProfileTo(id, client) } else client.owesProfile = true
         }
         val admitted = admission.deliver ?: return@onConfined
-        if (admitted is Envelope.Profile) nameClient(id, admitted.displayName)
+        if (admitted is Envelope.Profile) {
+            nameClient(id, admitted.displayName)
+            linkMemory?.remember(id, RememberedLink(admitted.senderId, client.gate.verified, client.profileName))
+        }
         admitted.toPeerMessage(id)?.let(_incomingMessages::tryEmit)
+    }
+
+    /**
+     * The process was relaunched by the operating system, which kept these clients' connections
+     * (iOS state restoration). Those of them whose handshake finished before, per [linkMemory],
+     * are taken up as they were: subscribed, with both profiles exchanged. They will not send
+     * another Hello, and without this the write that woke us would be refused. Whatever the
+     * memory holds beyond [carriedOver] is gone, and forgotten.
+     *
+     * Call it before any frame of theirs arrives (CoreBluetooth reports the restored state first).
+     */
+    fun resumeClients(carriedOver: Map<String, C>) = onConfined {
+        val memory = linkMemory ?: return@onConfined
+        val remembered = memory.recall()
+        remembered.keys.filter { it !in carriedOver }.forEach(memory::forget)
+        for ((id, handle) in carriedOver) {
+            val link = remembered[id] ?: continue
+            if (id in clients) continue
+            val client = Client(handle, transportName = null)
+            client.gate.resume(link.peerId, link.verified)
+            client.profileName = link.name
+            client.subscribed = true
+            client.helloSent.complete(Unit)
+            client.profileSent.complete(Unit)
+            clients[id] = client
+            bleLog("Server", "resumed the link of $id after a relaunch")
+        }
+        publish()
     }
 
     // --- Sending. ---------------------------------------------------------------------------

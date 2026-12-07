@@ -5,6 +5,7 @@ import com.bluechat.data.db.getDatabaseBuilder
 import com.bluechat.data.identity.IosIdentityKeyStore
 import com.bluechat.data.preferences.IosAppPreferences
 import com.bluechat.domain.identity.IdentityKeyStore
+import com.bluechat.domain.notification.IosAppBadge
 import com.bluechat.domain.notification.IosMessageNotifier
 import com.bluechat.domain.notification.MessageNotifier
 import com.bluechat.domain.repository.AppPreferences
@@ -19,4 +20,5 @@ val iosModule = module {
     singleOf(::IosIdentityKeyStore) bind IdentityKeyStore::class
     singleOf(::IosBlePeripheralServer) bind BlePeripheralServer::class
     singleOf(::IosMessageNotifier) bind MessageNotifier::class
+    singleOf(::IosAppBadge)
 }

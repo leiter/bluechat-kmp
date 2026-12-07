@@ -36,7 +36,7 @@ import platform.darwin.NSObject
  *
  * The delegate has to be set before the app finishes launching, or a tap that cold-starts the
  * app is never delivered. That holds because Koin, and with it the coordinator and this class,
- * is started from the SwiftUI `App` initializer.
+ * is started from the app delegate's `didFinishLaunchingWithOptions` (`iOSApp.swift`).
  */
 class IosMessageNotifier(
     deepLinks: ConversationDeepLinks,

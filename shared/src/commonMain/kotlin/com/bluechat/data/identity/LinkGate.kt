@@ -89,6 +89,17 @@ internal class LinkGate(
         return unsigned.copy(signature = base64.encode(identity.sign(transcript)))
     }
 
+    /**
+     * Takes up a link whose handshake finished in an earlier process: iOS kept the connection
+     * while the app was terminated, and relaunched it (state restoration). Only for a link the
+     * operating system itself carried over; the peer was proved then, on this same connection.
+     */
+    fun resume(peerId: String, verified: Boolean) {
+        check(!handshakeStarted) { "resume() is for a new gate on a carried-over link" }
+        this.peerId = peerId
+        this.verified = verified
+    }
+
     fun admit(envelope: Envelope): Admission = when (envelope) {
         is Envelope.Hello -> admitHello(envelope)
         is Envelope.Profile -> if (envelope.signature != null) admitSigned(envelope) else admitUnsigned(envelope)

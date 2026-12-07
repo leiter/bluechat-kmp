@@ -40,6 +40,8 @@ import platform.CoreBluetooth.CBMutableCharacteristic
 import platform.CoreBluetooth.CBMutableService
 import platform.CoreBluetooth.CBPeripheralManager
 import platform.CoreBluetooth.CBPeripheralManagerDelegateProtocol
+import platform.CoreBluetooth.CBPeripheralManagerOptionRestoreIdentifierKey
+import platform.CoreBluetooth.CBPeripheralManagerRestoredStateServicesKey
 import platform.CoreBluetooth.CBService
 import platform.CoreBluetooth.CBUUID
 import platform.Foundation.NSData
@@ -81,6 +83,15 @@ class IosBlePeripheralServer(
     private var wantAdvertising = false
     private var messageCharacteristic: CBMutableCharacteristic? = null
 
+    /**
+     * CoreBluetooth handed back our published service after a relaunch (state restoration).
+     * It is still published, so it must not be added again; `false` once Bluetooth has gone off,
+     * which unpublishes it.
+     */
+    private var serviceRestored = false
+
+    private val linkMemory = IosLinkMemory()
+
     // UUIDs
     private val serviceUuid = BleGattProfile.SERVICE_UUID.toCBUUID()
     private val messageCharUuid = BleGattProfile.CHARACTERISTIC_MESSAGE_UUID.toCBUUID()
@@ -120,6 +131,7 @@ class IosBlePeripheralServer(
         confined = Dispatchers.Main,
         scope = scope,
         reportError = { _lastError.value = it },
+        linkMemory = linkMemory,
     )
 
     override val connectedClients: StateFlow<List<ConnectedClient>> = core.connectedClients
@@ -132,11 +144,13 @@ class IosBlePeripheralServer(
         override fun peripheralManagerDidUpdateState(peripheral: CBPeripheralManager) {
             val state = peripheral.state
             if (state == CBManagerStatePoweredOn) {
-                if (wantAdvertising) initService()
+                if (!wantAdvertising) return
+                if (serviceRestored) resumeAdvertising(peripheral) else initService()
                 return
             }
             // Every other state means CoreBluetooth has dropped every connection and published
             // service, so nobody is subscribed any more.
+            serviceRestored = false
             core.allClientsGone()
             val problem = describeUnavailable(state)
             if (problem == null) {
@@ -147,6 +161,32 @@ class IosBlePeripheralServer(
             }
             _lastError.value = problem
             _serverState.value = ServerState.Error
+        }
+
+        /**
+         * The app was relaunched by the system for this server (state restoration), which kept
+         * the published service, the advertisement and the subscribed centrals. Called before
+         * any other event, so the links are taken up before their first write arrives.
+         */
+        override fun peripheralManager(peripheral: CBPeripheralManager, willRestoreState: Map<Any?, *>) {
+            val characteristic = (willRestoreState[CBPeripheralManagerRestoredStateServicesKey] as? List<*>)
+                .orEmpty()
+                .filterIsInstance<CBMutableService>()
+                .firstOrNull { it.UUID == serviceUuid }
+                ?.characteristics.orEmpty()
+                .filterIsInstance<CBMutableCharacteristic>()
+                .firstOrNull { it.UUID == messageCharUuid }
+            if (characteristic == null) {
+                bleLog("Server", "restored without our service; nothing to resume")
+                core.resumeClients(emptyMap())
+                return
+            }
+            wantAdvertising = true
+            serviceRestored = true
+            messageCharacteristic = characteristic
+            val centrals = characteristic.subscribedCentrals.orEmpty().filterIsInstance<CBCentral>()
+            bleLog("Server", "restored with ${centrals.size} subscribed central(s)")
+            core.resumeClients(centrals.associateBy { it.identifier.UUIDString })
         }
 
         override fun peripheralManager(peripheral: CBPeripheralManager, didAddService: CBService, error: NSError?) {
@@ -245,10 +285,11 @@ class IosBlePeripheralServer(
         val manager = peripheralManager
         if (manager == null) {
             // Calls peripheralManagerDidUpdateState once it knows the Bluetooth state.
-            peripheralManager = CBPeripheralManager(delegate = peripheralManagerDelegate, queue = null)
+            peripheralManager = newPeripheralManager()
             return
         }
         if (manager.state == CBManagerStatePoweredOn) {
+            serviceRestored = false
             manager.stopAdvertising()
             manager.removeAllServices()
             initService()
@@ -258,8 +299,50 @@ class IosBlePeripheralServer(
         }
     }
 
+    /**
+     * Called once at app launch, before anything else touches the server, with the restore
+     * identifiers iOS lists in the launch options (`UIApplication.LaunchOptionsKey.bluetoothPeripherals`).
+     *
+     * If ours is among them, the system relaunched the app because a client of a server that
+     * was running when iOS terminated the app wrote to it. The manager must be recreated under
+     * the same identifier now, during launch, to receive the restored state and that write.
+     * Otherwise this is an ordinary launch: no connection survived it, so whatever the link
+     * memory holds is stale.
+     */
+    fun onAppLaunch(restoredManagerIds: List<String>) {
+        if (RESTORE_IDENTIFIER !in restoredManagerIds) {
+            linkMemory.forgetAll()
+            return
+        }
+        bleLog("Server", "relaunched by the system to restore the server")
+        wantAdvertising = true
+        if (peripheralManager == null) peripheralManager = newPeripheralManager()
+    }
+
+    /**
+     * Under a restore identifier, so iOS keeps the server's connections when it terminates the
+     * app in the background and relaunches it for them (needs `bluetooth-peripheral` in
+     * `UIBackgroundModes`). Calls `peripheralManagerDidUpdateState` once it knows the state.
+     */
+    private fun newPeripheralManager() = CBPeripheralManager(
+        delegate = peripheralManagerDelegate,
+        queue = null,
+        options = mapOf<Any?, Any?>(CBPeripheralManagerOptionRestoreIdentifierKey to RESTORE_IDENTIFIER),
+    )
+
+    /** After a restoration the service is still published; only the advertisement may be gone. */
+    private fun resumeAdvertising(peripheral: CBPeripheralManager) {
+        if (peripheral.isAdvertising) {
+            _lastError.value = null
+            _serverState.value = ServerState.Advertising
+        } else {
+            peripheral.startAdvertising(advertisementData())
+        }
+    }
+
     override fun stopAdvertising() {
         wantAdvertising = false
+        serviceRestored = false
         peripheralManager?.stopAdvertising()
         peripheralManager?.removeAllServices()
         core.allClientsGone()
@@ -278,6 +361,9 @@ class IosBlePeripheralServer(
             CBManagerStateUnsupported -> "This device does not support Bluetooth Low Energy."
             else -> null
         }
+
+        /** Names our peripheral manager to CoreBluetooth across relaunches. Never change it. */
+        const val RESTORE_IDENTIFIER = "com.bluechat.server"
 
         /** ATT default MTU of 23 minus the 3-byte ATT header. */
         const val DEFAULT_MAX_FRAME_SIZE = 20

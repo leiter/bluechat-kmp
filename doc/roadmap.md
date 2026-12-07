@@ -421,7 +421,25 @@ This is what makes the app *feel* like a chat app rather than a demo.
     that UUID cannot see — expect a backgrounded iOS server to be invisible to Android.
   - `UNUserNotificationCenterDelegate` in `IosMessageNotifier`: banners also show while the
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
-  Still open on iOS: the two-device matrix, state restoration, badge count, clearer
+  **2026-12-07, code done, not device-verified:**
+  - **State restoration, server side.** The peripheral manager has a restore identifier, so
+    iOS keeps a running server's connections when it terminates the app in the background and
+    relaunches the app for the next write. `AppDelegate` passes the launch option to
+    `IosBlePeripheralServer.onAppLaunch`, which recreates the manager during launch;
+    `willRestoreState` takes back the published service and the subscribed centrals. Those
+    links do not shake hands again, so the core remembers finished handshakes
+    (`LinkMemory`, `NSUserDefaults`) and `resumeClients` takes up the ones CoreBluetooth
+    carried over, the rest are forgotten. An ordinary launch clears the memory. Tests:
+    `PeripheralServerCoreTest` (relaunch cases).
+  - **Not the central side.** kable can restore its `CBCentralManager`, but its
+    `willRestoreState` is a no-op and the relaunched process has no `Peripheral` for the link,
+    so the notification that woke the app would be lost, and a lost message the server
+    reported sent is worse than a dropped link. Needs a kable change (or a newer kable); until
+    then a terminated iOS central loses its link and the Android server sees it go.
+  - **Badge count.** `IosAppBadge` sets the icon badge to the total unread count
+    (`observeTotalUnread`, the chat list's number), following the database, so it also counts
+    messages stored while the app runs in the background.
+  Still open on iOS: the two-device matrix, central-side restoration, clearer
   Bluetooth-state errors (partly done, see the Bluetooth error pass). The iPad layout is done
   (two panes, Split View; 2026-12-03).
   2026-12-07: the iOS `bleLog` passed Kotlin strings to `NSLog`'s `%@` through C varargs, which

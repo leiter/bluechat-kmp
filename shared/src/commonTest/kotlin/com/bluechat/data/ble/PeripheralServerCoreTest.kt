@@ -70,26 +70,59 @@ class PeripheralServerCoreTest {
         val received: MutableList<PeerMessage>,
     )
 
+    private class InMemoryLinkMemory : LinkMemory {
+        val links = mutableMapOf<String, RememberedLink>()
+        override fun remember(transportId: String, link: RememberedLink) { links[transportId] = link }
+        override fun forget(transportId: String) { links.remove(transportId) }
+        override fun forgetAll() = links.clear()
+        override fun recall(): Map<String, RememberedLink> = links.toMap()
+    }
+
+    /** A server process: a core of its own, over [memory] if it has one. */
+    private fun TestScope.newCore(scope: CoroutineScope, memory: LinkMemory?): Setup {
+        val transport = RecordingTransport()
+        val errors = mutableListOf<String>()
+        val core = PeripheralServerCore(
+            preferences = InMemoryAppPreferences(displayName = "Server"),
+            identity = serverIdentity,
+            transport = transport,
+            confined = StandardTestDispatcher(testScheduler),
+            scope = scope,
+            reportError = { errors += it },
+            linkMemory = memory,
+        )
+        val received = mutableListOf<PeerMessage>()
+        core.incomingMessages.onEach { received += it }.launchIn(scope)
+        return Setup(core, transport, errors, received)
+    }
+
     /** Not `backgroundScope`, which `advanceUntilIdle()` does not drain. */
-    private fun runCore(block: suspend TestScope.(Setup) -> Unit) = runTest {
+    private fun runCore(
+        memory: LinkMemory? = null,
+        block: suspend TestScope.(Setup) -> Unit,
+    ) = runTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         try {
-            val transport = RecordingTransport()
-            val errors = mutableListOf<String>()
-            val core = PeripheralServerCore(
-                preferences = InMemoryAppPreferences(displayName = "Server"),
-                identity = serverIdentity,
-                transport = transport,
-                confined = StandardTestDispatcher(testScheduler),
-                scope = scope,
-                reportError = { errors += it },
-            )
-            val received = mutableListOf<PeerMessage>()
-            core.incomingMessages.onEach { received += it }.launchIn(scope)
+            val setup = newCore(scope, memory)
             advanceUntilIdle()
-            block(Setup(core, transport, errors, received))
+            block(setup)
         } finally {
             scope.cancel()
+        }
+    }
+
+    /** Like [runCore], plus a second process over the same memory, for a relaunch. */
+    private fun runRelaunch(block: suspend TestScope.(InMemoryLinkMemory, relaunch: () -> Setup, Setup) -> Unit) {
+        val memory = InMemoryLinkMemory()
+        runTest {
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            try {
+                val first = newCore(scope, memory)
+                advanceUntilIdle()
+                block(memory, { newCore(scope, memory) }, first)
+            } finally {
+                scope.cancel()
+            }
         }
     }
 
@@ -428,5 +461,92 @@ class PeripheralServerCoreTest {
 
         assertEquals(2, s.errors.size)
         assertTrue(s.errors.all { "radio off" in it })
+    }
+
+    // --- State restoration (iOS relaunch) ------------------------------------------------------
+
+    @Test
+    fun `a finished handshake is remembered - and forgotten when the client goes`() = runRelaunch { memory, _, s ->
+        aliceApp.run { join(s) }
+        bobApp.run { join(s, name = "Bob") }
+        assertEquals(RememberedLink(aliceApp.identity.peerId, verified = true, name = "Alice"), memory.links["alice"])
+        assertEquals(setOf("alice", "bob"), memory.links.keys)
+
+        s.core.clientGone("alice")
+        advanceUntilIdle()
+        assertEquals(setOf("bob"), memory.links.keys)
+
+        s.core.allClientsGone()
+        advanceUntilIdle()
+        assertTrue(memory.links.isEmpty())
+    }
+
+    @Test
+    fun `after a relaunch - a carried-over client is heard without a new handshake`() = runRelaunch { _, relaunch, first ->
+        aliceApp.run { join(first) }
+
+        val s = relaunch()
+        s.core.resumeClients(mapOf("alice" to alice))
+        aliceApp.textFrames("woke you up").forEach { s.core.frameReceived("alice", alice, it) }
+        advanceUntilIdle()
+
+        val text = assertIs<PeerMessage.Text>(s.received.single())
+        assertEquals("woke you up", text.body)
+        assertEquals(listOf("Alice"), s.core.connectedClients.value.map { it.name })
+
+        // And it can be answered at once: there is no handshake left to wait for.
+        s.core.sendTo("alice", "r1", "back")
+        assertEquals(listOf("back"), s.transport.messagesFor("alice").filterIsInstance<Envelope.Text>().map { it.body })
+        assertTrue(s.transport.decodedFor("alice").none { it is Envelope.Hello || it is Envelope.Profile })
+    }
+
+    @Test
+    fun `a carried-over client still cannot speak for anyone else`() = runRelaunch { _, relaunch, first ->
+        aliceApp.run { join(first) }
+
+        val s = relaunch()
+        s.core.resumeClients(mapOf("alice" to alice))
+        val mallory = KeyPairIdentity.generate().peerId
+        aliceApp.frames(Envelope.Text(senderId = mallory, messageId = "x", sentAt = 0L, body = "forged"))
+            .forEach { s.core.frameReceived("alice", alice, it) }
+        advanceUntilIdle()
+
+        assertTrue(s.received.isEmpty())
+    }
+
+    @Test
+    fun `a remembered client the system did not carry over is forgotten - and must shake hands`() =
+        runRelaunch { memory, relaunch, first ->
+            aliceApp.run { join(first) }
+            bobApp.run { join(first, name = "Bob") }
+
+            val s = relaunch()
+            s.core.resumeClients(mapOf("alice" to alice))
+            bobApp.textFrames("still there?").forEach { s.core.frameReceived("bob", bob, it) }
+            advanceUntilIdle()
+
+            assertEquals(setOf("alice"), memory.links.keys)
+            assertTrue(s.received.isEmpty(), "a text from a link nobody carried over got in")
+        }
+
+    @Test
+    fun `a carried-over client that starts a new handshake gets one`() = runRelaunch { memory, relaunch, first ->
+        aliceApp.run { join(first) }
+
+        val s = relaunch()
+        s.core.resumeClients(mapOf("alice" to alice))
+        advanceUntilIdle()
+        aliceApp.run { join(s, name = "Alice again") }
+
+        assertEquals(listOf("Alice again"), s.core.connectedClients.value.map { it.name })
+        assertEquals("Alice again", memory.links["alice"]?.name)
+    }
+
+    @Test
+    fun `without a memory - resuming does nothing`() = runCore { s ->
+        s.core.resumeClients(mapOf("alice" to alice))
+        aliceApp.textFrames("hello?").forEach { s.core.frameReceived("alice", alice, it) }
+        advanceUntilIdle()
+        assertTrue(s.received.isEmpty())
     }
 }

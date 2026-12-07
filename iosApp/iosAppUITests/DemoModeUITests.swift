@@ -322,7 +322,14 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5), "no message field")
         field.tap()
         field.typeText(text)
-        app.buttons["Send"].tap()
+        // Send is disabled while the field is empty, and Compose enables it only on its next
+        // frame: a tap right after typing could land on the still-disabled button and do
+        // nothing (seen on the iPhone simulator, with the text left in the field).
+        let sendButton = app.buttons["Send"]
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isEnabled == true AND isHittable == true"), object: sendButton)
+        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 5), .completed, "Send never became tappable")
+        sendButton.tap()
         expectText(text, timeout: 5)
     }
 

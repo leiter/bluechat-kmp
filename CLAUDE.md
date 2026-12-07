@@ -51,8 +51,8 @@ them as existing.
 | Central (scan/connect/chat) | kable — device-verified | kable — compiles, not device-verified |
 | Peripheral / GATT server | `AndroidBlePeripheralServer` (`BluetoothGattServer` + `BluetoothLeAdvertiser`) — device-verified before the move to `PeripheralServerCore` | `IosBlePeripheralServer` (`CBPeripheralManager`) — not device-verified |
 | MTU negotiation | `MtuNegotiation.android.kt` (`requestMtu(517)`) | `MtuNegotiation.ios.kt` (OS-negotiated) |
-| Background session | `BluechatService` foreground service (`connectedDevice` type) | `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral`; no state restoration, so a terminated app does not relaunch (F2) |
-| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat | `IosMessageNotifier`: grouped per conversation, shown in the foreground too, tap opens the chat (`UNUserNotificationCenterDelegate`) |
+| Background session | `BluechatService` foreground service (`connectedDevice` type) | `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral`; state restoration for the **server** only (`AppDelegate` → `onAppLaunch`, `LinkMemory`): a terminated app is relaunched for a client's write. A terminated central is not (see roadmap F2). Not device-verified |
+| Notifications | `AndroidMessageNotifier`: one `MessagingStyle` notification per conversation, tap opens the chat | `IosMessageNotifier`: grouped per conversation, shown in the foreground too, tap opens the chat (`UNUserNotificationCenterDelegate`); `IosAppBadge`: icon badge = total unread |
 | Preferences | `SharedPreferences` (`bluechat_prefs`) | `NSUserDefaults` |
 | Database file | app database dir | `Library/Application Support/bluechat.db` |
 | Peer id in transport | MAC address | CoreBluetooth UUID |
@@ -200,6 +200,11 @@ banner through their `lastError` flows; screens get the coordinator's as `Messag
 
 ## Traps
 
+- **iOS state restoration needs the manager back during launch.** Kotlin starts in
+  `AppDelegate.didFinishLaunchingWithOptions` (not `iOSApp.init`), which passes the
+  `bluetoothPeripherals` launch option to `initKoin`; `IosBlePeripheralServer.onAppLaunch`
+  recreates the manager under `RESTORE_IDENTIFIER` (never change it). The restored links skip
+  the handshake through `LinkMemory`, but only those CoreBluetooth reports still subscribed.
 - **Kotlin functions starting with `init` are renamed for Swift.** Kotlin/Native exports
   `initKoin()` as `doInitKoin()`, because Objective-C reserves the `init` prefix. Check the
   generated `ComposeApp.h` when Swift can't find a Kotlin symbol.
