@@ -124,11 +124,14 @@ internal class LinkGate(
      * while the app was terminated, and relaunched it (state restoration). Only for a link the
      * operating system itself carried over; the peer was proved then, on this same connection.
      */
-    fun resume(peerId: String, verified: Boolean, session: RememberedSession? = null) {
+    /** @return `false` if [session] cannot be restored: the link cannot be taken up sealed. */
+    fun resume(peerId: String, verified: Boolean, session: RememberedSession? = null): Boolean {
         check(!handshakeStarted) { "resume() is for a new gate on a carried-over link" }
+        val restored = session?.let { LinkSession.resume(it) ?: return false }
         this.peerId = peerId
         this.verified = verified
-        this.session = session?.let(LinkSession::resume)
+        this.session = restored
+        return true
     }
 
     /** The session to remember for a relaunch (iOS); `null` on an unsealed link. */
@@ -188,6 +191,10 @@ internal class LinkGate(
     }
 
     private fun admitSigned(profile: Envelope.Profile): Admission {
+        // A signed profile is sent once per link, in the handshake. A second one is a replay
+        // (it still verifies against our nonce): taking it would derive the session again,
+        // with an empty replay window, and let every earlier sealed message in once more.
+        if (peerId != null) return refuse("a second signed profile on one link")
         val claimed = claim ?: return refuse("signed profile without a hello")
         if (profile.senderId != claimed.peerId) return refuse("profile for another id than its hello")
         val publicKey = PeerIds.publicKeyOf(profile.senderId) ?: return refuse("profile whose id is not a key")

@@ -248,7 +248,12 @@ internal class PeripheralServerCore<C : Any>(
             val link = remembered[id] ?: continue
             if (id in clients) continue
             val client = Client(handle, transportName = null)
-            client.gate.resume(link.peerId, link.verified, link.session)
+            if (!client.gate.resume(link.peerId, link.verified, link.session)) {
+                // Unsealed, it would refuse the client's sealed writes and be refused in turn.
+                bleLog("Server", "the remembered keys of $id are unreadable; not resuming its link")
+                memory.forget(id)
+                continue
+            }
             // One epoch on, so a second relaunch counts above whatever this process sends.
             memory.remember(id, link.copy(session = client.gate.exportSession()))
             client.profileName = link.name

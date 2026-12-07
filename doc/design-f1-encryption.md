@@ -101,10 +101,21 @@ otherwise go out just before the signature check fails.
 A server relaunched by iOS resumes its clients' links without a handshake (`LinkMemory`).
 Without the keys it could not open the very write that woke it, so a remembered link also holds
 both directions' keys and an **epoch**: the resumed process counts from `(epoch + 1) << 32`,
-above anything sent before. They are forgotten with the link. They sit in NSUserDefaults, like
-the rest of `LinkMemory`; the Keychain would be better, and is open. The receive window starts
+above anything sent before. They are forgotten with the link. `IosLinkMemory` keeps them in the
+Keychain like the identity key (after first unlock, this device only; review pass, 2026-12-07).
+The receive window starts
 empty after a relaunch, so one frame recorded before it could be replayed once; a replayed
 text carries a message id the receiver already has.
+
+## 5c. Review pass (2026-12-07)
+
+- **A replayed profile reset the replay window.** A second copy of the peer's signed profile
+  still verifies against our nonce, and was taken: the session was derived again with an empty
+  window, so every earlier sealed message could be played in once more. A signed profile is now
+  accepted once per link (the handshake never sends two).
+- **Unreadable remembered keys** used to resume a link unsealed, where each side refuses the
+  other. Such a link is no longer resumed.
+- **Session keys moved from NSUserDefaults to the Keychain.**
 
 ## 6. Tests
 

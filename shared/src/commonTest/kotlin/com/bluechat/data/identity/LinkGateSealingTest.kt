@@ -87,6 +87,24 @@ class LinkGateSealingTest {
     }
 
     @Test
+    fun `a replayed profile cannot reset the replay window`() {
+        val a = LinkGate(alice)
+        val b = LinkGate(bob)
+        b.admit(a.hello())
+        a.admit(b.hello())
+        val aliceProfile = a.profile("Alice")
+        assertNotNull(b.admit(aliceProfile).deliver)
+        assertNotNull(a.admit(b.profile("Bob")).deliver)
+
+        val recorded = a.seal(text(alice.peerId, "pay 10"))
+        assertNotNull(b.admit(recorded).deliver)
+
+        // A relay plays the profile again (its signature still verifies), then the old message.
+        assertTrue(b.admit(aliceProfile).identityFailure, "a second profile on one link")
+        assertNotNull(b.admit(recorded).refused, "replayed after the profile")
+    }
+
+    @Test
     fun `two messages that arrive in the other order both get through - once`() {
         val (a, b) = sealedPair()
         val one = a.seal(text(alice.peerId, "one"))
@@ -171,6 +189,15 @@ class LinkGateSealingTest {
         assertNotNull(a.admit(beforeRelaunch).deliver)
         assertEquals("back", (a.admit(after).deliver as Envelope.Text).body)
         assertEquals(remembered.epoch + 1, resumed.exportSession()?.epoch)
+    }
+
+    @Test
+    fun `remembered keys that cannot be read are not resumed - unsealed or otherwise`() {
+        val gate = LinkGate(bob)
+        val broken = com.bluechat.data.ble.RememberedSession(sendKey = "short", receiveKey = "short", epoch = 0)
+        assertFalse(gate.resume(alice.peerId, verified = true, session = broken))
+        assertNull(gate.peerId)
+        assertFalse(gate.sealed)
     }
 
     private val base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
