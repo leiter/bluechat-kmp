@@ -43,13 +43,26 @@ class ServerChatViewModelTest {
     @AfterTest
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun createViewModel() = ServerChatViewModel(
+    private fun createViewModel(topicId: String? = null) = ServerChatViewModel(
         transportId = clientAddress,
         server = server,
         chatRepository = chat,
         peerDirectory = SinglePeerDirectory(peerId),
         conversationVisibility = visibility,
+        topicId = topicId,
     )
+
+    @Test
+    fun `in a topic, a reply is stored there and goes to the client with the topic's id (M2)`() = runTest {
+        server.setClients(clientAddress)
+        val viewModel = createViewModel(topicId = "topic-1")
+
+        viewModel.sendMessage("sure")
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(Triple<String, String, String?>(clientAddress, "sure", "topic-1")), server.sentTo)
+        assertEquals("topic-1", chat.insertedMessages.single().conversationId)
+    }
 
     private fun inbound(uuid: String) = ChatMessage(
         conversationId = peerId,

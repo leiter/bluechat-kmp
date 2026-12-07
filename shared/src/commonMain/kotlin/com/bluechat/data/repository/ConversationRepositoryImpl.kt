@@ -82,5 +82,6 @@ private fun ConversationSummaryRow.toDomain(): Conversation {
         isPinned = isPinned,
         isMuted = isMuted,
         isArchived = isArchived,
+        peerId = contactId,
     )
 }

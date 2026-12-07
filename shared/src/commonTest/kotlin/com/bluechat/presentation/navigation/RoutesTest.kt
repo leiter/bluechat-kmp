@@ -1,5 +1,6 @@
 package com.bluechat.presentation.navigation
 
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.Conversation
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,6 +18,22 @@ class RoutesTest {
         assertEquals(Routes.BROADCAST, Routes.forConversation(group, serverSide = false))
         assertEquals("chat/peer-1", Routes.forConversation(client, serverSide = false))
         assertEquals("server/chat/CC:DD", Routes.forConversation(server, serverSide = true))
+    }
+
+    @Test
+    fun aTopicOpensTheScreenOfItsPersonToldWhichTopic() {
+        val topic = conversation("topic-1", transportId = "AA:BB")
+            .copy(kind = ConversationKind.Topic, peerId = "peer-1")
+        assertEquals("chat/peer-1?topic=topic-1", Routes.forConversation(topic, serverSide = false))
+        assertEquals("server/chat/AA:BB?topic=topic-1", Routes.forConversation(topic, serverSide = true))
+        // The direct chat with the same person is still the plain route.
+        assertEquals("chat/peer-1", Routes.forConversation(client, serverSide = false))
+    }
+
+    @Test
+    fun anOpenTopicIsSelectedRatherThanTheDirectChatWithItsPerson() {
+        assertEquals("topic-1", Routes.selectedConversationId(Routes.CHAT, "peer-1", all, topic = "topic-1"))
+        assertEquals("topic-1", Routes.selectedConversationId(Routes.SERVER_CHAT, "CC:DD", all, topic = "topic-1"))
     }
 
     @Test

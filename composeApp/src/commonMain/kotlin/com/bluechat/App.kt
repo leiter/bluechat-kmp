@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -81,7 +83,8 @@ fun App() {
             val argument = entry.arguments?.read {
                 getStringOrNull(Routes.CHAT_ARG) ?: getStringOrNull(Routes.SERVER_CHAT_ARG)
             }
-            Routes.selectedConversationId(route, argument, conversationsState.conversations)
+            val topic = entry.arguments?.read { getStringOrNull(Routes.TOPIC_ARG) }
+            Routes.selectedConversationId(route, argument, conversationsState.conversations, topic)
         }
 
         // Everything opened from the list replaces whatever was open, rather than stacking on
@@ -225,9 +228,10 @@ private fun AppNavHost(
             )
         }
 
-        composable(Routes.CHAT) { backStackEntry ->
+        composable(Routes.CHAT, arguments = listOf(topicArgument)) { backStackEntry ->
             val deviceId = backStackEntry.arguments?.read { getStringOrNull(Routes.CHAT_ARG) } ?: return@composable
-            val viewModel = koinViewModel<ChatViewModel>(parameters = { parametersOf(deviceId) })
+            val topic = backStackEntry.arguments?.read { getStringOrNull(Routes.TOPIC_ARG) }
+            val viewModel = koinViewModel<ChatViewModel>(parameters = { parametersOf(deviceId, topic) })
             val state by viewModel.state.collectAsStateWithLifecycle()
             LifecycleResumeEffect(viewModel) {
                 viewModel.onVisibilityChanged(true)
@@ -265,9 +269,10 @@ private fun AppNavHost(
             )
         }
 
-        composable(Routes.SERVER_CHAT) { backStackEntry ->
+        composable(Routes.SERVER_CHAT, arguments = listOf(topicArgument)) { backStackEntry ->
             val clientId = backStackEntry.arguments?.read { getStringOrNull(Routes.SERVER_CHAT_ARG) } ?: return@composable
-            val viewModel = koinViewModel<ServerChatViewModel>(parameters = { parametersOf(clientId) })
+            val topic = backStackEntry.arguments?.read { getStringOrNull(Routes.TOPIC_ARG) }
+            val viewModel = koinViewModel<ServerChatViewModel>(parameters = { parametersOf(clientId, topic) })
             val state by viewModel.state.collectAsStateWithLifecycle()
             LifecycleResumeEffect(viewModel) {
                 viewModel.onVisibilityChanged(true)
@@ -326,4 +331,11 @@ private fun AppNavHost(
             )
         }
     }
+}
+
+/** The optional `?topic=` of the chat routes (M2): absent for the direct chat. */
+private val topicArgument = navArgument(Routes.TOPIC_ARG) {
+    type = NavType.StringType
+    nullable = true
+    defaultValue = null
 }

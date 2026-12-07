@@ -1,5 +1,9 @@
 package com.bluechat.presentation.server
 
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.Flow
+import com.bluechat.domain.repository.ConversationDirectory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.model.ChatMessage
@@ -26,6 +30,7 @@ import kotlin.uuid.Uuid
 /**
  * @param transportId the client's Bluetooth address. As with [com.bluechat.presentation.chat.ChatViewModel],
  *   the conversation is keyed on the peer's stable identity once it announces itself.
+ * @param topicId a topic with this client to show instead of the direct chat (M2).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ServerChatViewModel(
@@ -34,16 +39,26 @@ class ServerChatViewModel(
     private val chatRepository: ChatRepository,
     private val peerDirectory: PeerDirectory,
     private val conversationVisibility: ConversationVisibility,
+    private val topicId: String? = null,
+    private val conversationDirectory: ConversationDirectory? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
 
-    private val conversationKey = peerDirectory.observeConversationKey(transportId)
+    /** The direct chat's key, or the topic's id (M2). */
+    private val conversationKey: Flow<String> =
+        if (topicId != null) flowOf(topicId) else peerDirectory.observeConversationKey(transportId)
+
+    /** A topic is called by its own name; the direct chat, after the client. */
+    private val title: Flow<String?> = peerDirectory.observeDisplayName(transportId)
+        .combine(flow { emit(topicId?.let { conversationDirectory?.find(it)?.title }) }) { peer, topic ->
+            topic ?: peer
+        }
 
     val state = combine(
         _uiState,
         conversationKey.flatMapLatest(chatRepository::getMessagesForConversation),
-        peerDirectory.observeDisplayName(transportId),
+        title,
         server.connectedClients,
     ) { ui, messages, peerName, clients ->
         ui.copy(
@@ -78,7 +93,7 @@ class ServerChatViewModel(
             )
             val id = chatRepository.insertMessage(message)
             try {
-                server.sendTo(transportId, messageId, text)
+                server.sendTo(transportId, messageId, text, topicId)
                 chatRepository.updateMessageStatus(id, DeliveryStatus.Sent)
             } catch (_: Exception) {
                 chatRepository.updateMessageStatus(id, DeliveryStatus.Failed)

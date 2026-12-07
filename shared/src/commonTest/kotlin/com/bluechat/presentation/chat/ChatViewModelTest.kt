@@ -58,14 +58,41 @@ class ChatViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(contact: Contact? = null, key: String = testDeviceId) = ChatViewModel(
+    private fun createViewModel(contact: Contact? = null, key: String = testDeviceId, topicId: String? = null) = ChatViewModel(
         transportId = testDeviceId,
         bleController = fakeBleController,
         chatRepository = fakeChatRepository,
         peerDirectory = FakePeerDirectory(key, contact),
         messageQueueRepository = FakeMessageQueue(),
         conversationVisibility = ConversationVisibility(),
+        topicId = topicId,
     )
+
+    @Test
+    fun `in a topic, a message is stored there and sent with the topic's id (M2)`() = runTest {
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+        val viewModel = createViewModel(topicId = "topic-1")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.sendMessage("about the trip")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("topic-1", fakeChatRepository.insertedMessages.single().conversationId)
+        assertEquals(listOf<String?>("topic-1"), fakeBleController.sentConversationIds)
+    }
+
+    @Test
+    fun `the direct chat sends no conversation id, as every build expects (M2)`() = runTest {
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+        val viewModel = createViewModel()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.sendMessage("hi")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(testDeviceId, fakeChatRepository.insertedMessages.single().conversationId)
+        assertEquals(listOf<String?>(null), fakeBleController.sentConversationIds)
+    }
 
     @Test
     fun `state updates when connection state changes`() = runTest {
@@ -316,6 +343,7 @@ class FakeBleController : BleController {
     var disconnectCalled = false
     var shouldFailSend = false
     val sentMessages = mutableListOf<String>()
+    val sentConversationIds = mutableListOf<String?>()
     val sentReadReceipts = mutableListOf<String>()
     val typingSignals = mutableListOf<Boolean>()
 
@@ -369,6 +397,7 @@ class FakeBleController : BleController {
     override suspend fun send(messageId: String, body: String, conversationId: String?) {
         if (shouldFailSend) throw Exception("Send failed")
         sentMessages.add(body)
+        sentConversationIds.add(conversationId)
     }
 
     override suspend fun sendReadReceipt(messageId: String) {

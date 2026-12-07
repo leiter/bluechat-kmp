@@ -40,6 +40,11 @@ data class Conversation(
     val isArchived: Boolean,
     /** M2. A topic's [title] is its own name; the contact it is with is still [peerTransportId]'s. */
     val kind: ConversationKind = if (isGroup) ConversationKind.Group else ConversationKind.Direct,
+    /**
+     * The person a direct chat or topic is with, or `null` for the group or a peer that never
+     * announced itself. For a direct chat it equals [conversationId]; for a topic it does not.
+     */
+    val peerId: String? = if (kind == ConversationKind.Direct && isKnownContact) conversationId else null,
 ) {
     val hasUnread: Boolean get() = unreadCount > 0
 

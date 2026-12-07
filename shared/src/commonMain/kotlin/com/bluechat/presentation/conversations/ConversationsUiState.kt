@@ -43,7 +43,8 @@ data class ConversationsUiState(
     fun presenceOf(conversation: Conversation): Presence = when {
         conversation.isGroup ->
             if (connectedClientTransportIds.isNotEmpty()) Presence.Connected else Presence.NotNearby
-        else -> presence[conversation.conversationId] ?: Presence.NotNearby
+        // A topic's presence is its person's (M2).
+        else -> presence[conversation.peerId ?: conversation.conversationId] ?: Presence.NotNearby
     }
 
     /**

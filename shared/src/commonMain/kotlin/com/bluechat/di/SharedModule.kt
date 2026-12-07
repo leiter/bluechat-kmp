@@ -71,9 +71,23 @@ val sharedModule = module {
     viewModelOf(::ContactsViewModel)
     viewModelOf(::ConversationsViewModel)
     viewModelOf(::DeviceViewModel)
-    viewModel { params -> ChatViewModel(params.get(), get(), get(), get(), get(), get()) }
+    // The second parameter, the topic (M2), is null for a direct chat: read it by position,
+    // since Koin's typed lookup cannot tell two String parameters apart.
+    viewModel { params ->
+        ChatViewModel(
+            params[0], get(), get(), get(), get(), get(),
+            topicId = params.values.getOrNull(1) as String?,
+            conversationDirectory = get(),
+        )
+    }
     viewModelOf(::ServerViewModel)
-    viewModel { params -> ServerChatViewModel(params.get(), get(), get(), get(), get()) }
+    viewModel { params ->
+        ServerChatViewModel(
+            params[0], get(), get(), get(), get(),
+            topicId = params.values.getOrNull(1) as String?,
+            conversationDirectory = get(),
+        )
+    }
     viewModelOf(::BroadcastChatViewModel)
     viewModelOf(::SettingsViewModel)
 }

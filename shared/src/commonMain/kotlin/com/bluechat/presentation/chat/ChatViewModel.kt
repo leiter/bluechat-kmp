@@ -1,5 +1,9 @@
 package com.bluechat.presentation.chat
 
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.Flow
+import com.bluechat.domain.repository.ConversationDirectory
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import com.bluechat.data.ble.bleLog
@@ -37,6 +41,9 @@ import kotlin.uuid.Uuid
  * @param transportId how the peer is currently reachable (Bluetooth address / CoreBluetooth
  *   UUID). The conversation itself is keyed on the peer's stable identity, which is resolved
  *   from this and may only become known once the peer announces itself.
+ * @param topicId a topic with this peer to show instead of the direct chat (M2). Its messages
+ *   are sent with its id; the connection, outbox and read receipts are the peer's, as for the
+ *   direct chat.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
@@ -46,6 +53,8 @@ class ChatViewModel(
     private val peerDirectory: PeerDirectory,
     private val messageQueueRepository: MessageQueueRepository,
     private val conversationVisibility: ConversationVisibility,
+    private val topicId: String? = null,
+    private val conversationDirectory: ConversationDirectory? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -55,7 +64,16 @@ class ChatViewModel(
     private var isCurrentlyTyping = false
 
     /** Starts as the transport address and switches to the peer id once it is announced. */
-    private val conversationKey = peerDirectory.observeConversationKey(transportId)
+    private val peerKey = peerDirectory.observeConversationKey(transportId)
+
+    /** The direct chat's key, or the topic's id (M2). */
+    private val conversationKey: Flow<String> = if (topicId != null) flowOf(topicId) else peerKey
+
+    /** A topic is called by its own name; the direct chat, after the peer. */
+    private val title: Flow<String?> = peerDirectory.observeDisplayName(transportId)
+        .combine(flow { emit(topicId?.let { conversationDirectory?.find(it)?.title }) }) { peer, topic ->
+            topic ?: peer
+        }
 
     private val messages = conversationKey.flatMapLatest(chatRepository::getMessagesForConversation)
 
@@ -63,7 +81,7 @@ class ChatViewModel(
         combine(
             _uiState,
             messages,
-            peerDirectory.observeDisplayName(transportId),
+            title,
             bleController.connectionState,
             bleController.lastError,
         ) { ui, msgs, peerName, connState, error ->
@@ -138,7 +156,7 @@ class ChatViewModel(
             }
 
             try {
-                bleController.send(messageId, text)
+                bleController.send(messageId, text, topicId)
                 chatRepository.updateMessageStatus(id, DeliveryStatus.Sent)
             } catch (_: Exception) {
                 chatRepository.updateMessageStatus(id, DeliveryStatus.Failed)
@@ -158,7 +176,7 @@ class ChatViewModel(
 
             try {
                 chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Sending) }
-                bleController.send(messageId, body)
+                bleController.send(messageId, body, topicId)
                 chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Sent) }
                 messageQueueRepository.removeMessage(pending.id)
             } catch (_: Exception) {
@@ -285,7 +303,7 @@ class ChatViewModel(
      * the route argument for a peer we have never exchanged profiles with.
      */
     private suspend fun peerAddress(): String {
-        val key = conversationKey.first()
+        val key = peerKey.first()
         return peerDirectory.contactFor(key)?.lastTransportId ?: transportId
     }
 

@@ -482,7 +482,11 @@ class FakePeripheralServer : BlePeripheralServer {
 
     override fun startAdvertising() {}
     override fun stopAdvertising() {}
-    override suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String?) {}
+    /** Transport id, body and conversation id of every message sent to one client. */
+    val sentTo = mutableListOf<Triple<String, String, String?>>()
+    override suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String?) {
+        sentTo += Triple(transportId, body, conversationId)
+    }
     override suspend fun sendToAll(messageId: String, body: String) = 0
 
     /** (transportId, messageId) of every read receipt sent. */
