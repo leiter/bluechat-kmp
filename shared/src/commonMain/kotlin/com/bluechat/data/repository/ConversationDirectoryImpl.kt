@@ -20,8 +20,7 @@ class ConversationDirectoryImpl(
             return ConversationInfo(conversationId, ConversationKind.Group, null, null, emptyList())
         }
         val row = dao.find(conversationId) ?: return null
-        val kind = ConversationKind.entries.firstOrNull { it.name == row.kind }
-        if (kind == null || kind == ConversationKind.Direct) return null
+        val kind = ConversationKind.entries.firstOrNull { it.name == row.kind } ?: ConversationKind.Direct
         return ConversationInfo(
             conversationId = row.conversationId,
             kind = kind,

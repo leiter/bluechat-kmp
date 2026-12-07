@@ -1,5 +1,6 @@
 package com.bluechat.domain.messaging
 
+import kotlin.uuid.Uuid
 import com.bluechat.data.ble.bleLog
 import com.bluechat.domain.repository.ConversationDirectory
 import com.bluechat.domain.model.ConversationKind
@@ -190,21 +191,31 @@ class IncomingMessageCoordinator(
      * Where [message] belongs (M2), or `null` to drop it.
      *
      * No conversation id: the direct chat with the sender, keyed on its peer id, as every
-     * build before M2 sends. An id we have never seen: a topic the sender just opened with
-     * us, recorded with the sender as its owner and only other member. A known topic: only
-     * from one of its members -- an id is not a key, and anyone else naming it is not let in.
-     * Groups by id arrive with M4; until then anything addressed to one is dropped.
+     * build before M2 sends. A known topic: only from one of its members -- an id is not a
+     * key, and anyone else naming it is not let in. Groups by id arrive with M4; until then
+     * anything addressed to one is dropped.
+     *
+     * An id we have never seen is a topic the sender just opened with us, recorded with the
+     * sender as its owner and only other member -- but only if it *could* be a topic id.
+     * The id arrives over the air, and conversation ids share one namespace: a direct chat's
+     * id is its peer's id. Taken at its word, a peer naming another contact's id would write
+     * into our direct chat with *them* (and, with no row there yet, turn it into a topic).
+     * So it must be a UUID, as every topic id is, and must not name a contact.
      */
     private suspend fun conversationFor(message: PeerMessage.Text): String? {
         val id = message.conversationId ?: return message.peerId
         val info = conversationDirectory.find(id)
-        if (info == null) {
-            conversationDirectory.rememberTopic(id, message.peerId)
-            return id
+        if (info != null) {
+            if (info.kind == ConversationKind.Topic && message.peerId in info.members) return id
+            bleLog("Intake", "dropped a message for ${info.kind} $id from a non-member")
+            return null
         }
-        if (info.kind == ConversationKind.Topic && message.peerId in info.members) return id
-        bleLog("Intake", "dropped a message for ${info.kind} $id from a non-member")
-        return null
+        if (runCatching { Uuid.parse(id) }.isFailure || peerDirectory.contactFor(id) != null) {
+            bleLog("Intake", "dropped a message naming $id, which cannot be a new topic")
+            return null
+        }
+        conversationDirectory.rememberTopic(id, message.peerId)
+        return id
     }
 
     private suspend fun store(conversationId: String, text: String, messageId: String, senderId: String) {

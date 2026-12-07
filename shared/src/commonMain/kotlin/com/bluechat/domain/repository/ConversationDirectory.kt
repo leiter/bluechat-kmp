@@ -12,7 +12,11 @@ import com.bluechat.domain.model.ConversationInfo
  */
 interface ConversationDirectory {
 
-    /** The topic or group [conversationId] names, or `null` for a direct chat or an unknown id. */
+    /**
+     * What [conversationId] names, or `null` if this device has no record of it. A direct chat
+     * has a record only once the user set a flag on it, and then comes back as
+     * [com.bluechat.domain.model.ConversationKind.Direct] with no members.
+     */
     suspend fun find(conversationId: String): ConversationInfo?
 
     /** Starts a topic with [peerId], owned by us ([localPeerId]). Returns it with its new id. */

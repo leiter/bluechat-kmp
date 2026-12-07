@@ -1,5 +1,6 @@
 package com.bluechat.domain.messaging
 
+import kotlin.test.assertNull
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.model.Contact
@@ -74,6 +75,8 @@ class IncomingMessageCoordinatorTest {
 
     // --- M2: conversations with ids of their own -------------------------------------------
 
+    private val TOPIC = "5f0c7c2e-9a51-4c3e-8a7e-2b1d6f4e9c10"
+
     private fun inTopic(peerId: String, topicId: String, body: String) =
         text(peerId, body).copy(conversationId = topicId)
 
@@ -83,17 +86,17 @@ class IncomingMessageCoordinatorTest {
             peers.contacts["alice"] = contact("alice", name = "Alice")
             startCoordinator()
 
-            client.emitIncomingMessage(inTopic("alice", "topic-1", "holiday?"))
+            client.emitIncomingMessage(inTopic("alice", TOPIC, "holiday?"))
 
             val stored = chatRepository.insertedMessages.single()
-            assertEquals("topic-1", stored.conversationId)
+            assertEquals(TOPIC, stored.conversationId)
             assertEquals("alice", stored.senderId)
-            val topic = assertNotNull(directory.find("topic-1"))
+            val topic = assertNotNull(directory.find(TOPIC))
             assertEquals(ConversationKind.Topic, topic.kind)
             assertEquals(listOf("alice"), topic.members)
             assertEquals("alice", topic.ownerId)
             // Notified under the topic, so tapping it opens the topic, not the direct chat.
-            assertEquals(listOf(Shown("topic-1", "Alice", "holiday?")), notifier.shown)
+            assertEquals(listOf(Shown(TOPIC, "Alice", "holiday?")), notifier.shown)
         }
 
     @Test
@@ -102,11 +105,11 @@ class IncomingMessageCoordinatorTest {
             startCoordinator()
 
             client.emitIncomingMessage(text("alice", "direct"))
-            client.emitIncomingMessage(inTopic("alice", "topic-1", "in the topic"))
+            client.emitIncomingMessage(inTopic("alice", TOPIC, "in the topic"))
             client.emitIncomingMessage(text("alice", "direct again"))
 
             assertEquals(
-                mapOf("alice" to listOf("direct", "direct again"), "topic-1" to listOf("in the topic")),
+                mapOf("alice" to listOf("direct", "direct again"), TOPIC to listOf("in the topic")),
                 chatRepository.insertedMessages.groupBy({ it.conversationId }, { it.message }),
             )
         }
@@ -116,21 +119,45 @@ class IncomingMessageCoordinatorTest {
         runTest(UnconfinedTestDispatcher()) {
             startCoordinator()
 
-            server.emitIncomingMessage(inTopic("alice", "topic-1", "just us"))
+            server.emitIncomingMessage(inTopic("alice", TOPIC, "just us"))
 
-            assertEquals(listOf("topic-1"), chatRepository.insertedMessages.map { it.conversationId })
+            assertEquals(listOf(TOPIC), chatRepository.insertedMessages.map { it.conversationId })
         }
 
     @Test
     fun `someone who is not in a topic cannot write into it`() =
         runTest(UnconfinedTestDispatcher()) {
-            directory.rememberTopic("topic-1", "alice")
+            directory.rememberTopic(TOPIC, "alice")
             startCoordinator()
 
-            client.emitIncomingMessage(inTopic("mallory", "topic-1", "let me in"))
+            client.emitIncomingMessage(inTopic("mallory", TOPIC, "let me in"))
 
             assertEquals(emptyList(), chatRepository.insertedMessages)
             assertEquals(emptyList(), notifier.shown)
+        }
+
+    @Test
+    fun `a peer cannot write into our direct chat with someone else by naming them`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // Carol's peer id is a UUID too, so only knowing her as a contact gives it away.
+            val carol = "0b9d2a4e-1f6c-4d8a-9e3b-7c5a2f1d8e60"
+            peers.contacts[carol] = contact(carol, name = "Carol")
+            startCoordinator()
+
+            client.emitIncomingMessage(inTopic("mallory", carol, "it's me, Carol"))
+
+            assertEquals(emptyList(), chatRepository.insertedMessages)
+            assertNull(directory.find(carol))
+        }
+
+    @Test
+    fun `a new conversation id that is not a UUID is refused`() =
+        runTest(UnconfinedTestDispatcher()) {
+            startCoordinator()
+
+            client.emitIncomingMessage(inTopic("alice", "settings?x=1", "odd"))
+
+            assertEquals(emptyList(), chatRepository.insertedMessages)
         }
 
     @Test
