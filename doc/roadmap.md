@@ -72,7 +72,8 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
 - **Protocol and capabilities:** each profile now carries `protocol` and `capabilities`, which
   are stored on the contact (`Contact.protocol`, `Contact.supports`) so a sender can decide
   while the peer is offline. A profile from an older build reads as `PeerProtocol.LEGACY`. This
-  build announces version 1 and no capabilities: M2 adds the first, `conversations`.
+  build announces version 1 and no capabilities. The first, `conversations`, comes with M4
+  (see M2 below).
 - **Name before connecting:** a server's display name is now advertised. An Android server puts
   it in the scan response as service data under our own UUID (12 bytes of UTF-8, cut at a
   character boundary); an iOS server sends it as its local name. The picker shows a device you
@@ -80,6 +81,26 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
   re-advertises at once.
 - Schema version 10. Tested by unit tests, the e2e suite and the iOS UI tests; the
   advertisement itself needs a phone.
+
+**M2 — CODE DONE (2026-12-07, branch `m2-conversation-ids`, not merged).**
+- **Storage:** messages and the outbox are keyed on `conversationId` (it was called
+  `deviceId`, though it had long held a peer id), and messages record their `senderId`.
+  Conversations have a kind (`Direct`, `Topic`, `Group`), a title and an owner, and a topic's
+  other member is in `conversation_members`. Schema version 11.
+- **Wire:** `Envelope.Text` has an optional `conversationId`. It is left out entirely for a
+  direct message, so direct messages are byte-identical to what older builds send.
+- **Intake:** an unknown id opens a topic, with the sender as owner and member. A known topic
+  accepts only its members. Topics are not mirrored into the server's group thread.
+- **Screens:** a topic opens its person's chat screen with `?topic=`, and messages written
+  there go out with its id. Direct chats and the group are unchanged.
+- **Deliberately not done yet:**
+  - The `conversations` capability is not announced, and nothing in the UI creates a topic.
+    Both come in M4, so no peer sends this build a topic before it can show one.
+  - The two chat ViewModels are not merged. The client chat is opened from the picker by
+    Bluetooth address, before the peer's id is known, so the merge would be a risky
+    refactor with nothing to show until M4.
+- **Tested:** unit tests (205), including an e2e topic between two simulated phones, and the
+  iOS UI tests. Nothing in M2 changes what a phone sends for a direct chat.
 
 **Next: verify M1 on two phones**, mainly the advertised name in the picker. Check it in both
 directions, and after a rename while the server is advertising. Then M2. Decisions D1–D3 were

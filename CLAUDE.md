@@ -100,13 +100,17 @@ existing.
   `PeripheralServerCoreTest`, not in one platform class.
 - **GATT:** one service, one message characteristic (`BleGattProfile`). Notifications
   require the standard CCCD `0x2902`. The custom descriptor alone is not enough (defect #3).
-- **Conversations** are derived from messages. The `conversations` table holds only
-  pinned/muted/archived flags. Which BLE role can reach a peer is recorded on the *contact*,
-  as `lastReachedAsServer`, alongside `lastTransportId` -- not on the conversation, whose table
-  is only for flags the user sets and whose rows are created lazily.
+- **Conversations** are derived from messages, keyed on `conversationId`. A direct chat's id
+  is the peer id, and on the wire it is *no* id. A topic (M2) has a UUID that travels in
+  `Envelope.Text.conversationId`, a row in `conversations` (`kind`, `title`, `ownerId`) and its
+  other member in `conversation_members` (`ConversationDirectory`). The coordinator files an
+  incoming message by that id and accepts a topic message only from a member. Which BLE role
+  can reach a peer is recorded on the *contact*, as `lastReachedAsServer`, alongside
+  `lastTransportId` -- never on the conversation. A topic reaches its person the same way.
 - **Navigation:** string routes (`presentation/navigation/Routes.kt`), wired in
   `composeApp/.../App.kt`. The start destination is `conversations`; on wide screens the list
-  is a pane beside the NavHost instead.
+  is a pane beside the NavHost instead. A topic opens its person's chat screen with
+  `?topic=<id>` (M2).
 
 ## Database rule
 

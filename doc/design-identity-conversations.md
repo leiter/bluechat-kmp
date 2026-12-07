@@ -108,6 +108,12 @@ data class Profile(
   people. Unlike a group, either side can create one, not only a host. The schema and the
   wire carry all three kinds from M2. Creating topics in the UI comes in M4, with groups.
 
+**As built (M2, 2026-12-07):**
+- **The direct chat's id is the peer id, locally**, not the hash proposed above. The wire never
+  carries it (no id means "the direct chat with the sender"), so both sides don't need to
+  derive the same value, and every existing key stayed valid.
+- **The `broadcast` thread keeps its id until M4**, when groups get real ids and members.
+
 ### 4.2 Wire
 
 Every envelope that belongs to a conversation gets an optional id:
@@ -354,9 +360,9 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 | | Step | Contains | Why here |
 |---|---|---|---|
 | **M1** | Protocol versions | §3: `protocol` and `capabilities` in `Profile`, stored per contact, fallback rule, e2e "old build" case | Small, and every later step depends on it |
-| **M2** | Conversation ids, plumbing only | §4.2, §4.5, §4.6: schema, `conversationId` on the wire, `direct` and the existing group with real ids, merged routes and chat ViewModel. **No new UI**; the app looks the same | The biggest refactor; it is easiest while behaviour does not change. The e2e tests prove it |
+| **M2** ✅ | Conversation ids, plumbing only | §4.2, §4.5, §4.6: schema, `conversationId` on the wire, topics received, stored and answered. **No new UI**; the app looks the same. *As built:* the group keeps `broadcast` and the chat ViewModels stay two (topics via `?topic=`); the `conversations` capability waits for M4 | The biggest refactor; it is easiest while behaviour does not change. The e2e tests prove it |
 | **M3** | Keys and handshake | §5: spike and library choice, key per install, the id is the public key, signed `Profile`, fingerprint on the contact screen | Changes every stored peer id. That is free under the wipe rule, and must happen before F0 |
-| **M4** | Topics and groups for real | §4.3, §4.4: `ConversationUpdate`, topics created by either side, relay through the host, signed relayed messages, several groups, the host holding messages for offline members (D3), UI to create topics and groups and manage members | Needs M2 (ids) and M3 (signatures for relayed messages) |
+| **M4** | Topics and groups for real | §4.3, §4.4: announce `conversations`, `ConversationUpdate`, topics created by either side, groups with real ids, relay through the host, signed relayed messages, several groups, the host holding messages for offline members (D3), UI to create topics and groups and manage members | Needs M2 (ids) and M3 (signatures for relayed messages) |
 | **M5** | Export and import | §6: Identity and Full bundles, passphrase, import at first launch | Needs M3 (there is a key to move) and M2 (the shape of the data is final) |
 | **M6** | Interactions | §7, with yes/no votes as the first kind; then estimation, then a game | Needs M1 (capabilities) and M2 (conversation ids); groups (M4) are where votes are most useful |
 

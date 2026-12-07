@@ -164,10 +164,10 @@ Start destination: `conversations`.
 ```
 conversations                     # home: chat list
 ├── devices                       # "New chat": scan + connect (central)
-│   └── chat/{deviceId}           # 1:1 chat, central role
+│   └── chat/{deviceId}?topic=…   # 1:1 chat, central role (or a topic with that peer, M2)
 ├── contacts                      # contacts list
 ├── server                        # Server Mode control panel (peripheral)
-│   ├── server/chat/{clientId}    # 1:1 chat with a connected client
+│   ├── server/chat/{clientId}?topic=…  # 1:1 chat with a client (or a topic with it, M2)
 │   └── server/broadcast          # group chat to all clients
 └── settings                      # display name, theme
 ```
@@ -175,6 +175,12 @@ conversations                     # home: chat list
 The chat list chooses between `chat/…` and `server/chat/…` from the role recorded on the
 contact (`Routes.forConversation`, defect #19). A conversation can only be answered through
 the role that owns the connection. Route names live in `presentation/navigation/Routes.kt`.
+
+**Topics (M2)** open the same screen as the direct chat with their person, with `?topic=<id>`.
+The screen then reads and writes that topic's messages and sends them with its id. The
+connection, outbox and read receipts are still the peer's. The two chat ViewModels stay
+separate: the client chat is opened from the picker by Bluetooth address, before the peer's
+id is known.
 
 **Two panes from 700 dp** (`App.kt`): the chat list becomes a fixed pane on the left and the
 NavHost fills the right; `conversations` then draws a "No chat open" placeholder. It is the
@@ -256,14 +262,20 @@ and the app never renames the adapter (defect #7, B4).
 
 ## Database
 
-Room KMP with the bundled SQLite driver, **schema version 8**:
+Room KMP with the bundled SQLite driver, **schema version 11**:
 
 | Table | Holds |
 |---|---|
-| `chat_messages` | message history per conversation, `messageUuid` (wire id), `deliveryStatus`, `readAt` |
-| `pending_messages` | outbox, drained on reconnect |
-| `contacts` | one row per peer id: `announcedName` (sent by the peer, untrusted), `nickname` (local, takes precedence), favourite, blocked |
-| `conversations` | **only** pinned/muted/archived flags. Created when a flag is first set. Last message, preview and unread count are computed in `ConversationDao.observeSummaries` (decision C1) |
+| `chat_messages` | message history keyed on `conversationId`, with `senderId` (the author's peer id, `null` for our own), `messageUuid` (wire id), `deliveryStatus`, `readAt` |
+| `pending_messages` | outbox keyed on `conversationId`, drained on reconnect |
+| `contacts` | one row per peer id: `announcedName` (sent by the peer, untrusted), `nickname` (local, takes precedence), favourite, blocked, the role and address last reached at, and what its build can receive (`protocolVersion`, `capabilities`, M1) |
+| `conversations` | pinned/muted/archived flags, plus (M2) `kind` (`Direct`, `Topic`, `Group`), `title` and `ownerId`. A direct chat's row is created when a flag is first set; a topic's when the topic is. Last message, preview and unread count are computed in `ConversationDao.observeSummaries` (decision C1) |
+| `conversation_members` | a topic's *other* member (M2). We are never listed |
+
+**Conversation ids (M2):** a direct chat's id is the peer's id, locally, and goes over the
+air as *no* id. A topic's id is a UUID chosen by its creator and travels in
+`Envelope.Text.conversationId`. The server's group thread is still `broadcast`; groups get
+real ids in M4.
 
 `DeliveryStatus`: `Queued, Sending, Sent, Delivered, Read, Failed` (`Delivered` is not set
 yet). `ConnectionState`: `Disconnected, Connecting, Connected, Disconnecting, Reconnecting`.
