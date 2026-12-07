@@ -300,7 +300,9 @@ final class DemoModeUITests: XCTestCase {
         let contact = app.buttons
             .matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "pickerRow", "Demo Contact"))
             .firstMatch
-        XCTAssertTrue(contact.waitForExistence(timeout: 10), "scan did not find the demo contact")
+        // 20 s, not 10: the first test after installing a build with a new schema starts with
+        // a wiped database and a cold app, and once missed the demo contact at 10 s (M2 run).
+        XCTAssertTrue(contact.waitForExistence(timeout: 20), "scan did not find the demo contact")
         contact.tap()
 
         XCTAssertTrue(app.buttons["Send"].waitForExistence(timeout: 10), "chat did not open")
