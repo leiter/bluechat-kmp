@@ -107,6 +107,14 @@ class KableCentralController internal constructor(
 
         /** The server has our profile. Its gate drops anything from us before that. */
         val profileSent = CompletableDeferred<Unit>()
+
+        /**
+         * We admitted the server's profile: on a sealed link (F1), only now are its keys
+         * trusted. Nothing but the handshake goes out before.
+         */
+        val peerAdmitted = CompletableDeferred<Unit>()
+
+        val handshakeDone: Boolean get() = profileSent.isCompleted && peerAdmitted.isCompleted
     }
 
     /** Tests hand in fake peripherals; the app builds them from the last advertisement seen. */
@@ -713,6 +721,7 @@ class KableCentralController internal constructor(
         if (admission.deliver is Envelope.Profile) {
             // The peer proved itself after all (or a later, clean handshake did).
             _lastError.compareAndSet(IDENTITY_FAILED_MESSAGE, null)
+            link.peerAdmitted.complete(Unit)
         }
         if (admission.answerWithProfile) scope.launch { sendProfile(link) }
         return admission.deliver
@@ -731,13 +740,17 @@ class KableCentralController internal constructor(
     }
 
     /**
-     * The current link once the server has our profile, waiting up to
+     * The current link once both profiles are through, waiting up to
      * [HANDSHAKE_TIMEOUT_MILLIS] for a link that has just come up; `null` if it does not get
-     * there. Sending earlier would be dropped by the server's gate.
+     * there. Sending earlier would be dropped by the server's gate, and on a sealed link we
+     * would not yet trust its keys (F1).
      */
     private suspend fun handshakenLink(): Link? {
         val link = _connection.value ?: return null
-        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) { link.profileSent.await() }?.let { link }
+        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) {
+            link.profileSent.await()
+            link.peerAdmitted.await()
+        }?.let { link }
     }
 
     override suspend fun send(messageId: String, body: String, conversationId: String?) {
@@ -773,7 +786,7 @@ class KableCentralController internal constructor(
     override suspend fun sendTypingIndicator(isTyping: Boolean) {
         // Best effort by design: a dropped typing signal is not worth surfacing to the user.
         // Not worth waiting for a handshake either.
-        val link = _connection.value?.takeIf { it.profileSent.isCompleted } ?: return
+        val link = _connection.value?.takeIf { it.handshakeDone } ?: return
         runCatching {
             writeEnvelope(
                 link,
@@ -793,7 +806,7 @@ class KableCentralController internal constructor(
      * out fails the message and drops the link, so the auto-reconnect gets a fresh one.
      */
     private suspend fun writeEnvelope(link: Link, envelope: Envelope) {
-        codec.encode(envelope, maxFrameSize).forEach { frame ->
+        codec.encode(link.gate.seal(envelope), maxFrameSize).forEach { frame ->
             val acknowledged = withTimeoutOrNull(WRITE_TIMEOUT_MILLIS) {
                 link.peripheral.write(messageCharacteristic, frame, WriteType.WithResponse)
                 true

@@ -13,12 +13,6 @@ internal class ProtocolCodec(
     private val nextMessageId: () -> Int,
 ) {
 
-    private val json = Json {
-        classDiscriminator = "t"
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
-
     private val reassemblers = mutableMapOf<String, Reassembler>()
 
     /** Encodes [envelope] into frames that each fit within [maxFrameSize] bytes. */
@@ -56,5 +50,14 @@ internal class ProtocolCodec(
     /** Drops partial messages that stopped arriving before [cutoff]. */
     fun evictStaleBefore(cutoff: Long) {
         reassemblers.values.forEach { it.evictStaleBefore(cutoff) }
+    }
+
+    companion object {
+        /** The one JSON form of an [Envelope]: on the wire, and inside an [Envelope.Sealed] box. */
+        internal val json = Json {
+            classDiscriminator = "t"
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 }

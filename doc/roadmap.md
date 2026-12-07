@@ -5,7 +5,8 @@
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
 B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02); on 2026-12-07, in code only: iOS server state restoration and the unread badge (F2), and the
-Bluetooth error pass (see Deferred).
+Bluetooth error pass (see Deferred), and **F1, end-to-end encryption of each link**
+(`design-f1-encryption.md`; unit-tested on both crypto providers, not device-verified).
 
 **#15 and #16 are both fixed and device-verified** (`device-test-findings.md`). #15
 (server→client messaging broken because the GATT server never receives `onMtuChanged`) was
@@ -405,6 +406,16 @@ This is what makes the app *feel* like a chat app rather than a demo.
   service UUID can connect and write into a conversation. A pairing handshake plus end-to-end
   encryption (X25519 + ChaCha20-Poly1305) is table stakes before this carries real
   conversations.
+  **CODE DONE (2026-12-07), not device-verified.** The handshake half was M3. F1 adds an
+  ephemeral X25519 key to each `Hello`, signs both keys into the profiles (transcript v2),
+  derives two directional keys with HKDF-SHA256, and seals everything after the handshake as
+  `Envelope.Sealed` (ChaCha20-Poly1305, a 64-wide replay window). Capability `sealed`; a
+  peer that announces it without sending a key is refused as a downgrade. Sends now wait for
+  *both* profiles, since the keys are trusted only then. The chat's top bar says "Encrypted".
+  iOS state restoration keeps a resumed link's keys in `LinkMemory` (NSUserDefaults) while the
+  link lives — moving that to the Keychain is open. Tested: RFC 7748 and RFC 8439 vectors on
+  BouncyCastle and CryptoKit, gate and transport tests, the two-phone e2e suite sealed end to
+  end. Design: `design-f1-encryption.md`.
 - **F2. iOS parity.** Run the same two-device matrix cross-platform, add Info.plist usage
   strings, enable BLE background modes.
   **CODE DONE (2026-12-02), not device-verified.** From an iOS gap scan:
@@ -738,3 +749,17 @@ id. It now checks `isKnownContact` and says the peer is not in contacts instead.
   BouncyCastle (`bcprov-jdk18on`), which R8 trims in release.
 - **No `signed` capability:** a build that sends a `Hello` signs; a peer is verified exactly
   when its id is a key. See the design doc, §5.5.
+
+### F1 — seal every link; M3 builds unsealed until F0 (2026-12-07; D8 proposed, not yet confirmed)
+
+- **Per link, not per message.** Keys come from ephemeral X25519 keys made for each link and
+  never stored (except, on iOS, for the life of a link carried over a relaunch). A stolen
+  identity key later does not open recorded traffic. Messages stay in the clear in each
+  phone's database, as before.
+- **No new dependency:** `cryptography-kotlin` already had X25519, HKDF and ChaCha20-Poly1305
+  on both providers (D6).
+- **A verified M3 build gets in unsealed** and reads "Verified, not encrypted" (D8, proposed), like
+  pre-M3 builds under D4, until F0. Between two F1 builds a link is sealed or refused.
+- **Random nonces, counters as associated data.** Fresh keys per link keep random 96-bit
+  nonces far inside their bound; the counter only orders and de-duplicates, in a window,
+  because a client's sends are not serialised.

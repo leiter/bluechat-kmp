@@ -1,6 +1,8 @@
 package com.bluechat.data.identity
 
+import com.bluechat.data.ble.RememberedSession
 import com.bluechat.data.protocol.Envelope
+import com.bluechat.data.protocol.ProtocolCodec
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.model.PeerProtocol
 import kotlin.io.encoding.Base64
@@ -32,15 +34,32 @@ import dev.whyoleg.cryptography.random.CryptographyRandom
  *
  * Not thread-safe: each transport calls it from the one place that decodes that link's frames.
  *
- * What this does not stop: a phone in the middle relaying both handshakes. That needs the
- * key exchange of F1.
+ * **F1** (`doc/design-f1-encryption.md`): each Hello also carries a fresh X25519 key. With both
+ * keys, the signatures cover them too (transcript v2), so a phone in the middle cannot swap in
+ * its own. Between two builds that announce [PeerProtocol.SEALED], the link is then sealed:
+ * [seal] encrypts what we send, [admit] opens what arrives and refuses anything else but the
+ * handshake in plaintext. A peer announcing `sealed` without having sent a key is a downgrade,
+ * and refused. A verified M3 build gets in unsealed, like D4 for older ones (D8).
+ *
+ * The peer's keys are authenticated only by its signed profile: nothing may be sent before
+ * [peerId] is set, sealed or not. The transports wait for both profiles.
  */
 internal class LinkGate(
     private val identity: LocalIdentity,
     private val nonce: ByteArray = CryptographyRandom.nextBytes(NONCE_BYTES),
+    /** `false` only to play an M3 build in tests: no key in the Hello, no `sealed` announced. */
+    private val sealing: Boolean = true,
 ) {
-    /** The peer's claim from its Hello: who it says it is and the nonce it wants signed. */
-    private class Claim(val peerId: String, val nonce: ByteArray)
+    /** The peer's claim from its Hello: who it says it is, the nonce it wants signed, its key. */
+    private class Claim(val peerId: String, val nonce: ByteArray, val ephemeralKey: ByteArray?)
+
+    private val ephemeral = if (sealing) SessionCrypto.newEphemeralKey() else null
+
+    /** Set with [peerId] when both sides seal; never changes after that. */
+    private var session: LinkSession? = null
+
+    /** Whether this link is sealed (F1). Known once [peerId] is. */
+    val sealed: Boolean get() = session != null
 
     private var claim: Claim? = null
     private var answeredLegacy = false
@@ -73,7 +92,11 @@ internal class LinkGate(
     )
 
     /** Ours, sent first on every new link. */
-    fun hello(): Envelope.Hello = Envelope.Hello(senderId = identity.peerId, nonce = base64.encode(nonce))
+    fun hello(): Envelope.Hello = Envelope.Hello(
+        senderId = identity.peerId,
+        nonce = base64.encode(nonce),
+        ephemeralKey = ephemeral?.publicKey?.let(base64::encode),
+    )
 
     /**
      * Our profile for this link: signed over the peer's nonce once it sent a Hello, unsigned
@@ -84,13 +107,14 @@ internal class LinkGate(
             senderId = identity.peerId,
             displayName = displayName,
             protocol = PeerProtocol.LOCAL.version,
-            capabilities = PeerProtocol.LOCAL.capabilities,
+            capabilities = if (sealing) PeerProtocol.LOCAL.capabilities else PeerProtocol.LOCAL.capabilities - PeerProtocol.SEALED,
         )
         val theirs = claim ?: return unsigned
         val transcript = HandshakeTranscript.of(
             verifierNonce = theirs.nonce,
             verifierId = theirs.peerId,
             profile = unsigned,
+            ephemeralKeys = bothKeys(verifier = theirs.ephemeralKey, signer = ephemeral?.publicKey),
         )
         return unsigned.copy(signature = base64.encode(identity.sign(transcript)))
     }
@@ -100,20 +124,53 @@ internal class LinkGate(
      * while the app was terminated, and relaunched it (state restoration). Only for a link the
      * operating system itself carried over; the peer was proved then, on this same connection.
      */
-    fun resume(peerId: String, verified: Boolean) {
+    fun resume(peerId: String, verified: Boolean, session: RememberedSession? = null) {
         check(!handshakeStarted) { "resume() is for a new gate on a carried-over link" }
         this.peerId = peerId
         this.verified = verified
+        this.session = session?.let(LinkSession::resume)
+    }
+
+    /** The session to remember for a relaunch (iOS); `null` on an unsealed link. */
+    fun exportSession(): RememberedSession? = session?.export()
+
+    /**
+     * What goes on the wire for [envelope]: sealed on a sealed link, as it is otherwise. The
+     * handshake itself is never sealed. Call only once [peerId] is set.
+     */
+    fun seal(envelope: Envelope): Envelope {
+        if (envelope is Envelope.Hello || envelope is Envelope.Profile) return envelope
+        val session = session ?: return envelope
+        val (seq, box) = session.seal(ProtocolCodec.json.encodeToString<Envelope>(envelope).encodeToByteArray())
+        return Envelope.Sealed(senderId = identity.peerId, seq = seq, box = base64.encode(box))
     }
 
     fun admit(envelope: Envelope): Admission = when (envelope) {
         is Envelope.Hello -> admitHello(envelope)
         is Envelope.Profile -> if (envelope.signature != null) admitSigned(envelope) else admitUnsigned(envelope)
-        else -> when (peerId) {
-            null -> Admission(deliver = null, refused = "${envelope.kind} before the handshake")
-            envelope.senderId -> Admission(deliver = envelope)
-            else -> refuse("${envelope.kind} naming ${envelope.senderId} on the link of $peerId")
+        else -> when {
+            peerId == null -> Admission(deliver = null, refused = "${envelope.kind} before the handshake")
+            envelope is Envelope.Sealed -> open(envelope)
+            sealed -> refuse("${envelope.kind} in plaintext on a sealed link")
+            else -> fromPeer(envelope)
         }
+    }
+
+    private fun fromPeer(envelope: Envelope): Admission =
+        if (envelope.senderId == peerId) Admission(deliver = envelope)
+        else refuse("${envelope.kind} naming ${envelope.senderId} on the link of $peerId")
+
+    private fun open(sealed: Envelope.Sealed): Admission {
+        val session = session ?: return refuse("sealed envelope on a link that is not sealed")
+        val box = runCatching { base64.decode(sealed.box) }.getOrNull() ?: return refuse("malformed sealed envelope")
+        val plaintext = session.open(sealed.seq, box).getOrElse { return refuse("sealed envelope: ${it.message}") }
+        val inner = runCatching { ProtocolCodec.json.decodeFromString<Envelope>(plaintext.decodeToString()) }
+            // It opened, so the peer sent it: a type this build does not know yet, dropped as in plaintext.
+            .getOrElse { return Admission(deliver = null, refused = "sealed envelope of an unknown kind") }
+        if (inner is Envelope.Hello || inner is Envelope.Profile || inner is Envelope.Sealed) {
+            return refuse("${inner.kind} inside a sealed envelope")
+        }
+        return fromPeer(inner)
     }
 
     private fun admitHello(hello: Envelope.Hello): Admission {
@@ -121,7 +178,12 @@ internal class LinkGate(
         val nonce = runCatching { base64.decode(hello.nonce) }.getOrNull()
         if (nonce == null || nonce.size !in NONCE_BYTES..MAX_NONCE_BYTES) return refuse("hello with a malformed nonce")
         if (peerId != null && peerId != hello.senderId) return refuse("hello from a second identity on one link")
-        claim = Claim(hello.senderId, nonce)
+        val ephemeralKey = hello.ephemeralKey?.let { key ->
+            runCatching { base64.decode(key) }.getOrNull()?.takeIf { it.size == SessionCrypto.KEY_BYTES }
+                ?: return refuse("hello with a malformed key")
+        }
+        // Playing an M3 build, which would not have read the field.
+        claim = Claim(hello.senderId, nonce, ephemeralKey.takeIf { sealing })
         return Admission(deliver = null, answerWithProfile = true)
     }
 
@@ -131,12 +193,29 @@ internal class LinkGate(
         val publicKey = PeerIds.publicKeyOf(profile.senderId) ?: return refuse("profile whose id is not a key")
         val signature = runCatching { base64.decode(profile.signature!!) }.getOrNull()
             ?: return refuse("profile with a malformed signature")
-        val transcript = HandshakeTranscript.of(verifierNonce = nonce, verifierId = identity.peerId, profile = profile)
+        val transcript = HandshakeTranscript.of(
+            verifierNonce = nonce,
+            verifierId = identity.peerId,
+            profile = profile,
+            ephemeralKeys = bothKeys(verifier = ephemeral?.publicKey, signer = claimed.ephemeralKey),
+        )
         if (!Ed25519.verify(publicKey, transcript, signature)) return refuse("profile whose signature does not verify")
+        // The capabilities are signed: a relay cannot have removed "sealed" -- but it can strip
+        // both Hellos' keys, which leaves a valid v1 transcript. That is the downgrade to catch.
+        if (sealing && PeerProtocol.SEALED in profile.capabilities) {
+            val own = ephemeral!!
+            val theirKey = claimed.ephemeralKey ?: return refuse("profile that seals, after a hello without a key")
+            val secret = own.agree(theirKey) ?: return refuse("hello with an unusable key")
+            session = LinkSession.derive(secret, own.publicKey, theirKey) ?: return refuse("hello echoing our own key")
+        }
         peerId = profile.senderId
         verified = true
         return Admission(deliver = profile)
     }
+
+    /** Both ephemeral keys for a v2 transcript, or `null` (v1) unless both Hellos carried one. */
+    private fun bothKeys(verifier: ByteArray?, signer: ByteArray?): Pair<ByteArray, ByteArray>? =
+        if (verifier != null && signer != null) verifier to signer else null
 
     private fun admitUnsigned(profile: Envelope.Profile): Admission {
         if (claim != null) return refuse("unsigned profile after a hello")
@@ -168,15 +247,26 @@ internal class LinkGate(
 internal object HandshakeTranscript {
     private const val CONTEXT = "bluechat-handshake-v1"
 
-    fun of(verifierNonce: ByteArray, verifierId: String, profile: Envelope.Profile): ByteArray {
-        val parts = listOf(
-            CONTEXT.encodeToByteArray(),
+    /** F1: when both Hellos carried an ephemeral key, both are signed too. */
+    private const val CONTEXT_V2 = "bluechat-handshake-v2"
+
+    /** [ephemeralKeys]: the verifier's key, then the signer's; `null` for a v1 transcript. */
+    fun of(
+        verifierNonce: ByteArray,
+        verifierId: String,
+        profile: Envelope.Profile,
+        ephemeralKeys: Pair<ByteArray, ByteArray>? = null,
+    ): ByteArray {
+        val parts = listOfNotNull(
+            (if (ephemeralKeys == null) CONTEXT else CONTEXT_V2).encodeToByteArray(),
             verifierNonce,
             verifierId.encodeToByteArray(),
             profile.senderId.encodeToByteArray(),
             profile.displayName.encodeToByteArray(),
             profile.protocol.toString().encodeToByteArray(),
             profile.capabilities.sorted().joinToString(",").encodeToByteArray(),
+            ephemeralKeys?.first,
+            ephemeralKeys?.second,
         )
         val out = ArrayList<Byte>()
         for (part in parts) {

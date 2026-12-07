@@ -27,4 +27,17 @@ internal data class RememberedLink(
     val peerId: String,
     val verified: Boolean,
     val name: String? = null,
+    /**
+     * F1: the sealed link's keys, or `null` for an unsealed one. Without them the relaunched
+     * process could not open the write that woke it. Forgotten with the link.
+     */
+    val session: RememberedSession? = null,
+)
+
+/** See `LinkSession.export`: both directions' keys (base64url) and the relaunch epoch. */
+@Serializable
+internal data class RememberedSession(
+    val sendKey: String,
+    val receiveKey: String,
+    val epoch: Int,
 )

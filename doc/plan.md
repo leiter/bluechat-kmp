@@ -212,7 +212,8 @@ All traffic goes over one GATT characteristic. In both directions a payload is:
 
    | Type (`@SerialName`) | Fields | Purpose |
    |---|---|---|
-   | `hello` | `senderId`, `nonce` | M3: first on every link. Claims an identity (the public key) and carries 16 random bytes (base64url) for the other side to sign. Builds before M3 drop it unread |
+   | `hello` | `senderId`, `nonce`, `ephemeralKey` | M3: first on every link. Claims an identity (the public key) and carries 16 random bytes (base64url) for the other side to sign. Builds before M3 drop it unread. `ephemeralKey` (F1): a fresh X25519 key for this link; M3 builds ignore it |
+   | `sealed` | `senderId`, `seq`, `box` | F1: any envelope but `hello`/`profile`, ChaCha20-Poly1305-sealed for this link; `seq` is the associated data and is checked against a 64-wide replay window. Only to peers announcing `sealed` |
    | `text` | `senderId`, `messageId`, `sentAt`, `body` | chat message |
    | `profile` | `senderId`, `displayName`, `protocol`, `capabilities`, `signature` | identity exchange, sent by both sides on connect. `protocol` and `capabilities` (M1) say what the sender's build can receive; absent from builds before M1, read as version 1 with none. `signature` (M3): Ed25519 over the handshake transcript with the *receiver's* nonce; left out when answering a pre-M3 build |
    | `read` | `senderId`, `messageId` | read receipt |
@@ -226,6 +227,10 @@ All traffic goes over one GATT characteristic. In both directions a payload is:
    `profile`. `LinkGate`, one per link, admits nothing before that and afterwards only
    envelopes in the link's peer's name. A pre-M3 build sends an unsigned profile with a UUID
    id; it is let in as unverified until F0. Details: `design-identity-conversations.md` §5.5.
+
+   **Sealing (F1):** with both Hellos' keys, the signatures cover them too and both sides
+   derive two directional keys (X25519 → HKDF-SHA256). From then on everything is `sealed`,
+   and plaintext is refused. Details: `design-f1-encryption.md`.
 
    **Compatibility rule (M1):** an older build drops an envelope type it does not know and
    ignores a field it does not know, both silently. So nothing newer than version 1 is sent to

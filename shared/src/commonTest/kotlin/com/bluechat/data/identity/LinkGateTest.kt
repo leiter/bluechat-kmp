@@ -37,9 +37,9 @@ class LinkGateTest {
 
     @Test
     fun `after the handshake only the peer's own messages pass`() {
-        val (_, b) = handshake()
-        assertNotNull(b.admit(text(alice.peerId)).deliver)
-        assertNotNull(b.admit(text(mallory.peerId)).refused)
+        val (a, b) = handshake()
+        assertNotNull(b.admit(a.seal(text(alice.peerId))).deliver)
+        assertNotNull(b.admit(a.seal(text(mallory.peerId))).refused)
     }
 
     @Test

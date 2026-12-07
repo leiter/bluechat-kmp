@@ -46,7 +46,8 @@ fun connectionStateLabel(state: ConnectionState): String = when (state) {
 
 /** M3: whether the chat's peer proved who it is. */
 fun peerIdentityLabel(identity: com.bluechat.presentation.chat.PeerIdentity): String = when (identity) {
-    com.bluechat.presentation.chat.PeerIdentity.Verified -> "Verified"
+    com.bluechat.presentation.chat.PeerIdentity.Encrypted -> "Encrypted"
+    com.bluechat.presentation.chat.PeerIdentity.Verified -> "Verified, not encrypted"
     com.bluechat.presentation.chat.PeerIdentity.Unverified -> "Unverified"
 }
 

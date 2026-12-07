@@ -81,6 +81,28 @@ sealed interface Envelope {
         override val senderId: String,
         /** base64url, [com.bluechat.data.identity.LinkGate.NONCE_BYTES] random bytes. */
         val nonce: String,
+        /**
+         * F1: a fresh X25519 public key for this link (base64url, 32 bytes). With both sides'
+         * keys, the profiles' signatures cover them and the link is sealed. An M3 build ignores
+         * the field; left out of the JSON when `null`.
+         */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val ephemeralKey: String? = null,
+    ) : Envelope
+
+    /**
+     * F1: any other envelope, encrypted for this link (`doc/design-f1-encryption.md`). [box] is
+     * base64url of nonce ‖ ChaCha20-Poly1305 ciphertext ‖ tag over the inner envelope's JSON,
+     * with [seq] as associated data. Sent only to a peer whose signed profile announced
+     * [PeerProtocol.SEALED]; the outer [senderId] is routing only, the inner one is what the
+     * gate checks.
+     */
+    @Serializable
+    @SerialName("sealed")
+    data class Sealed(
+        override val senderId: String,
+        val seq: Long,
+        val box: String,
     ) : Envelope
 
     /**

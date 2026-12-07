@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -53,8 +54,19 @@ class PeripheralServerCoreTest {
             sent += client.id to frame
         }
 
-        /** Everything [id] received, reassembled and decoded as the client would. */
+        /** How the client [id] opens a sealed envelope (F1); set by the test. */
+        var open: (id: String, Envelope.Sealed) -> Envelope? = { _, sealed -> sealed }
+
+        /** Everything [id] received, reassembled, decoded and opened as the client would. */
         fun decodedFor(id: String): List<Envelope> {
+            val codec = ProtocolCodec(nextMessageId = { 0 })
+            return sent.filter { it.first == id }
+                .mapNotNull { codec.decode(id, it.second, 0L) }
+                .mapNotNull { if (it is Envelope.Sealed) open(id, it) else it }
+        }
+
+        /** Only what went on the wire as it was, unopened. */
+        fun rawFor(id: String): List<Envelope> {
             val codec = ProtocolCodec(nextMessageId = { 0 })
             return sent.filter { it.first == id }.mapNotNull { codec.decode(id, it.second, 0L) }
         }
@@ -86,7 +98,9 @@ class PeripheralServerCoreTest {
 
     /** A server process: a core of its own, over [memory] if it has one. */
     private fun TestScope.newCore(scope: CoroutineScope, memory: LinkMemory?): Setup {
-        val transport = RecordingTransport()
+        val transport = RecordingTransport().also { t ->
+            t.open = { id, sealed -> listOf(aliceApp, bobApp).firstOrNull { it.id == id }?.open(sealed) }
+        }
         val errors = mutableListOf<String>()
         var setup: Setup? = null
         val core = PeripheralServerCore(
@@ -145,7 +159,13 @@ class PeripheralServerCoreTest {
         var gate = LinkGate(identity)
         val id get() = handle.id
 
-        fun frames(envelope: Envelope) = clientCodec.encode(envelope, maxFrameSize = 20)
+        /** Sealed on a sealed link (F1), as the real client's `writeEnvelope` does. */
+        fun frames(envelope: Envelope) = clientCodec.encode(gate.seal(envelope), maxFrameSize = 20)
+
+        /** Each box is opened once (the gate refuses a replay); tests read what arrived repeatedly. */
+        private val opened = mutableMapOf<Pair<LinkGate, Long>, Envelope?>()
+
+        fun open(sealed: Envelope.Sealed): Envelope? = opened.getOrPut(gate to sealed.seq) { gate.admit(sealed).deliver }
 
         fun textFrames(body: String) =
             frames(Envelope.Text(senderId = identity.peerId, messageId = "m-$body", sentAt = 0L, body = body))
@@ -283,6 +303,27 @@ class PeripheralServerCoreTest {
         advanceUntilIdle()
 
         assertEquals(listOf("I am Alice"), s.received.filterIsInstance<PeerMessage.Text>().map { it.body })
+    }
+
+    @Test
+    fun `after the handshake only sealed envelopes go to a client - and only sealed ones are heard`() = runCore { s ->
+        with(aliceApp) { join(s) }
+        s.received.clear()
+        s.core.sendTo("alice", "r1", "a secret")
+        s.core.sendReadReceipt("alice", "m-1")
+        advanceUntilIdle()
+
+        val wire = s.transport.rawFor("alice")
+        assertEquals(2, wire.size)
+        assertTrue(wire.all { it is Envelope.Sealed }, "plaintext on a sealed link: $wire")
+        assertEquals(listOf("a secret"), s.transport.messagesFor("alice").filterIsInstance<Envelope.Text>().map { it.body })
+
+        // Plaintext from the client now is someone injecting: refused, and the user is told.
+        val plain = Envelope.Text(senderId = aliceApp.identity.peerId, messageId = "p", sentAt = 0L, body = "plain")
+        clientCodec.encode(plain, maxFrameSize = 20).forEach { s.core.frameReceived("alice", alice, it) }
+        advanceUntilIdle()
+        assertTrue(s.received.isEmpty())
+        assertEquals(PeripheralServerCore.IDENTITY_FAILED_MESSAGE, s.errors.lastOrNull())
     }
 
     @Test
@@ -477,7 +518,9 @@ class PeripheralServerCoreTest {
     fun `a finished handshake is remembered - and forgotten when the client goes`() = runRelaunch { memory, _, s ->
         aliceApp.run { join(s) }
         bobApp.run { join(s, name = "Bob") }
-        assertEquals(RememberedLink(aliceApp.identity.peerId, verified = true, name = "Alice"), memory.links["alice"])
+        val remembered = assertNotNull(memory.links["alice"])
+        assertEquals(RememberedLink(aliceApp.identity.peerId, verified = true, name = "Alice"), remembered.copy(session = null))
+        assertNotNull(remembered.session, "a sealed link's keys go with it (F1)")
         assertEquals(setOf("alice", "bob"), memory.links.keys)
 
         s.core.clientGone("alice")

@@ -20,6 +20,12 @@ data class PeerProtocol(
     fun supports(capability: String): Boolean = capability in capabilities
 
     companion object {
+        /**
+         * F1: this build seals every envelope after the handshake for a peer that announces this
+         * too, and refuses such a peer's plaintext (`doc/design-f1-encryption.md`).
+         */
+        const val SEALED = "sealed"
+
         /** The protocol version this build speaks. */
         const val VERSION = 1
 
@@ -28,7 +34,7 @@ data class PeerProtocol(
          * `conversations`, M6 `interaction.<kind>`. Add the name here in the same change that
          * teaches this build to *receive* the feature, never before.
          */
-        val CAPABILITIES: Set<String> = emptySet()
+        val CAPABILITIES: Set<String> = setOf(SEALED)
 
         val LOCAL = PeerProtocol(VERSION, CAPABILITIES)
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GppMaybe
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -90,12 +91,13 @@ private fun PeerIdentityLabel(identity: PeerIdentity) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             imageVector = when (identity) {
+                PeerIdentity.Encrypted -> Icons.Outlined.Lock
                 PeerIdentity.Verified -> Icons.Outlined.VerifiedUser
                 PeerIdentity.Unverified -> Icons.Outlined.GppMaybe
             },
             contentDescription = null,
             tint = when (identity) {
-                PeerIdentity.Verified -> MaterialTheme.colorScheme.onSurfaceVariant
+                PeerIdentity.Encrypted, PeerIdentity.Verified -> MaterialTheme.colorScheme.onSurfaceVariant
                 PeerIdentity.Unverified -> MaterialTheme.colorScheme.error
             },
             modifier = Modifier.size(14.dp),

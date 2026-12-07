@@ -92,7 +92,14 @@ class KableCentralControllerTest {
         private var nextId = 0
         private val codec = ProtocolCodec(nextMessageId = { nextId++ })
 
-        fun frames(envelope: Envelope) = codec.encode(envelope, maxFrameSize = 100)
+        /** Sealed on a sealed link (F1), as `PeripheralServerCore.send` does. */
+        fun frames(envelope: Envelope) = codec.encode(gate.seal(envelope), maxFrameSize = 100)
+
+        /** What the client's writes amounted to, through this server's gate (opened if sealed). */
+        val admitted = mutableListOf<Envelope>()
+
+        /** The raw envelopes, unopened: what a listener on the radio would see. */
+        val onTheWire = mutableListOf<Envelope>()
 
         override suspend fun connect(): CoroutineScope {
             events += "$name0 connect"
@@ -123,7 +130,10 @@ class KableCentralControllerTest {
             if (hangWrites) awaitCancellation()
             written += data
             val envelope = codec.decode("client", data, 0L) ?: return
-            if (gate.admit(envelope).answerWithProfile) {
+            onTheWire += envelope
+            val admission = gate.admit(envelope)
+            admission.deliver?.let { admitted += it }
+            if (admission.answerWithProfile) {
                 // As PeripheralServerCore: a client that asks before it subscribed is answered
                 // on subscribing. The controller writes its Hello before it subscribes.
                 if (subscribed) frames(gate.profile("Server")).forEach { inbound.tryEmit(it) } else owesProfile = true
@@ -160,12 +170,9 @@ class KableCentralControllerTest {
     ) {
         val latest get() = peripherals.last()
 
-        /** What [peripheral] received as text, decoded as the server would. */
-        fun textsOn(peripheral: FakePeripheral): List<String> {
-            val codec = ProtocolCodec(nextMessageId = { 0 })
-            return peripheral.written.mapNotNull { codec.decode("server", it, 0L) }
-                .filterIsInstance<Envelope.Text>().map { it.body }
-        }
+        /** What [peripheral] received as text, decoded and opened as the server would. */
+        fun textsOn(peripheral: FakePeripheral): List<String> =
+            peripheral.admitted.filterIsInstance<Envelope.Text>().map { it.body }
     }
 
     /** Not `backgroundScope`, which `advanceUntilIdle()` does not drain. */
@@ -203,13 +210,9 @@ class KableCentralControllerTest {
     private val clientIdentity = KeyPairIdentity.generate()
 
     /** Ids well clear of the fake's handshake frames, which count from 0. */
-    private var serverMessageIds = 1000
-
-    private fun serverFrames(body: String, senderId: String = serverIdentity.peerId) =
-        ProtocolCodec(nextMessageId = { serverMessageIds++ }).encode(
-            Envelope.Text(senderId = senderId, messageId = "m-$body", sentAt = 0L, body = body),
-            maxFrameSize = 100,
-        )
+    /** A text from the server on [peripheral]'s link, sealed as the server would send it (F1). */
+    private fun serverFrames(peripheral: FakePeripheral, body: String, senderId: String = serverIdentity.peerId) =
+        peripheral.frames(Envelope.Text(senderId = senderId, messageId = "m-$body", sentAt = 0L, body = body))
 
     /**
      * Defect #21: a scan that died because Bluetooth or Location was off left its message on
@@ -286,7 +289,7 @@ class KableCentralControllerTest {
         s.controller.send("m1", "still here")
         assertEquals(listOf("still here"), s.textsOn(second))
 
-        serverFrames("hello back").forEach { second.inbound.emit(it) }
+        serverFrames(second, "hello back").forEach { second.inbound.emit(it) }
         advanceUntilIdle()
         assertEquals(listOf("hello back"), s.received.filterIsInstance<PeerMessage.Text>().map { it.body })
     }
@@ -400,6 +403,10 @@ class KableCentralControllerTest {
 
         s.controller.send("m1", "after the handshake")
         assertEquals(listOf("after the handshake"), s.textsOn(s.latest))
+
+        // F1: past the handshake, nothing readable goes on the air.
+        val afterHandshake = s.latest.onTheWire.filterNot { it is Envelope.Hello || it is Envelope.Profile }
+        assertTrue(afterHandshake.isNotEmpty() && afterHandshake.all { it is Envelope.Sealed }, "$afterHandshake")
     }
 
     @Test
@@ -407,8 +414,8 @@ class KableCentralControllerTest {
         s.controller.connect(server)
         advanceUntilIdle()
 
-        serverFrames("I am someone else", senderId = KeyPairIdentity.generate().peerId).forEach { s.latest.inbound.emit(it) }
-        serverFrames("I am the server").forEach { s.latest.inbound.emit(it) }
+        serverFrames(s.latest, "I am someone else", senderId = KeyPairIdentity.generate().peerId).forEach { s.latest.inbound.emit(it) }
+        serverFrames(s.latest, "I am the server").forEach { s.latest.inbound.emit(it) }
         advanceUntilIdle()
 
         assertEquals(listOf("I am the server"), s.received.filterIsInstance<PeerMessage.Text>().map { it.body })
@@ -471,7 +478,7 @@ class KableCentralControllerTest {
         s.controller.connect(server)
         advanceUntilIdle()
 
-        serverFrames("forged", senderId = KeyPairIdentity.generate().peerId).forEach { s.latest.inbound.emit(it) }
+        serverFrames(s.latest, "forged", senderId = KeyPairIdentity.generate().peerId).forEach { s.latest.inbound.emit(it) }
         advanceUntilIdle()
 
         assertEquals(KableCentralController.IDENTITY_FAILED_MESSAGE, s.controller.lastError.value)

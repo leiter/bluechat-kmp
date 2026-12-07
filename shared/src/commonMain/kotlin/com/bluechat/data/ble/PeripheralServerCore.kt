@@ -107,6 +107,13 @@ internal class PeripheralServerCore<C : Any>(
             private set
 
         /**
+         * Its profile was admitted: we know who it is and, on a sealed link, have keys we can
+         * trust (F1). Nothing but the handshake goes out before.
+         */
+        var peerAdmitted = CompletableDeferred<Unit>()
+            private set
+
+        /**
          * A new handshake under a known transport id: the phone reconnected before we heard the
          * old link go. Everything learned on the old link is dropped, and nothing is sent until
          * the new one subscribes -- it writes its Hello before it does.
@@ -117,6 +124,7 @@ internal class PeripheralServerCore<C : Any>(
             owesProfile = false
             helloSent = CompletableDeferred()
             profileSent = CompletableDeferred()
+            peerAdmitted = CompletableDeferred()
         }
     }
 
@@ -214,7 +222,11 @@ internal class PeripheralServerCore<C : Any>(
         if (admitted is Envelope.Profile) {
             identityCleared(id)
             nameClient(id, admitted.displayName)
-            linkMemory?.remember(id, RememberedLink(admitted.senderId, client.gate.verified, client.profileName))
+            linkMemory?.remember(
+                id,
+                RememberedLink(admitted.senderId, client.gate.verified, client.profileName, client.gate.exportSession()),
+            )
+            client.peerAdmitted.complete(Unit)
         }
         admitted.toPeerMessage(id)?.let(_incomingMessages::tryEmit)
     }
@@ -236,11 +248,14 @@ internal class PeripheralServerCore<C : Any>(
             val link = remembered[id] ?: continue
             if (id in clients) continue
             val client = Client(handle, transportName = null)
-            client.gate.resume(link.peerId, link.verified)
+            client.gate.resume(link.peerId, link.verified, link.session)
+            // One epoch on, so a second relaunch counts above whatever this process sends.
+            memory.remember(id, link.copy(session = client.gate.exportSession()))
             client.profileName = link.name
             client.subscribed = true
             client.helloSent.complete(Unit)
             client.profileSent.complete(Unit)
+            client.peerAdmitted.complete(Unit)
             clients[id] = client
             bleLog("Server", "resumed the link of $id after a relaunch")
         }
@@ -286,12 +301,16 @@ internal class PeripheralServerCore<C : Any>(
     }
 
     /**
-     * Waits, up to [HANDSHAKE_TIMEOUT_MILLIS], until [id] has our profile. `false` if it never
-     * gets it in that time, or is not connected: anything we sent before would be dropped.
+     * Waits, up to [HANDSHAKE_TIMEOUT_MILLIS], until [id] has our profile and we have its.
+     * `false` if that does not happen in time, or it is not connected: anything we sent before
+     * would be dropped, and on a sealed link we would not yet trust the keys (F1).
      */
     private suspend fun awaitHandshake(id: String): Boolean {
         val client = withContext(confined) { clients[id] } ?: return false
-        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) { client.profileSent.await() } != null
+        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) {
+            client.profileSent.await()
+            client.peerAdmitted.await()
+        } != null
     }
 
     private fun textEnvelope(messageId: String, body: String, conversationId: String? = null) = Envelope.Text(
@@ -321,7 +340,8 @@ internal class PeripheralServerCore<C : Any>(
             sendLock.withLock {
                 withContext(confined) {
                     val first = clients[id] ?: return@withContext missing(id, mode)
-                    val frames = codec.encode(envelope, transport.maxFrameSize(first.handle))
+                    // Sealed here, under the lock, so counters go out in the order they were taken.
+                    val frames = codec.encode(first.gate.seal(envelope), transport.maxFrameSize(first.handle))
                     for (frame in frames) {
                         val client = clients[id] ?: return@withContext missing(id, mode)
                         transport.send(client.handle, frame)

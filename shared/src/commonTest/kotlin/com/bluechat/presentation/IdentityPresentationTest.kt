@@ -4,6 +4,8 @@ import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.data.identity.PeerIds
 import com.bluechat.demo.DemoModeSettings
 import com.bluechat.domain.model.Contact
+import com.bluechat.domain.model.PeerProtocol
+import com.bluechat.presentation.a11y.peerIdentityLabel
 import com.bluechat.presentation.chat.FakePeerDirectory
 import com.bluechat.presentation.chat.PeerIdentity
 import com.bluechat.presentation.chat.observePeerIdentity
@@ -35,6 +37,17 @@ class IdentityPresentationTest {
     fun `a peer whose id is a key reads as verified`() = runTest {
         val key = KeyPairIdentity.generate().peerId
         assertEquals(PeerIdentity.Verified, FakePeerDirectory(key).observePeerIdentity("addr").first())
+    }
+
+    @Test
+    fun `a verified peer whose build seals reads as encrypted - an M3 one as not encrypted`() = runTest {
+        val key = KeyPairIdentity.generate().peerId
+        val f1 = contact(key, "Anna", 1L).copy(protocol = PeerProtocol.LOCAL)
+        assertEquals(PeerIdentity.Encrypted, FakePeerDirectory(key, f1).observePeerIdentity("addr").first())
+
+        val m3 = contact(key, "Anna", 1L).copy(protocol = PeerProtocol(version = 1, capabilities = emptySet()))
+        assertEquals(PeerIdentity.Verified, FakePeerDirectory(key, m3).observePeerIdentity("addr").first())
+        assertEquals("Verified, not encrypted", peerIdentityLabel(PeerIdentity.Verified))
     }
 
     @Test

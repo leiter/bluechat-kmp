@@ -10,6 +10,9 @@ import com.bluechat.domain.model.PeerProtocol
 internal fun Envelope.toPeerMessage(transportId: String): PeerMessage? = when (this) {
     is Envelope.Hello -> null
 
+    // The gate opens a sealed envelope and passes on what was inside; one never gets this far.
+    is Envelope.Sealed -> null
+
     is Envelope.Text -> PeerMessage.Text(
         transportId = transportId,
         peerId = senderId,

@@ -76,7 +76,14 @@ them as existing.
   own**, and never let a message reach the app around the gate. A key-shaped id gets in only
   with a valid signature; a pre-M3 build (UUID id) is let in unsigned as "Unverified" until F0
   (D4), so `Contact.isVerified` simply follows from the id. Sends wait for the handshake
-  (`HANDSHAKE_TIMEOUT_MILLIS`, 5 s): the other side's gate drops anything earlier.
+  (`HANDSHAKE_TIMEOUT_MILLIS`, 5 s), *both* profiles: the other side's gate drops anything
+  earlier, and the peer's keys are trusted only once its profile verified.
+- **Every link between two F1 builds is sealed** (`doc/design-f1-encryption.md`). The Hellos
+  carry ephemeral X25519 keys, the profiles sign them, and after that the gate `seal()`s every
+  outgoing envelope and opens `sealed` ones on the way in, refusing plaintext. **Every
+  transport writes through `gate.seal(...)`**; a new send path that skips it sends plaintext
+  the other side will refuse. An M3 build (no `sealed` capability) stays unsealed (D8,
+  proposed).
 - **Inbound messages:** `IncomingMessageCoordinator` is the **only** subscriber to both
   inbound flows (central and server). It persists every message once and raises
   notifications. ViewModels read from Room and must **never** collect `incomingMessages`
@@ -107,7 +114,7 @@ them as existing.
   anything newer than version 1, and fall back otherwise. Add a capability to
   `PeerProtocol.CAPABILITIES` in the same change that teaches this build to receive it.
 - **Wire protocol** (`data/protocol/`): payload = JSON `Envelope` (`hello`, `text`, `profile`,
-  `read`, `typing`), split into frames with a 10-byte header (`Frame.kt` documents the layout),
+  `read`, `typing`, and F1's `sealed` around the last three), split into frames with a 10-byte header (`Frame.kt` documents the layout),
   reassembled by `Reassembler`. Decode UTF-8 only after reassembly. Writes use
   `WriteType.WithResponse`, because the characteristic has no write-without-response.
 - **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,

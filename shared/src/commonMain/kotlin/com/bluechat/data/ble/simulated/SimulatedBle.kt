@@ -212,6 +212,7 @@ class SimulatedCentral(
         val gate = LinkGate(identity)
         val helloSent = CompletableDeferred<Unit>()
         val profileSent = CompletableDeferred<Unit>()
+        val peerAdmitted = CompletableDeferred<Unit>()
     }
 
     private var handshake: Handshake? = null
@@ -271,6 +272,7 @@ class SimulatedCentral(
     private fun admit(link: Handshake, server: SimulatedPeripheralServer, envelope: Envelope): Envelope? {
         val admission = link.gate.admit(envelope)
         admission.refused?.let { bleLog("Simulated", "refused from ${server.address}: $it") }
+        if (admission.deliver is Envelope.Profile) link.peerAdmitted.complete(Unit)
         if (admission.answerWithProfile) {
             scope.launch {
                 link.helloSent.await()
@@ -286,7 +288,10 @@ class SimulatedCentral(
     private suspend fun handshakenServer(): SimulatedPeripheralServer? {
         val server = connection.value ?: return null
         val link = handshake ?: return null
-        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) { link.profileSent.await() }?.let { server }
+        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) {
+            link.profileSent.await()
+            link.peerAdmitted.await()
+        }?.let { server }
     }
 
     override suspend fun disconnect() {
@@ -320,12 +325,15 @@ class SimulatedCentral(
     }
 
     override suspend fun sendTypingIndicator(isTyping: Boolean) {
-        val server = connection.value?.takeIf { handshake?.profileSent?.isCompleted == true } ?: return
+        val server = connection.value
+            ?.takeIf { handshake?.let { it.profileSent.isCompleted && it.peerAdmitted.isCompleted } == true }
+            ?: return
         writeEnvelope(server, Envelope.Typing(senderId = identity.peerId, isTyping = isTyping))
     }
 
     private suspend fun writeEnvelope(server: SimulatedPeripheralServer, envelope: Envelope) {
-        codec.encode(envelope, air.frameSize).forEach { frame ->
+        val wire = handshake?.gate?.seal(envelope) ?: envelope
+        codec.encode(wire, air.frameSize).forEach { frame ->
             server.onWrite(this, frame)
             delay(air.frameIntervalMillis)
         }

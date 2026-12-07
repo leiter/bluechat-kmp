@@ -437,7 +437,7 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 ## 10. Decisions
 
 D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07 (marked **Decided** below). D5 and
-D7 are still open.
+D7 are still open, and D8 (F1) is proposed.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -448,3 +448,4 @@ D7 are still open.
 | D5 | Export bundles: Identity and Full, or Full only? | Both |
 | D6 | Crypto library | **Decided: `cryptography-kotlin` 0.6.0** (BouncyCastle provider on Android, CryptoKit on iOS). It needed Kotlin 2.3, so M3 moved the project to Kotlin 2.3.21. See §5.5 |
 | D7 | Hidden votes: held by the host, or commit-reveal? | Decide when designing estimation (M6) |
+| D8 | F1: verified M3 builds (no `sealed`): allowed unsealed until F0, or refused? | Allowed until F0, labelled "Verified, not encrypted", as D4. Implemented that way; open to confirm. See `design-f1-encryption.md` |
