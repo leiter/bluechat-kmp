@@ -134,6 +134,38 @@ final class DemoModeUITests: XCTestCase {
         expectText("Sorry for the wait. You asked me to answer later: \"\(text)\"", timeout: 5)
     }
 
+    /// E4: a reply typed into the notification goes out without opening the app, and is in
+    /// the chat, sent, when the app comes back.
+    func testReplyFromNotification() throws {
+        openChatWithDemoContact()
+        let text = "reply later \(token())"
+        send(text)
+
+        XCUIDevice.shared.press(.home)
+
+        let banner = notificationBanner(containing: text)
+        XCTAssertTrue(banner.waitForExistence(timeout: laterTimeout), "no notification to reply to")
+        // A long press expands the notification and shows its actions.
+        banner.press(forDuration: 1.0)
+        let replyAction = springboard.buttons["Reply"]
+        XCTAssertTrue(replyAction.waitForExistence(timeout: 5), "no Reply action on the notification")
+        replyAction.tap()
+
+        let reply = "on my way \(token())"
+        springboard.typeText(reply)
+        let sendReply = springboard.buttons["Send"]
+        XCTAssertTrue(sendReply.waitForExistence(timeout: 5), "no Send in the reply field")
+        sendReply.tap()
+
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        // The bubble's label ends in its status: sent, not queued or failed.
+        let sent = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ AND (label CONTAINS %@ OR label CONTAINS %@)", reply, "Sent", "Read"
+        )).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 10), "the reply is not in the chat as sent")
+    }
+
     /// iPad: the list stays beside the open chat, marks it as selected, and the right pane
     /// empties again when the chat is left.
     func testTwoPaneKeepsListBesideChat() throws {

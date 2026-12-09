@@ -975,3 +975,55 @@ so the database is wiped again; each phone also makes its key on first launch.
       the M3 phone that contact reads **Unverified**, and Compare keys says so.
 - In `adb logcat -s Bluechat/Server Bluechat/Central`, a line `refused from …` means a gate
   dropped something. During a normal session there should be none.
+
+**After M3, same branch (`m3-identity-keys` at `a00d1e6` or later).** Schema still 12. All of
+it is unit-, e2e- and simulator-tested; none of it has run over a radio.
+
+*M3 follow-ups:*
+- [ ] Settings → **Your key** shows the same fingerprint as "Your key" in Compare keys.
+- [ ] The chat's top bar shows **Encrypted** with a lock beside the connection status, in both
+      roles.
+- [ ] Rename one phone to the other's name, reconnect: the newer contact reads "You already
+      have a contact named …" in Contacts; renaming either clears it.
+
+*Bluetooth error pass (both roles):*
+- [ ] Radio off on the server: it shows **Waiting for Bluetooth**, the chat list banner says
+      "Bluetooth is off. Turn it on to chat with people nearby.", the session notification
+      stays. Radio back on: it advertises again by itself, the banner goes by itself (#17
+      still holds, now through `BluetoothRadio`).
+- [ ] Radio off on the client during a chat: "Reconnecting…" waits without counting attempts
+      (leave it off a minute). Radio on: it reconnects without a tap.
+- [ ] Revoke Bluetooth permission (Android settings) and reopen: the banner says Bluechat is not
+      allowed to use Bluetooth.
+
+*F1, encryption:*
+- [ ] Everything above passes with the link sealed; no `refused from …` in logcat during a
+      normal session. The first message right after "Connected" still arrives, both roles:
+      sends now wait for **both** profiles.
+- [ ] Time a connect against the M3 build: F1 adds no round trip, but the Hello and profile
+      grow (an X25519 key, a v2 signature). At the 23-byte default MTU the handshake must still
+      finish well inside 5 s — try a connect right after Bluetooth on, before the MTU is raised.
+- [ ] Long message (> 450 characters) both ways arrives byte-identical: a sealed box is about
+      a third larger in base64, so it spans more frames than before.
+- [ ] Optional, an M3 build (`ea6f947`) on one phone: they chat both ways, and the F1 phone's
+      top bar reads **Verified, not encrypted** (D8).
+- Logcat `refused from …: sealed envelope: replayed or too old` or `… does not open` during a
+  normal session would be a bug: note what preceded it.
+
+*E4, Reply from a notification:*
+- [ ] Android, both roles: a message arrives with the app in the background; **Reply** in the
+      notification sends it. The reply shows in the notification as "You", arrives on the
+      other phone, and the chat shows it **Sent**, then **Read** once opened over there.
+- [ ] Reply with the link down (client role: disconnect first): the notification says
+      "(sends when connected)"; opening that chat once connected sends it.
+- [ ] Server role, client gone: "(not sent: open the chat to try again)"; the chat shows Failed.
+- [ ] Reply to the server's **Group Chat** notification reaches the client.
+- [ ] Swipe the app away (process killed, service stopped), then reply from a notification
+      still showing: no crash; the reply is stored and marked queued or not sent.
+
+*iOS only (needs an iPhone; listed so it is not forgotten):*
+- [ ] Reply from a notification, in the foreground and with the app in the background.
+- [ ] Server state restoration: iPhone as server, app terminated by the system (not swiped away,
+      which ends restoration), a message from the client relaunches it and arrives; the
+      reply goes back sealed (keys from the Keychain).
+- [ ] The app icon badge shows the total unread and clears as chats are read.
