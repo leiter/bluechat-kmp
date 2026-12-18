@@ -12,9 +12,11 @@ A device can act in either BLE role:
 On top of the transport the app is a regular chat app: a conversation list as the home
 screen, contacts tied to a stable per-install identity (not the MAC address), message
 history persisted in Room, presence (who is connected or nearby right now), delivery and
-read receipts in both directions, typing indicator, an outbox with retry, auto-reconnect,
-per-conversation notifications that open the chat, and an Android foreground service that
-keeps the session alive in the background.
+read receipts in both directions, typing indicator, an outbox with retry, auto-reconnect
+(with a Connect button in the chat for when it gives up), per-conversation notifications that
+open the chat, and an Android foreground service that keeps the session alive in the
+background. A server advertises its display name, so the picker can name a device before
+anyone connects to it.
 
 ## Status
 
@@ -85,7 +87,7 @@ IntelliJ → *Download JDK*), Gradle detects it and the snippet is unnecessary.
 ```bash
 ./gradlew :composeApp:assembleDebug                 # Android APK
 ./gradlew :composeApp:installDebug                  # install on a connected device
-./gradlew :shared:testDebugUnitTest                 # unit tests (commonTest, run on the JVM)
+./gradlew :shared:testDebugUnitTest                 # unit tests (191 in commonTest, on the JVM)
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # check that the iOS code compiles
 ```
 
@@ -121,9 +123,11 @@ directly: `xcrun simctl launch booted com.bluechat.ios -demo_mode YES`. Then:
 Everything except the Bluetooth link is the real app, including the database: demo
 conversations stay in it until you delete them. Demo mode proves nothing about the radio.
 
-**iOS UI tests** (`iosApp/iosAppUITests`) click through those flows in demo mode: chat as a
+**iOS UI tests** (`iosApp/iosAppUITests`) click through those flows in demo mode — chat as a
 client, the long reply, Server Mode, and a notification tap from the foreground and from the
-background. Each run takes about 2.5 minutes:
+background — plus the iPad two-pane layout and the keyboard cases (rename dialog, contact
+search, settings field, tap-to-dismiss). Eleven tests; a run takes about 2.5 minutes. Run
+them on the iPhone *and* the iPad simulator (`testTwoPaneKeepsListBesideChat` is iPad-only):
 
 ```bash
 xcodebuild test -project iosApp/iosApp.xcodeproj -scheme iosApp \

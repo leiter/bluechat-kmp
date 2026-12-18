@@ -890,8 +890,9 @@ a Mac before trusting it.
   UUID fills the budget) and the scan response's name was not coming through, so
   `advertisement.peripheralName ?: advertisement.name` falls back to the OS's cached name for
   that address. It cost most of a test session: a row that looks like stale history is in fact
-  the live server. Worth fixing cosmetically — the address under the name is what identifies
-  the device.
+  the live server. **Addressed in code by M1 (2026-12-04)**: the server advertises its display
+  name as service data under our own UUID and the scanner prefers that over the cache. Not yet
+  seen on a phone — that is the first thing the next two-phone run checks.
 - **Android throttles repeated scans silently.** Starting more than five scans in 30 seconds
   makes Android degrade the app's scan to opportunistic: no error, no results.
   `setScanHold`'s grace period exists for this, but a tester tapping in and out of the picker

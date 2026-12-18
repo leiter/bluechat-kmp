@@ -12,7 +12,7 @@ existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # commonTest, run this after any logic change
+./gradlew :shared:testDebugUnitTest                 # 191 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ```
 
@@ -104,6 +104,12 @@ existing.
   pinned/muted/archived flags. Which BLE role can reach a peer is recorded on the *contact*,
   as `lastReachedAsServer`, alongside `lastTransportId` -- not on the conversation, whose table
   is only for flags the user sets and whose rows are created lazily.
+- **A client chat has to work while disconnected.** `ChatTopBar` shows Disconnect only when
+  `canDisconnect` (a link of ours to drop) and a back arrow otherwise — on iOS that arrow is
+  the only way back — and `OfflineNotice` above the composer offers Connect. `ChatViewModel.connect()`
+  re-arms auto-reconnect, takes its own scan hold, waits up to 12 s for the peer's advertisement
+  and dials the contact's `lastTransportId`. Anything new that dials from a chat screen goes
+  through the same address resolution.
 - **Navigation:** string routes (`presentation/navigation/Routes.kt`), wired in
   `composeApp/.../App.kt`. The start destination is `conversations`; on wide screens the list
   is a pane beside the NavHost instead.

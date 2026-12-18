@@ -1,10 +1,12 @@
 # Bluechat-KMP — Roadmap to a Standard Chat Application
 
-**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-04, `dev`
-(`dev` was merged into `main` on 2026-11-18)
+**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-18, `dev`
+(`dev` was merged into `main` on 2026-11-18; documentation re-checked against the code on
+2026-12-18, 191 unit tests passing)
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
-B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02).
+B2, C1, C2, C3, C5, E4 (except direct reply), B5, the code side of F2 (2026-12-02), the code
+side of M1 and connect-from-a-disconnected-chat (2026-12-04).
 
 **#15 and #16 are both fixed and device-verified** (`device-test-findings.md`). #15
 (server→client messaging broken because the GATT server never receives `onMtuChanged`) was
@@ -80,6 +82,19 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
   re-advertises at once.
 - Schema version 10. Tested by unit tests, the e2e suite and the iOS UI tests; the
   advertisement itself needs a phone.
+
+**Connect from a disconnected client chat — DONE and device-verified (2026-12-04).** The
+client chat used to offer only "Disconnect", a no-op on a dead link, and anything typed sat in
+the outbox until the user reconnected from another screen. The top bar now follows the
+connection state (Disconnect only while there is a link of ours to drop, a back arrow
+otherwise) and an `OfflineNotice` above the composer names what is queued and offers
+**Connect**, which re-arms auto-reconnect after its five attempts have run out. Two defects
+found while verifying it were fixed the same day: Connect dialled the *conversation* id rather
+than the contact's `lastTransportId`, so every attempt failed with "Device is no longer in
+range"; and nothing retired that error when a link did come up (the third sighting of #20/#21's
+root in one day — more evidence for the whole-pass rethink in Deferred). Three clean
+disconnect/Connect cycles on the Pixel 2; the iOS UI tests that tap "Disconnect" have not been
+run since.
 
 **Next: verify M1 on two phones**, mainly the advertised name in the picker. Check it in both
 directions, and after a rename while the server is advertising. Then M2. Decisions D1–D3 were
@@ -340,7 +355,8 @@ This is what makes the app *feel* like a chat app rather than a demo.
   Verified: unit tests, Android build, iOS simulator build and launch. Not yet verified on a
   phone.
 - **E5. Connection-state UX** — **PARTLY DONE** (Phase 9, merged): a reconnecting banner and a
-  signal-strength indicator driven by RSSI polling. Still missing an in-app view of session
+  signal-strength indicator driven by RSSI polling. A disconnected client chat now says so and
+  offers **Connect** (2026-12-04, device-verified). Still missing an in-app view of session
   state, which matters because Android 14+ lets the user swipe the foreground-service
   notification away (see the test findings).
 
@@ -378,7 +394,8 @@ This is what makes the app *feel* like a chat app rather than a demo.
     app is open, and a tap opens the conversation via `ConversationDeepLinks`.
   Still open on iOS: the two-device matrix, state restoration, badge count, iPad layout
   (single-pane, `UIRequiresFullScreen`), clearer Bluetooth-state errors (unauthorized vs off).
-- **F3. Tests.** **PARTLY DONE (2026-12-02).** `shared/src/commonTest` has 170 tests, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-18).**
+  `shared/src/commonTest` has **191 tests in 25 files**, all passing, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -397,8 +414,11 @@ This is what makes the app *feel* like a chat app rather than a demo.
   in debug builds with a scripted "Demo Contact" (`shared/.../demo/`), so screens,
   notifications and notification taps can be clicked through in a simulator or emulator. See
   the README. Covered by `DemoContactTest`, and on iOS by the XCUITest suite
-  `iosApp/iosAppUITests` (5 flows, passing on the iPhone 17 Pro and iPad Pro 11 simulators,
-  2026-12-02). Android has no UI tests yet.
+  `iosApp/iosAppUITests` (**11 tests**: the five demo flows, the two-pane iPad layout and
+  four keyboard cases, all passing on the iPhone 17 Pro and iPad Pro 11 simulators on
+  2026-12-03). **Not re-run since the 2026-12-04 chat change** that replaced "Disconnect" with
+  a back arrow while disconnected — three tests tap "Disconnect" — because there is no Xcode
+  on this machine. Android has no UI tests yet.
   Found by the UI tests and fixed the same day: Server Mode listed every client as "Unknown
   Device" (the core took names only from the transport, and on iOS a central has none; it
   now uses the name from the client's `Profile`), and the server chats' "Disconnect" button
@@ -436,9 +456,11 @@ Tracked in claude-mem work state as `deferred-debts`, so it resurfaces at sessio
 | **Read receipts from the server's Group Chat** | A message mirrored into `broadcast` does not record which client sent it, so there is no one to address a receipt to. | If group chat gets real use: store the sender's peer id on mirrored rows. |
 | **E4 direct reply** | Needs sending pulled out of the chat ViewModels into a shared component first. | Do that extraction when a second caller (direct reply, or a share target) needs it. |
 | **Typing indicator on server screens** | Wired client-side only. | Cheap; fold into B/C when touching those screens. |
-| **D3 message grouping, D2 tap-to-retry** | Separators and relative times shipped; these did not. | Polish pass after C. |
+| **D3 message grouping, D2 tap-to-retry** | Separators and relative times shipped; these did not. | Polish pass after C. Tap-to-retry must de-duplicate on `messageUuid`: the 5 s write deadline can report a false `Failed` for a message the peer did receive. |
+| **Auto-reconnect gives up after five attempts** | Manual **Connect** in the chat (2026-12-04) covers the gap, so an outage longer than ~2 min costs one tap rather than a dead screen. | A background rendezvous, or attempts that keep going at a long interval while the chat is open. |
 | ~~**Naming a peer before you connect to it**~~ | **Done in M1 (2026-12-04):** a server advertises its display name (service data on Android, local name on iOS), so the picker shows it before anyone connects. Left over: the default display name is still the literal `"Bluechat"` until the user sets one. | Change the default when it bites: a first-run prompt, or the device model as a default. |
-| **Rethink the Bluetooth on/off error behaviour as a whole** (user, 2026-12-04) | #20 and #21 were each fixed where they showed, but the radio going off and on touches the chat list banner, the picker, the server state, the client's reconnect and the session service, and each learned about it a different way. Worth looking at once, rather than per banner. | A pass over every `lastError` producer and what retires it, with the adapter state as one observed source instead of five independent guesses. Do it before M1 adds protocol-level errors on top. |
+| **Housekeeping found in the 2026-12-18 doc/code crosscheck** | None of it changes behaviour. | One cheap pass: `MAX_RECONNECT_ATTEMPTS` is declared twice (the banner's copy in `ChatScreen.kt`, the real one in `KableCentralController.kt`); `ServerViewModel` and `BroadcastChatViewModel` are the only ViewModels with no tests; three test-compile warnings (a renamed override parameter in `ConversationsViewModelTest`, quoted test names in `DemoContactTest`). |
+| **Rethink the Bluetooth on/off error behaviour as a whole** (user, 2026-12-04) | #20 and #21 were each fixed where they showed, but the radio going off and on touches the chat list banner, the picker, the server state, the client's reconnect and the session service, and each learned about it a different way. Worth looking at once, rather than per banner. | A pass over every `lastError` producer and what retires it, with the adapter state as one observed source instead of five independent guesses. It was meant to happen before M1 added protocol-level errors on top; M1's code landed first, so it is now overdue. |
 
 ---
 
@@ -550,8 +572,9 @@ That last clause is the point of the whole exercise: the failure mode we are avo
 **2. Keep a populated database snapshot per schema version.** Two artefacts that are easy to
 confuse:
 
-- **Exported schema JSON** — Room already writes these to `shared/schemas/`. `1`, `2`, `5`,
-  `6`, `7` and `8` are present. `3` and `4` were never generated, so they would have to be reconstructed.
+- **Exported schema JSON** — Room already writes these to `shared/schemas/`. `1`, `2` and
+  `5`–`10` are present. `3` and `4` were never generated, so they would have to be
+  reconstructed.
 - **A populated `.db` file per version**, committed as a fixture. This earns its keep twice
   over: migrating a real old database forward is the only honest test of a chain, and a
   ready-made database with messages, peers and contacts already in it spares every test from
