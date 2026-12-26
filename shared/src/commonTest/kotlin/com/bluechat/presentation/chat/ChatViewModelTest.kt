@@ -63,10 +63,15 @@ class ChatViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(contact: Contact? = null, key: String = testDeviceId, topicId: String? = null): ChatViewModel {
+    private fun createViewModel(
+        contact: Contact? = null,
+        key: String = testDeviceId,
+        topicId: String? = null,
+        keys: Flow<String>? = null,
+    ): ChatViewModel {
         // One directory for the ViewModel and the sender: a topic send checks the same contact
         // the top bar reads (D9).
-        val peers = FakePeerDirectory(key, contact)
+        val peers = FakePeerDirectory(key, contact, keys)
         // The topic's member is the peer: that is whose build the sender checks (D9).
         val directory = InMemoryConversationDirectory(peers).apply { topicId?.let { seedTopic(it, key) } }
         return ChatViewModel(
@@ -93,6 +98,31 @@ class ChatViewModelTest {
         lastSeenAt = 0L,
         protocol = PeerProtocol(PeerProtocol.VERSION, capabilities),
     )
+
+    @Test
+    fun `a queued reply drains once the peer id is known - device session 2026-12-26`() = runTest {
+        // A reply typed into a notification is filed under the peer id. A chat opened from the
+        // picker starts keyed on the transport address, so draining on the connection alone
+        // looked for the address, found nothing, and -- one `distinctUntilChanged` later -- never
+        // tried again: the reply stayed Queued over a healthy link.
+        val peerId = "PU0ffeIURhNqg83PBRCkJosZgZVRALF6askdWy3Nj7U"
+        val keys = MutableStateFlow(testDeviceId)
+        queue.enqueue(peerId, "7:uuid-7:queued from the notification")
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+
+        createViewModel(keys = keys)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(
+            fakeBleController.sentMessages.isEmpty(),
+            "nothing is keyed on the address, so nothing should have gone out yet",
+        )
+
+        keys.value = peerId // the peer announces itself
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf("queued from the notification"), fakeBleController.sentMessages)
+        assertTrue(peerId in queue.drainedFor, "the outbox was drained for the peer id")
+    }
 
     @Test
     fun `in a topic - a message is stored there and sent with the topic's id - M2`() = runTest {
@@ -497,6 +527,8 @@ class FakeChatRepository : ChatRepository {
 class FakePeerDirectory(
     private val key: String,
     private val contact: Contact? = null,
+    /** The key as it resolves over time: the address first, then the peer id. */
+    private val keys: Flow<String>? = null,
 ) : PeerDirectory {
     override suspend fun remember(
         peerId: String,
@@ -506,7 +538,7 @@ class FakePeerDirectory(
     ) = Unit
 
     override suspend fun recordProtocol(peerId: String, protocol: PeerProtocol) = Unit
-    override fun observeConversationKey(transportId: String): Flow<String> = flowOf(key)
+    override fun observeConversationKey(transportId: String): Flow<String> = keys ?: flowOf(key)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf(null)
     override suspend fun nameOf(peerId: String): String? = null
     override suspend fun contactFor(peerId: String): Contact? = contact
@@ -514,11 +546,28 @@ class FakePeerDirectory(
 
 class FakeMessageQueue : MessageQueueRepository {
     private val queued = MutableStateFlow<List<PendingMessage>>(emptyList())
+
+    /** Which conversation ids the outbox was drained for, in order. */
+    val drainedFor = mutableListOf<String>()
+
+    /** Puts an entry in [conversationId]'s outbox, in `"chatMessageId:uuid:text"` form. */
+    fun enqueue(conversationId: String, message: String, id: Long = 1L) {
+        queued.value = queued.value + PendingMessage(id, conversationId, message, createdAt = 0L)
+    }
+
     override fun getPendingMessages(conversationId: String): Flow<List<PendingMessage>> = queued
     override fun getPendingCount(conversationId: String): Flow<Int> = queued.map { it.size }
     override suspend fun queueMessage(conversationId: String, message: String): Long = 0L
-    override suspend fun removeMessage(id: Long) = Unit
+    override suspend fun removeMessage(id: Long) {
+        queued.value = queued.value.filterNot { it.id == id }
+    }
+
     override suspend fun incrementRetryCount(id: Long) = Unit
-    override suspend fun getMessagesToSend(conversationId: String): List<PendingMessage> = emptyList()
+
+    override suspend fun getMessagesToSend(conversationId: String): List<PendingMessage> {
+        drainedFor += conversationId
+        return queued.value.filter { it.conversationId == conversationId }
+    }
+
     override suspend fun clearQueue(conversationId: String) = Unit
 }

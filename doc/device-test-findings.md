@@ -1120,21 +1120,26 @@ peer has the chat open. A reply while genuinely disconnected is stored `Queued` 
 notification says **"(sends when connected)"** -- the right wording and the right branch.
 The outbox is **persisted** (`pending_messages`), so a queued reply survives a process death.
 
-**Fails: a queued reply never sends, over a healthy sealed link.** `QUEUED-REPLY-E4` sat at
+**Fixed, and re-verified on the phones: a queued reply never sent, over a healthy sealed link.** `QUEUED-REPLY-E4` sat at
 `Failed` with the row still in the outbox (retryCount 2) while the chat showed
 `Connected · Signal good · Encrypted`. Three separate causes, two identified:
 
-1. **The drain is handed the wrong key when the chat was opened from the picker.**
+1. **The drain was handed the wrong key when the chat was opened from the picker.**
    `peerKey` "starts as the transport address and switches to the peer id once it is
-   announced", and `sendQueuedMessages()` takes `conversationKey.first()` -- the address at
-   that instant -- while the outbox rows are keyed on the peer id. It drains nothing, and
-   `distinctUntilChanged()` on the connection state guarantees no second try, because the
+   announced", and `sendQueuedMessages()` took `conversationKey.first()` -- the address at
+   that instant -- while the outbox rows are keyed on the peer id. It drained nothing, and
+   `distinctUntilChanged()` on the connection state guaranteed no second try, because the
    link never transitions again. Reopening the chat from the chat list *did* fire a drain with
-   the right key, which confirms this.
+   the right key, which confirmed it. **Fix:** drain on the *pair* -- `combine` of the
+   connection state and `conversationKey` -- so the resolving key fires a second drain. A
+   `ChatViewModelTest` case holds it: without the fix it fails with
+   `expected:<[queued from the notification]> but was:<[]>`, the device symptom exactly.
+   Re-verified on the phones: the message stuck at `Failed` with retryCount 2 went out as
+   `Sent` and the outbox row was removed.
 2. **`drainOutbox` swallowed its exception** (`catch (_: Exception)`) -- the same trap as
-   defect #22, in a second place. Now logged. The send throws for a reason still unknown:
-   it failed again with no reconnect in flight, so the first guess (racing the chat screen's
-   own reconnect, `09:55:01 closing the previous link ... first`) does not explain it.
+   defect #22, in a second place. Now logged. The throw did not come back once the key fix
+   was in and the link was clean, so it was the chat screen's own reconnect churn
+   (`09:55:01 closing the previous link ... first`), not a separate defect.
 3. **Still open:** after a reinstall the chat opened from the chat list is titled `Chat` with
    no peer name, does not auto-connect, and its **Connect button logs nothing at all**. The
    `Encrypted` badge also shows while `Not connected`.

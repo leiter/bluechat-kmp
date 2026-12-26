@@ -128,12 +128,19 @@ class ChatViewModel(
             }
             .launchIn(viewModelScope)
 
-        bleController.connectionState
-            .map { it == ConnectionState.Connected }
+        // Drain on the *pair*, not on the connection alone. `peerKey` starts as the transport
+        // address and becomes the peer id once the peer announces itself, while the outbox is
+        // keyed on whatever the key was when the message was queued -- so a reply queued from a
+        // notification is filed under the peer id, and a chat opened from the picker would drain
+        // under the address, find nothing, and never try again: one `distinctUntilChanged` on
+        // the connection state, and the link never transitions twice (device session
+        // 2026-12-26). Draining again when the key resolves costs an empty lookup at worst.
+        combine(
+            bleController.connectionState.map { it == ConnectionState.Connected },
+            conversationKey,
+        ) { isConnected, key -> key.takeIf { isConnected } }
             .distinctUntilChanged()
-            .onEach { isConnected ->
-                if (isConnected) sendQueuedMessages()
-            }
+            .onEach { key -> key?.let { sender.drainOutbox(it, topicId) } }
             .launchIn(viewModelScope)
 
         // Read receipts are sent from onVisibilityChanged, not here: this ViewModel outlives
@@ -144,8 +151,6 @@ class ChatViewModel(
         if (text.isBlank()) return
         viewModelScope.launch { sender.sendAsClient(conversationKey.first(), text, topicId) }
     }
-
-    private suspend fun sendQueuedMessages() = sender.drainOutbox(conversationKey.first(), topicId)
 
     /** Tells the peer we have seen everything of theirs that is on screen. */
     private suspend fun acknowledgeUnreadMessages() {
