@@ -234,6 +234,8 @@ class AndroidBlePeripheralServer(
         preferences = appPreferences,
         identity = identity,
         transport = object : PeripheralServerCore.Transport<BluetoothDevice> {
+            // The core caps this at the 512-octet attribute limit; `mtu - 3` is 514 at the
+            // 517 we negotiate, which the stack rejects (defect #22).
             override fun maxFrameSize(client: BluetoothDevice): Int =
                 (clientMtu[client.address] ?: DEFAULT_ATT_MTU) - ATT_HEADER_SIZE
 

@@ -198,6 +198,26 @@ class PeripheralServerCoreTest {
     // --- Client list ---------------------------------------------------------------------------
 
     @Test
+    fun `no frame exceeds the attribute limit however large the transport says - defect 22`() = runCore { s ->
+        // The Android server hands back `mtu - 3`, which is 514 at the 517 we negotiate. A
+        // frame that big is rejected by the stack, so every message needing a second frame
+        // was lost while the server reported it Sent.
+        s.transport.frameSize = 514
+        with(aliceApp) { join(s, "Alice") }
+        s.transport.sent.removeAll { it.first == "alice" }
+
+        s.core.sendTo("alice", messageId = "m1", body = "x".repeat(2_000))
+        advanceUntilIdle()
+
+        val frames = s.transport.sent.filter { it.first == "alice" }
+        assertTrue(frames.isNotEmpty(), "the message was framed")
+        assertTrue(
+            frames.all { it.second.size <= MAX_ATT_VALUE_SIZE },
+            "largest frame was ${frames.maxOf { it.second.size }}, over the $MAX_ATT_VALUE_SIZE limit",
+        )
+    }
+
+    @Test
     fun `a client is listed under the name its profile announces - not the transport name`() = runCore { s ->
         s.core.clientConnected("alice", alice, name = "Pixel")
         s.core.frameReceived("bob", bob, bobApp.textFrames("hi").first())

@@ -1076,6 +1076,28 @@ limit.
 reads `frame size 512`, and 130, 300 and 499 are all `Sent` and byte-identical in both
 phones' databases (SHA-256 compared, not eyeballed).
 
+### Defect #22, the server half — and it reported the lost messages as Sent
+
+Fixing `frameSizeFrom` fixed only the central. The Android server computes its own size,
+`(clientMtu[address] ?: DEFAULT_ATT_MTU) - ATT_HEADER_SIZE`, which never went through
+`frameSizeFrom` and so was still 514. Server→client messages of 130, 300 and 499 characters
+were therefore lost — **and marked `Sent`**, which is worse than the central's behaviour: an
+oversized write *throws*, so the user at least saw `Failed`, while on Android 11 the notify
+path reported success for a frame the stack never delivered. The link was healthy throughout
+(the client's own long messages were `Read` at the same moment), so this was silent loss of
+exactly the kind defect #15 was about.
+
+`sendToAll` shares the same `send()`, so the group thread lost long messages to every client
+too.
+
+**Fix:** cap in `PeripheralServerCore.send()`, the one place the core consumes
+`transport.maxFrameSize(...)`, rather than in each transport — that covers Android, iOS and
+the simulated transport, and a future transport cannot get it wrong. `PeripheralServerCoreTest`
+drives the fake transport at 514 and asserts no emitted frame exceeds the limit.
+
+**Re-verified:** 130, 300 and 499 server→client all `Read` and byte-identical by SHA-256, and
+a 499-character group broadcast arrives intact.
+
 ### M1 — the advertised name: PASSED, both directions
 
 - Pixel 7a as server, Pixel 2 scanning: the picker showed `SevenA` on a phone that had never

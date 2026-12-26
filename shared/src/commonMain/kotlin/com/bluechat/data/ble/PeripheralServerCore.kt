@@ -67,7 +67,11 @@ internal class PeripheralServerCore<C : Any>(
 
     /** The platform's half: how to reach one client. */
     interface Transport<C> {
-        /** Bytes that fit in one notification to [client], header included. */
+        /**
+         * Bytes that fit in one notification to [client], header included. The core caps this
+         * at [MAX_ATT_VALUE_SIZE], so a transport that derives it from the MTU cannot hand
+         * back a frame the stack will reject.
+         */
         fun maxFrameSize(client: C): Int
 
         /**
@@ -346,7 +350,11 @@ internal class PeripheralServerCore<C : Any>(
                 withContext(confined) {
                     val first = clients[id] ?: return@withContext missing(id, mode)
                     // Sealed here, under the lock, so counters go out in the order they were taken.
-                    val frames = codec.encode(first.gate.seal(envelope), transport.maxFrameSize(first.handle))
+                    // Capped here rather than in each transport: a frame over the 512-octet
+                    // attribute limit is rejected, and the Android server's `mtu - 3` is 514
+                    // at the MTU we negotiate (defect #22, the server half).
+                    val frameSize = transport.maxFrameSize(first.handle).coerceAtMost(MAX_ATT_VALUE_SIZE)
+                    val frames = codec.encode(first.gate.seal(envelope), frameSize)
                     for (frame in frames) {
                         val client = clients[id] ?: return@withContext missing(id, mode)
                         transport.send(client.handle, frame)
