@@ -251,7 +251,8 @@ class SimulatedCentral(
         _connectionState.value = ConnectionState.Disconnected
     }
 
-    override suspend fun connect(deviceId: String) {
+    // The simulated link has no addresses to rotate, so the identity hint has nothing to add.
+    override suspend fun connect(deviceId: String, advertisedName: String?) {
         val server = air.advertising[deviceId]
         if (server == null) {
             _lastError.value = "Device $deviceId is not in range"

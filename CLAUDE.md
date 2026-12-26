@@ -307,6 +307,18 @@ through `retractError` (compare-and-set, so it never clears someone else's).
   but nothing calls `sendResponse`, so the central's write goes unanswered. `dropped: null` in
   the log means we dropped the link ourselves. The deadline can also mark a message `Failed`
   that the peer did receive, so D2 tap-to-retry needs de-duplication on `messageUuid`.
+- **Never dial a remembered BLE address.** A random address rotates on every radio cycle, and
+  an *established* connection keeps the one it was made with, so several addresses for one peer
+  are live at once and a stored `lastTransportId` can belong to nobody — 30 s per attempt,
+  reaching a peer that is advertising perfectly well, with the server seeing nothing
+  (device session 2026-12-26). `KableCentralController` resolves the target at the moment of
+  dialling: an address counts only while the peer is **still advertising it**, and otherwise
+  M1's advertised name picks the address to try (`PeerAddressResolver`, roadmap decision E2).
+  Pass the identity you want — `connect(deviceId, advertisedName)` — because after a restart
+  nothing has been seen at the stored address. The name is a hint for *finding* a peer, never
+  a claim about who answered: the handshake decides that. A `connect` that cannot reach its
+  address must also leave an existing link alone, state included — refusing a peer who was
+  never there used to take down the conversation in front of the user.
 - **A chat route argument is a conversation id, not an address.** `chat/{deviceId}` carries
   `conversation.conversationId`, which is the peer's stable id as soon as one is known, and a
   transport address only when the chat was opened straight from the picker. Anything that

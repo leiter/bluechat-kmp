@@ -45,7 +45,17 @@ interface BleController {
      */
     fun setScanHold(holder: String, active: Boolean)
     fun clearError()
-    suspend fun connect(deviceId: String)
+    /**
+     * Opens a link to [deviceId].
+     *
+     * [advertisedName] is who we are looking for, when the caller knows: a BLE random address
+     * rotates, so a stored one may belong to nobody, and the name a peer advertises (M1) is
+     * the only stable thing about it that is visible before a link exists. Given one, an
+     * implementation may dial a *different* address that is advertising that name instead. It
+     * is a hint for finding the peer, never a claim about who answered -- the handshake still
+     * decides that.
+     */
+    suspend fun connect(deviceId: String, advertisedName: String? = null)
     suspend fun disconnect()
 
     /** Disconnects and suppresses auto-reconnect, for when the user asked to leave. */

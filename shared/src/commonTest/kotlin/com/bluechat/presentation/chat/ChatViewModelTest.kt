@@ -37,6 +37,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlin.time.Clock
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -376,6 +377,61 @@ class ChatViewModelTest {
         assertEquals(listOf(address), fakeBleController.connectCalls)
     }
 
+    /**
+     * Device session 2026-12-26: after a restart the stored address belonged to nobody -- the
+     * peer's random address had rotated -- and with only an address to go on there was no way
+     * to find it again. The name goes with the request so the controller can follow it.
+     */
+    @Test
+    fun `connect asks for the peer by name as well as by address - device session 2026-12-26`() = runTest {
+        val peerId = "peer-aaaa-bbbb"
+        val address = "AA:BB:CC:DD:EE:01"
+        val viewModel = createViewModel(
+            key = peerId,
+            contact = Contact(
+                contactId = peerId,
+                announcedName = "Pixel2",
+                nickname = null,
+                lastTransportId = address,
+                firstSeenAt = 0L,
+                lastSeenAt = 0L,
+            ),
+        )
+        fakeBleController.setConnectionState(ConnectionState.Disconnected)
+
+        viewModel.connect()
+        fakeBleController.advertise(address)
+        advanceUntilIdle()
+
+        assertEquals(listOf(address), fakeBleController.connectCalls)
+        assertEquals(listOf<String?>("Pixel2"), fakeBleController.connectNames, "the peer's name went with it")
+    }
+
+    /** A contact nobody has named has no advertised name to offer, only a truncated id. */
+    @Test
+    fun `an unnamed contact contributes no name to hunt by`() = runTest {
+        val peerId = "peer-aaaa-bbbb"
+        val address = "AA:BB:CC:DD:EE:01"
+        val viewModel = createViewModel(
+            key = peerId,
+            contact = Contact(
+                contactId = peerId,
+                announcedName = null,
+                nickname = null,
+                lastTransportId = address,
+                firstSeenAt = 0L,
+                lastSeenAt = 0L,
+            ),
+        )
+        fakeBleController.setConnectionState(ConnectionState.Disconnected)
+
+        viewModel.connect()
+        fakeBleController.advertise(address)
+        advanceUntilIdle()
+
+        assertEquals(listOf<String?>(null), fakeBleController.connectNames)
+    }
+
     @Test
     fun `connect does not start a second attempt while one is running`() = runTest {
         val viewModel = createViewModel()
@@ -442,9 +498,18 @@ class FakeBleController : BleController {
     val typingSignals = mutableListOf<Boolean>()
 
     /** Makes the peer visible to a scan, which is what the chat's Connect waits for. */
+    /**
+     * Seen *now*: the chat waits for a fresh sighting, because a result left over from an
+     * earlier scan used to satisfy that wait at once (device session 2026-12-26).
+     */
     fun advertise(deviceId: String) {
         _scannedDevices.value = listOf(
-            BleDevice(identifier = deviceId, name = null, rssi = -50, lastSeenAt = 0L),
+            BleDevice(
+                identifier = deviceId,
+                name = null,
+                rssi = -50,
+                lastSeenAt = Clock.System.now().toEpochMilliseconds(),
+            ),
         )
     }
 
@@ -465,8 +530,12 @@ class FakeBleController : BleController {
 
     override fun stopScan() {}
     override fun clearError() { _lastError.value = null }
-    override suspend fun connect(deviceId: String) {
+    /** The name the chat asked for, so a test can check it went looking by identity too. */
+    val connectNames = mutableListOf<String?>()
+
+    override suspend fun connect(deviceId: String, advertisedName: String?) {
         connectCalls += deviceId
+        connectNames += advertisedName
         connectFailure?.let { throw it }
         // Recorded at the moment of connecting: the hold must still be ours then, not only
         // before and after.

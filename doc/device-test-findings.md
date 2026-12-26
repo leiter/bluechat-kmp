@@ -1404,3 +1404,54 @@ The fix is the one already named: reconnect by identity, not by remembered addre
 stable name in the scan response and M3 a stable id in the profile; the auto-reconnect and the
 in-chat Connect should match a *current* advertisement rather than replay a stored
 `lastTransportId`, and the picker should expire entries it has not seen recently.
+
+### Reconnect by identity — FIXED and device-verified (2026-12-26)
+
+The fix for the rotated-address defect above. Three parts, all in the client:
+
+1. **A cached advertisement expires.** `freshAdvertisement` only hands back an advertisement
+   while the peer is still advertising that address (`BleDevice.NEARBY_WINDOW_MILLIS`), and
+   `pruneStaleDevices` drops the kable objects with the scan results. Before, the cache was
+   never pruned at all, which is why a dead address was dialled rather than refused.
+2. **The target is resolved at the moment of dialling**, by name (`PeerAddressResolver`), in
+   both `connect` and the auto-reconnect. The caller passes the identity it wants —
+   `BleController.connect(deviceId, advertisedName)` — because after a restart nothing has been
+   seen at the stored address, so there is no remembered name to match it by. The chat screen
+   passes the contact's display name, but only when somebody actually named it: `displayName`
+   otherwise falls back to a truncated peer id, which no peer advertises.
+3. **A failed request no longer costs a working link.** Resolving and building the peripheral
+   already happened before the previous link was detached, but the "no longer in range" branch
+   set `ConnectionState.Disconnected` regardless — so asking for a peer who was not there took
+   down the conversation in front of the user. It now reports only the error, and leaves the
+   state alone while a link is up. A unit test pins this
+   (`a connect to an unreachable address leaves a working link alone`); it failed on exactly
+   that assertion before the guard.
+
+The scan list is also pruned when the scan **stops**. Nothing prunes while no scan runs, so the
+picker used to freeze as it was: that is how it came to offer a half-hour-old address at the
+RSSI it had when last seen, and how the chat's "wait for the peer to advertise" was satisfied
+instantly by a peer that had been gone that long. That wait now requires a *fresh* sighting.
+
+**On the devices.** The 7a, fresh process (so both caches empty), chat opened from the chat
+list, Connect pressed. Its stored address was `48:9B:F8:EC:7C:0C`; the Pixel 2 had meanwhile
+rotated to a *fourth* address:
+
+```
+13:15:25.029 Bluechat/Chat:    connect: 48:9B:F8:EC:7C:0C never advertised, trying anyway
+13:15:25.059 Bluechat/Central: connect: 48:9B:F8:EC:7C:0C has rotated; trying 5E:D0:21:A4:A2:88 (advertising "Pixel2")
+13:15:26.385 Bluechat/Central: connected to 5E:D0:21:A4:A2:88, frame size 512
+```
+
+Connected in 1.4 s where it previously spent 90 s failing. The link is real, not merely open:
+`AFTER-IDENTITY-FIX-1` arrived on the Pixel 2 filed under the 7a's **peer id**
+(`GuXdlxECHp7W…`), so the handshake completed over the re-found address, with the group mirror
+written as usual.
+
+Verified against the intermediate build too: with the expiry in place but before the identity
+hint, the same press reported "Device is no longer in range. Scan again." at once, without
+touching anything — the safe failure, which is what the third part above is for.
+
+**What is still not solved.** A peer that advertises no name cannot be followed, which includes
+every peer seen from an API 24 device (M1 cannot put a name on the air there). And a namesake
+could be dialled instead; the handshake catches it, but the user would see a connection to
+the wrong person. Real certainty needs the peer id, and that only exists after a link is up.

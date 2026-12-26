@@ -440,7 +440,7 @@ class FakeBleController : BleController {
         _lastError.value = null
     }
 
-    override suspend fun connect(deviceId: String) {
+    override suspend fun connect(deviceId: String, advertisedName: String?) {
         if (shouldFailConnect) throw Exception("Connection failed")
         _connectedDeviceId.value = deviceId
     }

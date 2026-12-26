@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.bluechat.data.ble.bleLog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.messaging.MessageSender
@@ -248,13 +249,22 @@ class ChatViewModel(
                 val address = peerAddress()
                 val found = withTimeoutOrNull(CONNECT_SCAN_TIMEOUT_MILLIS) {
                     bleController.scannedDevices.first { devices ->
-                        devices.any { it.identifier == address }
+                        // A *fresh* sighting. The list is only pruned around a running scan, so
+                        // a result left over from an earlier one used to satisfy this at once,
+                        // and the wait that exists to find the peer returned having found a
+                        // peer that had been gone for half an hour (device session 2026-12-26).
+                        val cutoff = Clock.System.now().toEpochMilliseconds() - BleDevice.NEARBY_WINDOW_MILLIS
+                        devices.any { it.identifier == address && it.lastSeenAt >= cutoff }
                     }
                 }
                 if (found == null) bleLog("Chat", "connect: $address never advertised, trying anyway")
                 // Connect anyway when it never showed: the controller has the last word on
                 // whether it can reach the address, and says so in its own words.
-                bleController.connect(address)
+                // With the name as well as the address: the stored address is the one the peer
+                // was *last* reached at, and a random address rotates whenever its radio
+                // cycles, so after a restart the address alone can be dead with no way to tell
+                // (device session 2026-12-26).
+                bleController.connect(address, peerAdvertisedName())
             } catch (e: CancellationException) {
                 // The screen closing cancels this job, and a cancelled connect must leave
                 // nothing behind: never report that as a failure.
@@ -286,6 +296,16 @@ class ChatViewModel(
         val key = peerKey.first()
         return peerDirectory.contactFor(key)?.lastTransportId ?: transportId
     }
+
+    /**
+     * The name this peer advertises (M1), so the controller can find it again at whatever
+     * address it has rotated to. Null for a peer we hold no contact for -- there is then
+     * nothing to go on but the address we were given.
+     */
+    private suspend fun peerAdvertisedName(): String? =
+        // Only a name somebody actually gave: `displayName` otherwise falls back to a truncated
+        // peer id, which no peer advertises and which would be a fabricated identity to hunt by.
+        peerDirectory.contactFor(peerKey.first())?.takeIf { it.isNamed }?.displayName
 
     fun disconnect() {
         if (isCurrentlyTyping) setTyping(false)

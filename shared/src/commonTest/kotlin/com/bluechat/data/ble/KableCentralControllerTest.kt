@@ -264,6 +264,52 @@ class KableCentralControllerTest {
         }
     }
 
+    /**
+     * Device session 2026-12-26: the 7a held a working link, its picker still offered the
+     * Pixel 2's *previous* random address, and pressing Connect tore the live link down to
+     * chase that dead address -- three attempts, 30 s each, reaching nobody. Resolving the
+     * target and building the peripheral now happen before anything is detached, so an address
+     * that leads nowhere costs nothing.
+     */
+    @Test
+    fun `a connect to an unreachable address leaves a working link alone - device session 2026-12-26`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val events = mutableListOf<String>()
+            val dead = "DE:AD:DE:AD:DE:AD"
+            val controller = KableCentralController(
+                appPreferences = InMemoryAppPreferences(displayName = "Me"),
+                identity = clientIdentity,
+                scope = scope,
+                peripheralFor = { id ->
+                    if (id == dead) null else FakePeripheral("p1", events, serverIdentity)
+                },
+                rssiPollIntervalMillis = 0,
+                radio = FixedBluetoothRadio(),
+            )
+
+            controller.connect(server)
+            advanceUntilIdle()
+            assertEquals(ConnectionState.Connected, controller.connectionState.value)
+
+            controller.connect(dead)
+            advanceUntilIdle()
+
+            assertEquals(
+                ConnectionState.Connected,
+                controller.connectionState.value,
+                "the working link survived a connect to an address that cannot be reached",
+            )
+            assertEquals(server, controller.connectedDeviceId.value, "still connected to the same peer")
+            assertTrue(
+                events.none { it.startsWith("disconnect") },
+                "nothing was torn down: $events",
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test
     fun `reconnecting while the previous disconnect is still running keeps the new link`() = runController { s ->
         s.controller.connect(server)

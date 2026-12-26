@@ -544,6 +544,39 @@ Tracked in claude-mem work state as `deferred-debts`, so it resurfaces at sessio
 
 ## Decisions
 
+### E2 — a peer is found by name, not by its address (decided 2026-12-26)
+
+A BLE random address rotates whenever the peer's radio cycles, and an **established**
+connection keeps the address it was made with, so three or four addresses for one peer can be
+in play at once. Replaying a stored `lastTransportId` therefore reaches nobody, at a 30 s
+timeout per attempt, while the peer sits there advertising healthily — and the server never
+sees the attempt at all. Found on three devices, 2026-12-26; see
+`doc/device-test-findings.md`.
+
+So the reconnect and the in-chat Connect now resolve the address at the moment of dialling,
+and the question they ask is "where is *this peer* now", not "is this address still good":
+
+- An address is only worth dialling while the peer is **still advertising it**
+  (`BleDevice.NEARBY_WINDOW_MILLIS`). A cached advertisement that has gone quiet is not an
+  idle device, and dialling it is pure cost.
+- When it has gone quiet, **M1's advertised name** picks the address to try instead
+  (`PeerAddressResolver`). It is the only stable thing about a peer that is visible before a
+  link exists: the peer id (M3) arrives in the profile, once a link is already up.
+- The caller passes the identity it wants — `BleController.connect(deviceId, advertisedName)`.
+  That matters most after a restart, when nothing has been seen at the stored address and
+  there is no remembered name to match it by.
+
+**The name is a hint, never a claim about who answered.** It is at most 12 bytes, the user
+chooses it, and two people may share one. That is acceptable because it only picks which
+address to *try*: the handshake still decides who is at the other end, and conversations are
+keyed on the peer id, so a wrong guess shows up as being connected to the wrong person rather
+than as their messages landing in someone else's chat. With no positive evidence, the address
+the caller asked for is used unchanged — no sighting is not evidence of absence.
+
+A consequence worth stating: a peer that advertises **no** name cannot be followed at all. M1
+cannot put a name on the air below API 26 either (same findings document), which is another
+reason to consider raising `minSdk`.
+
 ### E3 — symmetric peer: NO (decided 2026-11-17)
 
 The app keeps the **asymmetric** model: one device is explicitly put into Server Mode and the

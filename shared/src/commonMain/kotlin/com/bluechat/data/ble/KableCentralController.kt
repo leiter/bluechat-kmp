@@ -99,6 +99,13 @@ class KableCentralController internal constructor(
         @Volatile
         var wasConnected = false
 
+        /**
+         * Who this link was opened looking for (see [BleController.connect]). Carried so that
+         * an auto-reconnect can follow a rotation even when the app has never seen the old
+         * address advertising -- after a restart, for instance.
+         */
+        var advertisedName: String? = null
+
         /** Who is at the other end (M3). Only the inbound decoder calls [LinkGate.admit]. */
         val gate = LinkGate(identity)
 
@@ -119,7 +126,7 @@ class KableCentralController internal constructor(
 
     /** Tests hand in fake peripherals; the app builds them from the last advertisement seen. */
     private val newPeripheral: (String) -> Peripheral? =
-        peripheralFor ?: { deviceId -> advertisementCache[deviceId]?.let { Peripheral(it) } }
+        peripheralFor ?: { deviceId -> freshAdvertisement(deviceId)?.let { Peripheral(it) } }
 
     /** Serialises the short moments that install or detach a [Link]. Never held across radio work. */
     private val lifecycle = Mutex()
@@ -169,6 +176,47 @@ class KableCentralController internal constructor(
     private var autoReconnectEnabled = true
 
     private val advertisementCache = mutableMapOf<String, Advertisement>()
+
+    /**
+     * Every address seen advertising, and the name it went by (M1). Kept past the point where
+     * the advertisement itself is too old to dial, because the *name* is what lets us find the
+     * peer again at whatever address it has rotated to -- see [PeerAddressResolver].
+     */
+    private val seen = mutableMapOf<String, PeerAddressResolver.Seen>()
+
+    /**
+     * The cached advertisement for [deviceId], but only while the peer is still advertising
+     * it. A random address rotates, and a cached one that has gone quiet is not a device that
+     * is merely idle: dialling it burns a 30 s timeout per attempt and reaches nobody. Letting
+     * it come back null is what makes the callers say "no longer in range" -- and, in
+     * [connect], what stops a dead address from costing a live link (device session
+     * 2026-12-26).
+     */
+    private fun freshAdvertisement(deviceId: String): Advertisement? {
+        val lastSeen = seen[deviceId]?.seenAt ?: return null
+        if (Clock.System.now().toEpochMilliseconds() - lastSeen > BleDevice.NEARBY_WINDOW_MILLIS) return null
+        return advertisementCache[deviceId]
+    }
+
+    /**
+     * Where [deviceId]'s peer is reachable now, by identity rather than by address.
+     *
+     * [hint] is the caller's idea of who it wants -- a contact's display name, say. It matters
+     * most after a fresh start: nothing has been seen at the stored address, so there is no
+     * remembered name to match it by, and without a hint the peer cannot be followed at all
+     * (device session 2026-12-26). It is normalised to what a peer would actually put on the
+     * air, since the advertisement carries at most 12 bytes of it.
+     */
+    private fun targetFor(deviceId: String, hint: String? = null): String = PeerAddressResolver.resolve(
+        wanted = deviceId,
+        advertisedName = asAdvertised(hint) ?: seen[deviceId]?.advertisedName,
+        seen = seen.values,
+        now = Clock.System.now().toEpochMilliseconds(),
+    )
+
+    /** A display name as the peer itself would advertise it, so the two can be compared. */
+    private fun asAdvertised(displayName: String?): String? =
+        displayName?.takeIf { it.isNotBlank() }?.let { AdvertisedName.decode(AdvertisedName.encode(it)) }
 
     // Lazy: building a kable Scanner touches the platform's Bluetooth classes, which the
     // lifecycle tests (no scanning) cannot provide on the JVM.
@@ -243,6 +291,10 @@ class KableCentralController internal constructor(
                     if (scanHolders.isEmpty()) {
                         scanJob?.cancel()
                         scanJob = null
+                        // Nothing prunes while no scan runs, so the list would otherwise freeze
+                        // as it was and go on offering a peer -- at the RSSI it had when last
+                        // seen -- long after it stopped advertising (device session 2026-12-26).
+                        pruneStaleDevices()
                     }
                     pendingScanStop = null
                 }
@@ -320,6 +372,13 @@ class KableCentralController internal constructor(
             advertisementSource().collect { advertisement ->
                     val id = advertisement.identifier.toString()
                     advertisementCache[id] = advertisement
+                    val now = Clock.System.now().toEpochMilliseconds()
+                    // Our own advertised name only (M1), never the OS's cached name for the
+                    // address: that cache is per address, so it cannot survive a rotation, and
+                    // it is exactly the stale source `name` below has to fall back to.
+                    val advertised = AdvertisedName.decode(advertisement.serviceData(BleGattProfile.SERVICE_UUID))
+                        ?: advertisement.peripheralName
+                    seen[id] = PeerAddressResolver.Seen(id, advertised, now)
                     _scannedDevices.update { devices ->
                         val existing = devices.indexOfFirst { it.identifier == id }
                         val device = BleDevice(
@@ -334,11 +393,9 @@ class KableCentralController internal constructor(
                             // Our own service data comes first (M1): the name a Bluechat server
                             // advertises for itself, the same on every scan. An iOS server sends
                             // it as its local name instead, which `peripheralName` reads.
-                            name = AdvertisedName.decode(advertisement.serviceData(BleGattProfile.SERVICE_UUID))
-                                ?: advertisement.peripheralName
-                                ?: advertisement.name,
+                            name = advertised ?: advertisement.name,
                             rssi = advertisement.rssi,
-                            lastSeenAt = Clock.System.now().toEpochMilliseconds(),
+                            lastSeenAt = now,
                         )
                         if (existing >= 0) {
                             devices.toMutableList().apply { set(existing, device) }
@@ -358,30 +415,44 @@ class KableCentralController internal constructor(
     private fun pruneStaleDevices() {
         val cutoff = Clock.System.now().toEpochMilliseconds() - BleDevice.NEARBY_WINDOW_MILLIS
         _scannedDevices.update { devices -> devices.filter { it.lastSeenAt >= cutoff } }
+        // The kable advertisements go with them; `seen` keeps its names, which is what finds
+        // the peer again once its address has rotated.
+        advertisementCache.keys.retainAll { id -> (seen[id]?.seenAt ?: 0L) >= cutoff }
     }
 
     override fun clearError() {
         _lastError.value = null
     }
 
-    override suspend fun connect(deviceId: String) {
-        val peripheral = newPeripheral(deviceId)
+    override suspend fun connect(deviceId: String, advertisedName: String?) {
+        // By identity, not by the address we were handed: a random address rotates, and the
+        // one in a stored contact or a stale scan result may belong to nobody. Note the order
+        // -- resolving and building the peripheral happen *before* the previous link is
+        // detached below, so an address that leads nowhere can no longer cost a working
+        // connection, which is what pressing Connect used to do (device session 2026-12-26).
+        val target = targetFor(deviceId, advertisedName)
+        if (target != deviceId) log("connect: $deviceId has rotated; trying $target (advertising \"$advertisedName\")")
+        val peripheral = newPeripheral(target)
         if (peripheral == null) {
             _lastError.value = "Device is no longer in range. Scan again."
-            _connectionState.value = ConnectionState.Disconnected
+            // Report the failed *request*, and nothing more: with a link already up, saying
+            // "Disconnected" here would take down the conversation in front of the user on
+            // behalf of a peer who was never reached. Only an idle controller has a state to
+            // settle back to.
+            if (_connection.value == null) _connectionState.value = ConnectionState.Disconnected
             return
         }
         _lastError.value = null
 
-        val link = Link(deviceId, peripheral)
+        val link = Link(target, peripheral).also { it.advertisedName = advertisedName }
         val previous = lifecycle.withLock {
             val old = detachLocked()
             _connection.value = link
-            _connectedDeviceId.value = deviceId
+            _connectedDeviceId.value = target
             _connectionState.value = ConnectionState.Connecting
             old
         }
-        log("connect $deviceId" + (previous?.let { " (closing the previous link to ${it.deviceId} first)" } ?: ""))
+        log("connect $target" + (previous?.let { " (closing the previous link to ${it.deviceId} first)" } ?: ""))
         // Never two GATT clients at once (#16): the old link goes before the new one connects.
         previous?.let { close(it) }
         observePeripheralState(link)
@@ -523,23 +594,32 @@ class KableCentralController internal constructor(
                 }
                 _reconnectAttempt.value = attempt + 1
 
-                var peripheral = newPeripheral(deviceId)
+                var target = targetFor(deviceId, lost.advertisedName)
+                var peripheral = newPeripheral(target)
                 if (peripheral == null) {
                     // Lost the advertisement; go looking for it again. Its own hold, so this
                     // neither stops nor is stopped by the picker's or the chat list's scan.
                     setScanHold(SCAN_HOLDER_RECONNECT, true)
                     delay(RECONNECT_SCAN_MILLIS)
                     setScanHold(SCAN_HOLDER_RECONNECT, false)
-                    peripheral = newPeripheral(deviceId)
+                    // Resolved again, not reused: the point of the rescan is to find out where
+                    // the peer is *now*, and a radio cycle is exactly what rotates its address.
+                    target = targetFor(deviceId, lost.advertisedName)
+                    peripheral = newPeripheral(target)
                 }
+                if (target != deviceId) log("reconnect: $deviceId has rotated; trying $target")
 
                 if (peripheral != null) {
-                    val next = Link(deviceId, peripheral)
+                    val next = Link(target, peripheral).also { it.advertisedName = lost.advertisedName }
                     val installed = lifecycle.withLock {
                         (_connection.value === current).also { mine ->
                             if (mine) {
-                                codec.forget(deviceId)
+                                codec.forget(current.deviceId)
                                 maxFrameSize = DEFAULT_MAX_FRAME_SIZE
+                                // Kept in step with the link: a send checks the address it is
+                                // connected to before it goes out, so a reconnect that followed
+                                // a rotation would otherwise queue every message for good.
+                                _connectedDeviceId.value = target
                                 // Publish before connecting, so incomingMessages re-subscribes
                                 // to the new peripheral rather than the dead one.
                                 _connection.value = next
@@ -553,7 +633,7 @@ class KableCentralController internal constructor(
                     close(current)
                     current = next
                     observePeripheralState(next)
-                    log("reconnect attempt ${attempt + 1} to $deviceId")
+                    log("reconnect attempt ${attempt + 1} to $target")
 
                     val reconnected = try {
                         peripheral.connect()
