@@ -1035,3 +1035,80 @@ it is unit-, e2e- and simulator-tested; none of it has run over a radio.
       which ends restoration), a message from the client relaunches it and arrives; the
       reply goes back sealed (keys from the Keychain).
 - [ ] The app icon badge shows the total unread and clears as chats are read.
+
+---
+
+## Device session 2026-12-26 — Pixel 7a (Android 17) and Pixel 2 (Android 11), branch `m3-identity-keys`
+
+First run of this branch on a radio. M1 passed in both directions; one serious defect found
+and fixed; two environmental notes.
+
+### Defect #22 — every message over ~125 characters failed to send
+
+**Where:** `frameSizeFrom` (`data/ble/MtuNegotiation.kt`), so both roles and both platforms.
+
+**Symptom:** on a healthy, sealed, connected link, a message of 130 characters or more was
+marked `Failed` and **nothing at all** reached the peer — not even its first frame. Messages
+up to 120 characters went through and were marked `Read`. Nothing in logcat said why.
+
+**Root cause:** `frameSizeFrom` returned `max(MTU - 3, reportedMax)` with no upper bound. At
+the 517 we negotiate that is **514**, but the Bluetooth Core spec caps an attribute value at
+**512 octets**, so a full-size frame is two bytes too long and the stack rejects the write.
+Only a message long enough to need a *second* frame ever fills a frame completely, which is
+why short messages were fine and longer ones failed outright. The write *threw* rather than
+timing out, so `onLinkUnresponsive` never ran, the link stayed up and kept polling RSSI, and
+the chat went on working for short messages.
+
+**Not an F1 regression.** 514 has always been wrong. F1's base64 expansion (about a third,
+plus the `Sealed` wrapper) moved the one-frame limit down from roughly 400 characters to
+about 125, which is what made a latent bug reachable in ordinary use.
+
+**Why it was invisible:** `MessageSender.record()` caught with `catch (_: Exception)` and
+logged nothing, against the standing rule not to swallow errors on BLE flows. It now logs the
+exception class and message under `Bluechat/Send`; the chat still shows only "Failed".
+
+**Fix:** cap at `MAX_ATT_VALUE_SIZE` (512) in `frameSizeFrom`, and log the swallowed
+exception. `MtuNegotiationTest` gains a case asserting no MTU can produce a frame over the
+limit.
+
+**Re-verified** on the two phones the same day. Before: 8, 16, 100, 120 `Read`; 130, 140, 148,
+300, 499 `Failed`, with zero `onCharacteristicWriteRequest` at the server. After: the log
+reads `frame size 512`, and 130, 300 and 499 are all `Sent` and byte-identical in both
+phones' databases (SHA-256 compared, not eyeballed).
+
+### M1 — the advertised name: PASSED, both directions
+
+- Pixel 7a as server, Pixel 2 scanning: the picker showed `SevenA` on a phone that had never
+  connected to it. The 7a's *adapter* name is "Pixel 7a", so the name can only have come from
+  our service data.
+- Pixel 2 (API 30) as server, 7a scanning: showed `Pixel2`.
+- **Advertising started on the first attempt on both**, so the 31-byte budget holds with a
+  12-byte name. The no-name retry path was therefore never exercised and remains untested.
+- **A rename while advertising re-advertises at once** — within 40 ms of each edit.
+
+### Observation — a running scan does not notice a peer's rename
+
+A scan already in progress kept showing the old name for over two minutes after the peer
+re-advertised; a fresh scan showed the new one immediately. Not the five-scans-per-30-seconds
+throttle (only five registrations all session, none clustered) and no `SCAN_FAILED`. Most
+likely the stack caching a device's scan response for the life of a scan session, since the
+name travels in the scan response rather than the advertisement. Small user impact; the fix,
+if wanted, is in the picker.
+
+### Observation — in-chat Connect cannot follow a rotated random address
+
+After reinstalling, the Pixel 2 advertised a new random address. `ChatViewModel.connect()`
+waits up to 12 s for the contact's stored `lastTransportId`, never sees it, and reports
+"Device is no longer in range"; only **New chat** recovers it. BLE random addresses rotate on
+their own, so this is not limited to reinstalls. M1 now puts a stable name in the scan
+response and M3 a stable id in the profile, so a reconnect could match on something other
+than the address.
+
+### Environmental — the two phones had bonded, and that broke service discovery
+
+The first connection attempt failed with "Could not find the chat service on this device",
+after two `GATT_CONN_TIMEOUT`s and a `GATT_ERROR(133)`. Both phones held a bond for each
+other (`[Packages]: [com.bluechat]`), created during the attempt. Unpairing on both fixed it
+at once. The app does not ask for a bond — the characteristic uses plain
+`PERMISSION_READ | PERMISSION_WRITE`, not the `_ENCRYPTED` variants. Note that while bonded
+the peer advertised its *public* address; unpaired it uses a random one.

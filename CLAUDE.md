@@ -277,6 +277,13 @@ through `retractError` (compare-and-set, so it never clears someone else's).
   it. Do not make the server's state depend on a GATT callback arriving. The central's
   reconnect waits for the radio without counting attempts (error pass), so a long outage no
   longer needs a manual reconnect; five failed attempts *with the radio on* still give up.
+- **A frame may never exceed 512 bytes, whatever the MTU says.** `MTU - 3` is 514 at the 517
+  we negotiate, but the Bluetooth spec caps an attribute value at 512 octets, so a frame
+  filled to 514 is rejected by the stack. Only a message needing a second frame fills one
+  completely, so short messages worked and everything past ~125 characters failed with
+  nothing reaching the peer — and the write *threw* instead of timing out, so the link stayed
+  up and looked healthy (defect #22). `frameSizeFrom` caps at `MAX_ATT_VALUE_SIZE`; do not
+  remove it.
 - **Don't read kable's MTU state right after `requestMtu`.** `onMtuChanged` unblocks the
   channel `requestMtu` awaits *before* it stores the value, so `maximumWriteValueLengthForType`
   can still read `null` and hand back 20 usable bytes — for the life of that link, since

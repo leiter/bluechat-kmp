@@ -1,5 +1,6 @@
 package com.bluechat.domain.messaging
 
+import com.bluechat.data.ble.bleLog
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.ConversationKind
@@ -162,7 +163,11 @@ class MessageSender(
         Outcome.Sent
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        // Say why. A bare `catch (_: Exception)` here cost a device session: every send past
+        // ~125 characters was marked Failed with nothing in logcat to say what threw
+        // (2026-12-26, the frame-size cap). The chat still only shows "Failed".
+        bleLog("Send", "message $id failed: ${e::class.simpleName}: ${e.message}")
         chatRepository.updateMessageStatus(id, DeliveryStatus.Failed)
         Outcome.Failed
     }

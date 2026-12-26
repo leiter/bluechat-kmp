@@ -34,6 +34,17 @@ internal const val DESIRED_MTU: Int = 517
 internal const val ATT_HEADER_SIZE: Int = 3
 
 /**
+ * The largest value an ATT attribute may hold (Bluetooth Core, Vol 3 Part F): 512 octets.
+ *
+ * `MTU - 3` is 514 at the 517 we ask for, which is *two bytes over* what a characteristic may
+ * accept. A frame that big is rejected by the stack, and because only a message long enough to
+ * need a second frame ever fills a frame completely, short messages went through and anything
+ * past ~125 characters failed with nothing reaching the peer at all (device session
+ * 2026-12-26). Cap here, not at the call sites.
+ */
+internal const val MAX_ATT_VALUE_SIZE: Int = 512
+
+/**
  * How many payload bytes one write may carry, from the two things that can tell us.
  *
  * Both are lower bounds that are only ever wrong by being too small (see [requestLargeMtu]),
@@ -45,8 +56,11 @@ internal const val ATT_HEADER_SIZE: Int = 3
 internal fun frameSizeFrom(negotiatedMtu: Int?, reportedMax: Int?): Int {
     val fromNegotiation = negotiatedMtu?.minus(ATT_HEADER_SIZE)?.takeIf { it > 0 }
     val fromReport = reportedMax?.takeIf { it > 0 }
-    return maxOf(
-        fromNegotiation ?: KableCentralController.DEFAULT_MAX_FRAME_SIZE,
-        fromReport ?: KableCentralController.DEFAULT_MAX_FRAME_SIZE,
+    return minOf(
+        maxOf(
+            fromNegotiation ?: KableCentralController.DEFAULT_MAX_FRAME_SIZE,
+            fromReport ?: KableCentralController.DEFAULT_MAX_FRAME_SIZE,
+        ),
+        MAX_ATT_VALUE_SIZE,
     )
 }
