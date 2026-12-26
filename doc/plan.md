@@ -1,7 +1,7 @@
 # Bluechat-KMP — Architecture and Build History
 
-**Last updated:** 2026-12-02 (`dev`, after the `PeripheralServerCore` move; Part 1 was
-last re-checked against the code on 2026-11-19)
+**Last updated:** 2026-12-18 (`dev`; Part 1 was re-checked against the code on 2026-12-18,
+after M1 and the connect-from-a-disconnected-chat change)
 
 This document has two parts:
 
@@ -39,9 +39,13 @@ Features as of today:
 - **Presence:** each contact shows as connected, nearby (advertising) or neither.
 - **1:1 chat** in both roles, plus **group/broadcast chat** on the server.
 - **Framed wire protocol** with MTU negotiation (up to 517), so message length isn't
-  limited.
+  limited. Each profile announces the protocol version and capabilities the sender's build
+  can receive (M1), stored per contact, so nothing is sent that a peer would drop.
+- **A server advertises its display name** (M1), so the picker can name a device nobody has
+  connected to yet.
 - **Delivery and read receipts in both directions** (sent while the chat is on screen),
-  **typing indicator, an outbox with retry, and auto-reconnect** with exponential backoff.
+  **typing indicator, an outbox with retry, and auto-reconnect** with exponential backoff
+  (five attempts), plus **Connect from a disconnected chat** for when those run out.
 - **Notifications**, one per conversation, that open the chat when tapped, plus an Android
   **foreground service** that keeps the session alive in the background.
 - **Settings:** display name (sent to peers in the profile envelope) and theme
@@ -64,19 +68,22 @@ bluechat-kmp/
 │       │       └── SessionServiceLauncher.kt  # starts/stops it from BleSessionMonitor
 │       └── iosMain/.../  MainViewController.kt, KoinInit.kt
 ├── shared/
-│   ├── schemas/                   # Room exports: 1, 2, 5, 6, 7, 8 (3 and 4 were never exported)
+│   ├── schemas/                   # Room exports: 1, 2, 5–10 (3 and 4 were never exported)
 │   └── src/
 │       ├── commonMain/kotlin/com/bluechat/
 │       │   ├── data/
-│       │   │   ├── ble/           # KableCentralController, BleGattProfile, MtuNegotiation (expect)
+│       │   │   ├── ble/           # KableCentralController, PeripheralServerCore, BleGattProfile,
+│       │   │   │                  #   AdvertisedName (M1), InboundMessages, MtuNegotiation (expect),
+│       │   │   │                  #   BleLog (expect), simulated/ (SimulatedBle)
 │       │   │   ├── protocol/      # Frame, Reassembler, Envelope, ProtocolCodec, PeerMessageMapper
-│       │   │   ├── db/            # ChatDatabase (v8), entities + DAOs for messages, outbox,
-│       │   │   │                  #   contacts, conversations; ConversationSummaryRow
+│       │   │   ├── db/            # ChatDatabase (v10), entities + DAOs for messages, outbox,
+│       │   │   │                  #   contacts, conversations; ConversationSummaryRow,
+│       │   │   │                  #   CapabilityColumn (M1), DatabaseFactory (expect)
 │       │   │   └── repository/    # Chat, Contact, Conversation, MessageQueue, PeerDirectory impls
 │       │   ├── domain/
 │       │   │   ├── model/         # BleDevice, ChatMessage, Contact, Conversation, DeliveryStatus,
 │       │   │   │                  #   ConnectionState, ServerState, ConnectedClient, PeerMessage,
-│       │   │   │                  #   PendingMessage
+│       │   │   │                  #   PendingMessage, PeerProtocol (M1)
 │       │   │   ├── repository/    # interfaces: BleController, BlePeripheralServer, ChatRepository,
 │       │   │   │                  #   ContactRepository, ConversationRepository,
 │       │   │   │                  #   MessageQueueRepository, PeerDirectory, AppPreferences
@@ -85,13 +92,16 @@ bluechat-kmp/
 │       │   │   ├── session/       # BleSessionMonitor
 │       │   │   └── notification/  # MessageNotifier (interface), ConversationVisibility
 │       │   ├── presentation/      # conversations, contacts, device, chat, server, settings,
-│       │   │                      #   components (ChatBubble, DateSeparator, TypingIndicator,
-│       │   │                      #   ReconnectingBanner, SignalStrengthIndicator, list items)
+│       │   │                      #   navigation/Routes, a11y/Descriptions,
+│       │   │                      #   components (ChatBubble, Avatar, DateSeparator,
+│       │   │                      #   TypingIndicator, StatusIndicators, Basics, list items)
 │       │   ├── di/                # SharedModule
 │       │   ├── ui/theme/          # Colors (OldRose, Vanilla), Theme
-│       │   └── util/              # TimeFormatter (expect), SignalStrength
-│       ├── commonTest/            # 11 test files, 88 tests (protocol, repository, coordinator,
-│       │                          #   presence, visibility, ViewModels)
+│       │   ├── ui/modifier/       # ClearFocusOnTap (iOS keyboard)
+│       │   └── util/              # TimeFormatter (expect), BuildInfo (isDebugBuild), SignalStrength
+│       ├── commonTest/            # 25 test files, 191 tests (protocol, central controller,
+│       │                          #   server core, repository, coordinator, presence, visibility,
+│       │                          #   theme contrast, routes, ViewModels, e2e)
 │       ├── androidMain/           # AndroidBlePeripheralServer, MtuNegotiation, DatabaseFactory,
 │       │                          #   AndroidAppPreferences, AndroidMessageNotifier, AndroidModule
 │       └── iosMain/               # IosBlePeripheralServer, MtuNegotiation, DatabaseFactory,
@@ -171,6 +181,12 @@ conversations                     # home: chat list
 │   └── server/broadcast          # group chat to all clients
 └── settings                      # display name, theme
 ```
+
+A **client chat works while disconnected**: the top bar shows Disconnect only while there is
+a link of ours to drop and a back arrow otherwise, and an `OfflineNotice` above the composer
+names what is queued and offers **Connect**, which re-arms auto-reconnect, holds the scan
+until the peer advertises (up to 12 s, then dials anyway) and dials the address recorded on
+the contact (`lastTransportId`), never the conversation id.
 
 The chat list chooses between `chat/…` and `server/chat/…` from the role recorded on the
 contact (`Routes.forConversation`, defect #19). A conversation can only be answered through
@@ -286,7 +302,7 @@ contacts keyed on pre-M3 UUIDs):
 |---|---|
 | `chat_messages` | message history keyed on `conversationId`, with `senderId` (the author's peer id, `null` for our own), `messageUuid` (wire id), `deliveryStatus`, `readAt` |
 | `pending_messages` | outbox keyed on `conversationId`, drained on reconnect |
-| `contacts` | one row per peer id: `announcedName` (sent by the peer, untrusted), `nickname` (local, takes precedence), favourite, blocked, the role and address last reached at, and what its build can receive (`protocolVersion`, `capabilities`, M1) |
+| `contacts` | one row per peer id: `announcedName` (sent by the peer, untrusted), `nickname` (local, takes precedence), favourite, blocked, `lastTransportId`, `lastReachedAsServer` (which BLE role last reached the peer, defect #19) and the peer's announced `protocolVersion` + `capabilities` (M1, one text column, see `CapabilityColumn`). Looked up by **either** key: `contactId` or `lastTransportId`, because a chat's route argument is whichever was known when it was opened (defect #25) |
 | `conversations` | pinned/muted/archived flags, plus (M2) `kind` (`Direct`, `Topic`, `Group`), `title` and `ownerId`. A direct chat's row is created when a flag is first set; a topic's when the topic is. Last message, preview and unread count are computed in `ConversationDao.observeSummaries` (decision C1) |
 | `conversation_members` | a topic's *other* member (M2). We are never listed |
 
@@ -348,7 +364,7 @@ Automated:
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 170 tests, incl. e2e over a simulated link
+./gradlew :shared:testDebugUnitTest                 # 191 tests, incl. e2e over a simulated link
 ./gradlew :shared:compileKotlinIosSimulatorArm64
 ```
 

@@ -13,7 +13,7 @@ them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # commonTest, run this after any logic change
+./gradlew :shared:testDebugUnitTest                 # 191 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -139,6 +139,15 @@ them as existing.
   incoming message by that id and accepts a topic message only from a member. Which BLE role
   can reach a peer is recorded on the *contact*, as `lastReachedAsServer`, alongside
   `lastTransportId` -- never on the conversation. A topic reaches its person the same way.
+- **A client chat has to work while disconnected.** `ChatTopBar` shows Disconnect only when
+  `canDisconnect` (a link of ours to drop) and a back arrow otherwise — on iOS that arrow is
+  the only way back — and `OfflineNotice` above the composer offers Connect.
+  `ChatViewModel.connect()` re-arms auto-reconnect, takes its own scan hold, and waits up to
+  12 s for a *fresh* advertisement from the peer. It then dials by identity, not by the
+  remembered address: it passes the contact's name alongside `lastTransportId`, and the
+  controller resolves which address that peer is actually advertising now (see "Never dial a
+  remembered BLE address"). Anything new that dials from a chat screen goes through the same
+  resolution.
 - **Navigation:** string routes (`presentation/navigation/Routes.kt`), wired in
   `composeApp/.../App.kt`. The start destination is `conversations`; on wide screens the list
   is a pane beside the NavHost instead. A topic opens its person's chat screen with
