@@ -1562,3 +1562,42 @@ two findings of the day, a device below API 26:
 - is not told when its peer's server stops (`onServiceChanged`, API 31).
 
 Each is survivable alone. Together they are the case for raising `minSdk`, which is still open.
+
+### A rename reaches an already-connected peer, without a reconnect (2026-12-26)
+
+Seen while putting the tablet's name back after the namesake test. The tablet was renamed
+`Pixel2` → `Tablet` in Settings while the 7a held an open link to it. Within about five
+seconds the 7a's stored contact had changed from `Pixel2` to `Tablet`:
+
+```
+PU0ffeIURhNqg83PBRCk|Pixel2
+-mTIIXTMrX8MoyYIiJZL|Tablet
+```
+
+and its Contacts list redrew on screen with no navigation and no reconnect — the namesake hint
+simply went away, which is the "renaming either one makes it go away" clause of §5.4 verified
+end to end.
+
+This **qualifies an earlier note in this document** ("a running scan does not notice a peer's
+rename"): that one is about the *advertised* name seen by a scanner. The *profile* name does
+reach a peer we are connected to, at once. Two different paths, and only the scan-side one is
+stale.
+
+### Defect #23's server half works at API 24; only the client half needs API 31
+
+The entry above records that the API 24 tablet, as a *client*, is never told when its peer's
+server stops. The reverse is not true. With the **tablet as the server** and the 7a as its
+client, Stop Server gave the full chain in 2.2 s:
+
+```
+13:46:57     (tablet) Stop Server pressed
+13:46:58.570 (7a) onServiceChanged(..:C0:C8)
+13:46:59.126 (7a) onSearchComplete(..:C0:C8, _, 0)
+13:46:59.135 (7a) link to 6F:1F:BC:7D:C0:C8 no longer offers the chat service; dropping it
+13:46:59.149 (7a) disconnect()
+```
+
+So `cancelConnection` before `close()` runs perfectly well on API 24 — an old device can tell
+its peers it is going away, it just cannot be told. That narrows the limitation usefully: the
+API 31 floor applies to the **client** role alone, and a pair is only blind when the *client*
+is the old one.
