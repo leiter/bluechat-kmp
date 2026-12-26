@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import com.bluechat.domain.model.ConnectionState
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -103,13 +104,17 @@ class ServerChatViewModelTest {
     fun `the indicator says away while the client is not connected`() = runTest {
         // Since #19 this screen opens for a client of ours whether or not it is connected, so
         // it must be able to say so. It used to report connected unconditionally.
+        //
+        // Asserted on `connectionState`, because that is what the top bar reads. This used to
+        // check an `isConnected` field that nothing displayed, so it passed while the screen
+        // went on claiming "Connected" (device session 2026-12-26).
         server.setClients()
         val viewModel = createViewModel()
 
         viewModel.state.test {
             awaitItem()
             dispatcher.scheduler.advanceUntilIdle()
-            assertFalse(expectMostRecentItem().isConnected)
+            assertEquals(ConnectionState.Disconnected, expectMostRecentItem().connectionState)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -122,7 +127,7 @@ class ServerChatViewModelTest {
         viewModel.state.test {
             awaitItem()
             dispatcher.scheduler.advanceUntilIdle()
-            assertTrue(expectMostRecentItem().isConnected)
+            assertEquals(ConnectionState.Connected, expectMostRecentItem().connectionState)
             cancelAndIgnoreRemainingEvents()
         }
     }

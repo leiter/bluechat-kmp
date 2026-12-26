@@ -97,7 +97,6 @@ class ChatViewModel(
             ui.copy(
                 messages = msgs,
                 deviceName = peerName,
-                isConnected = connState == ConnectionState.Connected,
                 connectionState = connState,
                 // A producer's error outranks ours; ours shows when there is none. `connect`
                 // sets one when the attempt threw, and clears it when the next one starts.

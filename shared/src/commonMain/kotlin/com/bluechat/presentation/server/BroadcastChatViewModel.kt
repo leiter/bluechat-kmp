@@ -27,7 +27,6 @@ class BroadcastChatViewModel(
     ) { ui, messages ->
         ui.copy(
             messages = messages,
-            isConnected = true,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
 

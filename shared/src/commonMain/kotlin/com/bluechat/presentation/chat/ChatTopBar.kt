@@ -64,7 +64,11 @@ fun ChatTopBar(
                         Spacer(Modifier.width(8.dp))
                         SignalStrengthIndicator(signalStrength)
                     }
-                    if (peerIdentity != null) {
+                    // Only while there *is* a link: the badge describes the connection, and
+                    // "Not connected · Encrypted" claimed a protected channel where there was
+                    // no channel at all (device session 2026-12-26). Connected, it is sound --
+                    // between two builds that announce `sealed` a link is sealed or refused.
+                    if (peerIdentity != null && connectionState == ConnectionState.Connected) {
                         Spacer(Modifier.width(8.dp))
                         PeerIdentityLabel(peerIdentity)
                     }

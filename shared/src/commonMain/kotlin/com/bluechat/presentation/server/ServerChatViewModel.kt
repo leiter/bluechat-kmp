@@ -1,6 +1,7 @@
 package com.bluechat.presentation.server
 
 import com.bluechat.domain.messaging.MessageSender
+import com.bluechat.domain.model.ConnectionState
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
@@ -72,7 +73,16 @@ class ServerChatViewModel(
             // has to be able to say "away". [sendMessage] then records a Failed message, which
             // is honest, instead of the client screen's Queued, which here would be a promise
             // nothing can keep.
-            isConnected = clients.any { it.identifier == transportId },
+            //
+            // `connectionState`, because that is what the top bar reads. This used to set a
+            // separate `isConnected` that nothing displayed, so the screen claimed "Connected"
+            // for a client that had walked away, and its tests passed on the unread field
+            // (device session 2026-12-26).
+            connectionState = if (clients.any { it.identifier == transportId }) {
+                ConnectionState.Connected
+            } else {
+                ConnectionState.Disconnected
+            },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
 

@@ -1631,3 +1631,32 @@ this project, so the SQL is covered by the device run rather than by the suite.
 **Still open, visible in the same screenshot:** the top bar reads `Not connected · Encrypted`.
 The badge describes the *contact* — that this peer's build seals — not the link, and there is
 no link at all here. It should not claim encryption while nothing is connected.
+
+### The `Encrypted` badge showed while nothing was connected: FIXED (2026-12-26)
+
+The chat's top bar read `Not connected · Encrypted`. The badge describes the **link** — M3's
+"who is at the other end", F1's "and it is sealed" — so with no link there is nothing for it
+to describe, and claiming a protected channel where there is no channel is the wrong way to be
+wrong about security. `ChatTopBar` now shows it only while `connectionState` is `Connected`,
+which is what the signal-strength indicator one line above already did.
+
+Connected, the badge is sound: it is read from the contact's announced capabilities, and
+between two builds that announce `sealed` a link is sealed or refused (F1), so "connected and
+the peer seals" does imply this link is sealed.
+
+**A second bug came out of the same thread, and it is the more instructive one.**
+`ServerChatViewModel` set `isConnected` from the live client list, with a careful comment about
+the indicator needing to be able to say "away" (defect #19). But **nothing reads**
+`ChatUiState.isConnected` — the top bar reads `connectionState`, which that screen never set,
+so it defaulted to `Connected` and the server's chat claimed a client was there whether or not
+it was. Two of its tests asserted on the unread field and passed throughout.
+
+Fixed by setting `connectionState`, pointing those tests at it, and **deleting
+`ChatUiState.isConnected`**, which had three writers and no readers. Leaving a field that looks
+like the answer next to the bug it was supposed to prevent is how this happened; removing it
+means the next person cannot "fix" a display bug by writing to it again. Reverting the
+ViewModel change now fails `the indicator says away while the client is not connected`, which
+it did not before.
+
+Verified on the 7a: disconnected the bar reads `Pixel2 · Not connected` with no badge;
+connected it reads `Pixel2 · Connected · Encrypted`.
