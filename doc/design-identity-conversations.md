@@ -436,8 +436,8 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 
 ## 10. Decisions
 
-D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07 (marked **Decided** below). D5 and
-D7 are still open, and D8 (F1) is proposed.
+D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07, D9 on 2026-12-26 (marked
+**Decided** below). D5 and D7 are still open, and D8 (F1) is proposed.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -449,3 +449,4 @@ D7 are still open, and D8 (F1) is proposed.
 | D6 | Crypto library | **Decided: `cryptography-kotlin` 0.6.0** (BouncyCastle provider on Android, CryptoKit on iOS). It needed Kotlin 2.3, so M3 moved the project to Kotlin 2.3.21. See §5.5 |
 | D7 | Hidden votes: held by the host, or commit-reveal? | Decide when designing estimation (M6) |
 | D8 | F1: verified M3 builds (no `sealed`): allowed unsealed until F0, or refused? | Allowed until F0, labelled "Verified, not encrypted", as D4. Implemented that way; open to confirm. See `design-f1-encryption.md` |
+| D9 | A topic with a peer whose build predates M2: send it anyway, send it as prefixed plain text, or do not offer it? | **Decided: do not offer it.** M2 shipped topics on the wire without announcing or checking a capability, which §3's rule forbids. `conversations` is now in `PeerProtocol.CAPABILITIES`, `ConversationDirectory.createTopic` returns `null` for a peer that lacks it, and `MessageSender` refuses a topic send outright (the peer may have *downgraded* since the topic was made). A prefixed plain-text fallback was rejected: the peer's reply would come back with no id and land in the direct chat, so the thread would only half exist. M4's UI must hide the affordance for such a contact |

@@ -1,5 +1,6 @@
 package com.bluechat.presentation.chat
 
+import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.presentation.conversations.FakeConversationRepository
 import com.bluechat.presentation.conversations.FakePeripheralServer
@@ -62,23 +63,41 @@ class ChatViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(contact: Contact? = null, key: String = testDeviceId, topicId: String? = null) = ChatViewModel(
-        transportId = testDeviceId,
-        bleController = fakeBleController,
-        chatRepository = fakeChatRepository,
-        peerDirectory = FakePeerDirectory(key, contact),
-        messageQueueRepository = queue,
-        conversationVisibility = ConversationVisibility(),
-        topicId = topicId,
-        sender = MessageSender(fakeChatRepository, queue, fakeBleController, FakePeripheralServer(), FakeConversationRepository()),
-    )
+    private fun createViewModel(contact: Contact? = null, key: String = testDeviceId, topicId: String? = null): ChatViewModel {
+        // One directory for the ViewModel and the sender: a topic send checks the same contact
+        // the top bar reads (D9).
+        val peers = FakePeerDirectory(key, contact)
+        // The topic's member is the peer: that is whose build the sender checks (D9).
+        val directory = InMemoryConversationDirectory(peers).apply { topicId?.let { seedTopic(it, key) } }
+        return ChatViewModel(
+            transportId = testDeviceId,
+            bleController = fakeBleController,
+            chatRepository = fakeChatRepository,
+            peerDirectory = peers,
+            messageQueueRepository = queue,
+            conversationVisibility = ConversationVisibility(),
+            topicId = topicId,
+            sender = MessageSender(fakeChatRepository, queue, fakeBleController, FakePeripheralServer(), FakeConversationRepository(), directory, peers),
+        )
+    }
 
     private val queue = FakeMessageQueue()
+
+    /** A peer whose build announces [capabilities]; M2's `conversations` by default. */
+    private fun peerSupporting(capabilities: Set<String> = setOf(PeerProtocol.CONVERSATIONS)) = Contact(
+        contactId = testDeviceId,
+        announcedName = null,
+        nickname = null,
+        lastTransportId = testDeviceId,
+        firstSeenAt = 0L,
+        lastSeenAt = 0L,
+        protocol = PeerProtocol(PeerProtocol.VERSION, capabilities),
+    )
 
     @Test
     fun `in a topic - a message is stored there and sent with the topic's id - M2`() = runTest {
         fakeBleController.setConnectionState(ConnectionState.Connected)
-        val viewModel = createViewModel(topicId = "topic-1")
+        val viewModel = createViewModel(contact = peerSupporting(), topicId = "topic-1")
         testDispatcher.scheduler.advanceUntilIdle()
 
         viewModel.sendMessage("about the trip")
@@ -86,6 +105,21 @@ class ChatViewModelTest {
 
         assertEquals("topic-1", fakeChatRepository.insertedMessages.single().conversationId)
         assertEquals(listOf<String?>("topic-1"), fakeBleController.sentConversationIds)
+    }
+
+    @Test
+    fun `in a topic - a peer that went back to a pre-M2 build gets nothing - D9`() = runTest {
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+        // Announces `sealed` but not `conversations`: an M3 build, or one that downgraded.
+        val viewModel = createViewModel(contact = peerSupporting(setOf(PeerProtocol.SEALED)), topicId = "topic-1")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.sendMessage("about the trip")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Nothing on the wire, and nothing stored: it would have landed in their direct chat.
+        assertEquals(emptyList(), fakeBleController.sentConversationIds)
+        assertEquals(emptyList(), fakeChatRepository.insertedMessages)
     }
 
     @Test

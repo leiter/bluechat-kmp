@@ -1,13 +1,19 @@
 # Bluechat-KMP — Roadmap to a Standard Chat Application
 
-**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-07, `m3-identity-keys`
+**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-26, `m3-identity-keys`
 (`dev` was merged into `main` on 2026-11-18)
+
+**Not merged:** `m3-identity-keys` carries M2, M3, F1, E4, the Bluetooth error pass and the iOS
+work, and is 10 commits ahead of `dev`, which has one doc commit it lacks (`48f199d`,
+2026-12-18 — written against `dev` alone, so it reads as though M2 were still next). Nothing on
+this branch has run on a phone.
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
 B2, C1, C2, C3, C5, E4, B5, the code side of F2 (2026-12-02); on 2026-12-07, in code only: iOS server state restoration and the unread badge (F2), and the
 Bluetooth error pass (see Deferred), and **F1, end-to-end encryption of each link**
 (`design-f1-encryption.md`; unit-tested on both crypto providers, not device-verified), and
-E4's direct reply from a notification (not device-verified).
+E4's direct reply from a notification (not device-verified); on 2026-12-26, the
+`conversations` capability and the topic guard (D9, code only).
 
 **#15 and #16 are both fixed and device-verified** (`device-test-findings.md`). #15
 (server→client messaging broken because the GATT server never receives `onMtuChanged`) was
@@ -75,8 +81,7 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
 - **Protocol and capabilities:** each profile now carries `protocol` and `capabilities`, which
   are stored on the contact (`Contact.protocol`, `Contact.supports`) so a sender can decide
   while the peer is offline. A profile from an older build reads as `PeerProtocol.LEGACY`. This
-  build announces version 1 and no capabilities. The first, `conversations`, comes with M4
-  (see M2 below).
+  build announces version 1 and, since 2026-12-26, `sealed` (F1) and `conversations` (M2).
 - **Name before connecting:** a server's display name is now advertised. An Android server puts
   it in the scan response as service data under our own UUID (12 bytes of UTF-8, cut at a
   character boundary); an iOS server sends it as its local name. The picker shows a device you
@@ -97,8 +102,15 @@ D2 tap-to-retry must handle with de-duplication on `messageUuid`.
 - **Screens:** a topic opens its person's chat screen with `?topic=`, and messages written
   there go out with its id. Direct chats and the group are unchanged.
 - **Deliberately not done yet:**
-  - The `conversations` capability is not announced, and nothing in the UI creates a topic.
-    Both come in M4, so no peer sends this build a topic before it can show one.
+  - Nothing in the UI creates a topic; that comes in M4. Only a topic a peer opens with us
+    exists on this build, and the chat screen answers it.
+  - ~~The `conversations` capability is not announced.~~ **Reversed on 2026-12-26 (D9).** The
+    deferral was recorded as deliberate — "no peer sends this build a topic before it can show
+    one" — but it had the rule backwards: M2 step 3 taught this build to *receive* and answer a
+    topic, and the rule is to announce a capability in the same change that does so. Until it
+    was announced, a correctly written peer would refuse to open a topic with us, and two M2
+    phones could not use the feature at all. `conversations` is now in `CAPABILITIES`, and a
+    topic is refused for a peer without it in `createTopic` and in `MessageSender`.
   - The two chat ViewModels are not merged. The client chat is opened from the picker by
     Bluetooth address, before the peer's id is known, so the merge would be a risky
     refactor with nothing to show until M4.

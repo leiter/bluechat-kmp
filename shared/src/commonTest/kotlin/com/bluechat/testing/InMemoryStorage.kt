@@ -11,9 +11,11 @@ import com.bluechat.data.db.PendingMessageEntity
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.ConversationInfo
 import com.bluechat.domain.model.ConversationKind
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.notification.MessageNotifier
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.ConversationDirectory
+import com.bluechat.domain.repository.PeerDirectory
 import com.bluechat.domain.repository.ConversationRepository
 import com.bluechat.domain.repository.ThemePreference
 import kotlinx.coroutines.flow.Flow
@@ -269,7 +271,11 @@ class RecordingMessageNotifier : MessageNotifier {
 }
 
 /** [ConversationDirectory] as the Room implementation behaves, without a database (M2). */
-class InMemoryConversationDirectory : ConversationDirectory {
+/**
+ * [peers] mirrors the real directory's D9 guard: a topic is refused for a peer whose build
+ * cannot receive one. `null` skips the check, for tests with no contacts.
+ */
+class InMemoryConversationDirectory(private val peers: PeerDirectory? = null) : ConversationDirectory {
     val known = mutableMapOf<String, ConversationInfo>()
 
     override suspend fun find(conversationId: String): ConversationInfo? =
@@ -279,9 +285,16 @@ class InMemoryConversationDirectory : ConversationDirectory {
             known[conversationId]
         }
 
-    override suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo =
-        ConversationInfo(Uuid.random().toString(), ConversationKind.Topic, title, localPeerId, listOf(peerId))
+    override suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo? {
+        if (peers != null && peers.contactFor(peerId)?.supports(PeerProtocol.CONVERSATIONS) != true) return null
+        return ConversationInfo(Uuid.random().toString(), ConversationKind.Topic, title, localPeerId, listOf(peerId))
             .also { known[it.conversationId] = it }
+    }
+
+    /** A topic with [peerId] that is simply there, without the suspend dance. */
+    fun seedTopic(conversationId: String, peerId: String) {
+        known[conversationId] = ConversationInfo(conversationId, ConversationKind.Topic, null, peerId, listOf(peerId))
+    }
 
     override suspend fun rememberTopic(conversationId: String, peerId: String) {
         known.getOrPut(conversationId) {

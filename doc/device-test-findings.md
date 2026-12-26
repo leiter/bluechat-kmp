@@ -1007,6 +1007,14 @@ it is unit-, e2e- and simulator-tested; none of it has run over a radio.
       a third larger in base64, so it spans more frames than before.
 - [ ] Optional, an M3 build (`ea6f947`) on one phone: they chat both ways, and the F1 phone's
       top bar reads **Verified, not encrypted** (D8).
+
+*D9, the `conversations` capability (2026-12-26):*
+- [ ] Both phones on this build: a topic opened from one side is answered from the other and
+      stays out of the direct chat. This is the first run where it can work at all -- until D9
+      the capability was not announced, so a peer had no way to know the topic would be filed.
+- [ ] With an M3 build (`ea6f947`) on one phone, the newer phone offers no topic with it and
+      sends none: nothing of a topic may appear in that phone's direct chat. There is no
+      topic-creation UI before M4, so this is reachable only from a debug build or a test.
 - Logcat `refused from …: sealed envelope: replayed or too old` or `… does not open` during a
   normal session would be a bug: note what preceded it.
 

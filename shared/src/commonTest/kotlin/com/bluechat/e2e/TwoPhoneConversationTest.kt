@@ -162,7 +162,7 @@ class TwoPhoneConversationTest {
         val p = phones()
         connect(p)
         // No UI creates topics before M4, so Alice's side is set up directly.
-        val topic = p.alice.conversationDirectory.createTopic(p.bob.peerId, p.alice.peerId, "Holiday")
+        val topic = assertNotNull(p.alice.conversationDirectory.createTopic(p.bob.peerId, p.alice.peerId, "Holiday"))
 
         p.alice.clientChat(p.bob.address).sendMessage("direct hello")
         p.alice.client.send("t1", "where to?", conversationId = topic.conversationId)
@@ -184,6 +184,25 @@ class TwoPhoneConversationTest {
             listOf("direct hello"),
             p.bob.messagesIn(IncomingMessageCoordinator.BROADCAST_DEVICE_ID).map { it.message },
         )
+    }
+
+    @Test
+    fun `no topic with a peer whose build cannot receive one - D9`() = runTest {
+        val p = phones()
+        connect(p)
+        // Bob goes back to a build before M2: his next profile announces no `conversations`,
+        // and recordProtocol replaces what was there rather than merging.
+        p.alice.peerDirectory.recordProtocol(
+            p.bob.peerId,
+            PeerProtocol(PeerProtocol.VERSION, setOf(PeerProtocol.SEALED)),
+        )
+
+        assertNull(p.alice.conversationDirectory.createTopic(p.bob.peerId, p.alice.peerId, "Holiday"))
+
+        // The direct chat is untouched: it is what every build understands.
+        p.alice.clientChat(p.bob.address).sendMessage("direct hello")
+        advanceUntilIdle()
+        assertEquals(listOf("direct hello"), p.bob.messagesIn(p.alice.peerId).map { it.message })
     }
 
     @Test

@@ -19,8 +19,18 @@ interface ConversationDirectory {
      */
     suspend fun find(conversationId: String): ConversationInfo?
 
-    /** Starts a topic with [peerId], owned by us ([localPeerId]). Returns it with its new id. */
-    suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo
+    /**
+     * Starts a topic with [peerId], owned by us ([localPeerId]). Returns it with its new id, or
+     * `null` when that peer's build cannot receive one.
+     *
+     * A build without `conversations` (M2) ignores the id and files the message in the direct
+     * chat, so a topic with such a peer would read as a muddle of both on their side and could
+     * not be answered into (D9). The UI must not offer a topic for a contact that does not
+     * [com.bluechat.domain.model.Contact.supports]
+     * [com.bluechat.domain.model.PeerProtocol.CONVERSATIONS]; this refuses it either way, so a
+     * screen that forgets cannot create one.
+     */
+    suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo?
 
     /**
      * Records a topic a peer opened with us, learned from its first message. [peerId] created

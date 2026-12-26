@@ -236,7 +236,10 @@ All traffic goes over one GATT characteristic. In both directions a payload is:
    ignores a field it does not know, both silently. So nothing newer than version 1 is sent to
    a peer unless its contact `supports()` the capability; otherwise send a readable fallback
    or offer nothing. Add a capability to `PeerProtocol.CAPABILITIES` in the same change that
-   teaches this build to receive it.
+   teaches this build to receive it. Announced: `sealed` (F1) and `conversations` (M2). A
+   topic for a peer without `conversations` is refused rather than sent plain, in
+   `ConversationDirectory.createTopic` and again in `MessageSender`, which resolves the
+   topic's member and reads that contact (D9).
 
 2. **Split into frames** (`Frame`, `Reassembler`) sized to the negotiated MTU (`MTU − 3`
    bytes per write). Each frame has a 10-byte big-endian header:

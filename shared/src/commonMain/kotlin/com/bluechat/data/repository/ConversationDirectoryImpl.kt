@@ -5,12 +5,15 @@ import com.bluechat.data.db.ConversationEntity
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.ConversationInfo
 import com.bluechat.domain.model.ConversationKind
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.repository.ConversationDirectory
+import com.bluechat.domain.repository.PeerDirectory
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 class ConversationDirectoryImpl(
     private val dao: ConversationDao,
+    private val peers: PeerDirectory,
 ) : ConversationDirectory {
 
     override suspend fun find(conversationId: String): ConversationInfo? {
@@ -30,7 +33,10 @@ class ConversationDirectoryImpl(
         )
     }
 
-    override suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo {
+    override suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo? {
+        // Never send a peer what its build cannot receive (D9): a build before M2 would file
+        // every message of this topic in the direct chat.
+        if (peers.contactFor(peerId)?.supports(PeerProtocol.CONVERSATIONS) != true) return null
         val id = Uuid.random().toString()
         dao.create(topic(id, title, ownerId = localPeerId), members = listOf(peerId))
         return ConversationInfo(id, ConversationKind.Topic, title, localPeerId, listOf(peerId))

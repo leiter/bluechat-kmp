@@ -53,7 +53,7 @@ class SimulatedDevice(
     val contactRepository = ContactRepositoryImpl(contactDao)
     val queueRepository = MessageQueueRepositoryImpl(pendingDao)
     val conversations = InMemoryConversationFlags(chatDao, contactDao)
-    val conversationDirectory = InMemoryConversationDirectory()
+    val conversationDirectory = InMemoryConversationDirectory(peerDirectory)
 
     val notifier = RecordingMessageNotifier()
     val visibility = ConversationVisibility()
@@ -71,7 +71,7 @@ class SimulatedDevice(
     )
 
     /** Sending, as the app's single: the chat screens and notification replies share it. */
-    val sender by lazy { MessageSender(chatRepository, queueRepository, client, server, conversations) }
+    val sender by lazy { MessageSender(chatRepository, queueRepository, client, server, conversations, conversationDirectory, peerDirectory) }
 
     init {
         IncomingMessageCoordinator(

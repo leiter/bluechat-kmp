@@ -26,15 +26,21 @@ data class PeerProtocol(
          */
         const val SEALED = "sealed"
 
+        /**
+         * M2: this build can receive a message carrying a `conversationId` -- a topic -- and
+         * file it under that conversation instead of the direct chat. A build without this
+         * ignores the field, so the message would land in the 1:1 chat (D9).
+         */
+        const val CONVERSATIONS = "conversations"
+
         /** The protocol version this build speaks. */
         const val VERSION = 1
 
         /**
-         * What this build announces. Empty until the first feature needs it: M2 adds
-         * `conversations`, M6 `interaction.<kind>`. Add the name here in the same change that
-         * teaches this build to *receive* the feature, never before.
+         * What this build announces. M6 adds `interaction.<kind>`. Add the name here in the
+         * same change that teaches this build to *receive* the feature, never before.
          */
-        val CAPABILITIES: Set<String> = setOf(SEALED)
+        val CAPABILITIES: Set<String> = setOf(SEALED, CONVERSATIONS)
 
         val LOCAL = PeerProtocol(VERSION, CAPABILITIES)
 

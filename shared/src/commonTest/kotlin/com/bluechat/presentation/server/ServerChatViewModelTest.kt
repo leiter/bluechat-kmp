@@ -1,5 +1,6 @@
 package com.bluechat.presentation.server
 
+import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.presentation.conversations.FakeConversationRepository
 import com.bluechat.presentation.chat.FakeBleController
@@ -48,15 +49,23 @@ class ServerChatViewModelTest {
     @AfterTest
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun createViewModel(topicId: String? = null) = ServerChatViewModel(
-        transportId = clientAddress,
-        server = server,
-        chatRepository = chat,
-        peerDirectory = SinglePeerDirectory(peerId),
-        conversationVisibility = visibility,
-        topicId = topicId,
-        sender = MessageSender(chat, FakeMessageQueue(), FakeBleController(), server, FakeConversationRepository()),
-    )
+    private fun createViewModel(
+        topicId: String? = null,
+        capabilities: Set<String> = setOf(PeerProtocol.CONVERSATIONS),
+    ): ServerChatViewModel {
+        val peers = SinglePeerDirectory(peerId, capabilities)
+        // The topic's member is the client: that is whose build the sender checks (D9).
+        val directory = InMemoryConversationDirectory(peers).apply { topicId?.let { seedTopic(it, peerId) } }
+        return ServerChatViewModel(
+            transportId = clientAddress,
+            server = server,
+            chatRepository = chat,
+            peerDirectory = peers,
+            conversationVisibility = visibility,
+            topicId = topicId,
+            sender = MessageSender(chat, FakeMessageQueue(), FakeBleController(), server, FakeConversationRepository(), directory, peers),
+        )
+    }
 
     @Test
     fun `in a topic - a reply is stored there and goes to the client with the topic's id - M2`() = runTest {
@@ -68,6 +77,19 @@ class ServerChatViewModelTest {
 
         assertEquals(listOf(Triple<String, String, String?>(clientAddress, "sure", "topic-1")), server.sentTo)
         assertEquals("topic-1", chat.insertedMessages.single().conversationId)
+    }
+
+    @Test
+    fun `in a topic - a client on a pre-M2 build is sent nothing - D9`() = runTest {
+        server.setClients(clientAddress)
+        val viewModel = createViewModel(topicId = "topic-1", capabilities = setOf(PeerProtocol.SEALED))
+
+        viewModel.sendMessage("sure")
+        dispatcher.scheduler.advanceUntilIdle()
+
+        // It would have been filed in their direct chat, so it does not go at all.
+        assertEquals(emptyList(), server.sentTo)
+        assertEquals(emptyList(), chat.insertedMessages)
     }
 
     private fun inbound(uuid: String) = ChatMessage(
@@ -153,8 +175,14 @@ class ServerChatViewModelTest {
     }
 }
 
-/** A directory that already knows the one peer on this connection. */
-private class SinglePeerDirectory(private val peerId: String) : PeerDirectory {
+/**
+ * A directory that already knows the one peer on this connection, and what its build can
+ * receive ([capabilities], M2's `conversations` by default).
+ */
+private class SinglePeerDirectory(
+    private val peerId: String,
+    private val capabilities: Set<String> = setOf(PeerProtocol.CONVERSATIONS),
+) : PeerDirectory {
     override suspend fun remember(
         peerId: String,
         transportId: String,
@@ -165,5 +193,13 @@ private class SinglePeerDirectory(private val peerId: String) : PeerDirectory {
     override fun observeConversationKey(transportId: String): Flow<String> = flowOf(peerId)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf("Alice")
     override suspend fun nameOf(peerId: String): String? = "Alice"
-    override suspend fun contactFor(peerId: String): Contact? = null
+    override suspend fun contactFor(peerId: String): Contact? = Contact(
+        contactId = peerId,
+        announcedName = "Alice",
+        nickname = null,
+        lastTransportId = peerId,
+        firstSeenAt = 0L,
+        lastSeenAt = 0L,
+        protocol = PeerProtocol(PeerProtocol.VERSION, capabilities),
+    )
 }

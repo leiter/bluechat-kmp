@@ -4,11 +4,14 @@ import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.DeliveryStatus
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.BlePeripheralServer
 import com.bluechat.domain.repository.ChatRepository
+import com.bluechat.domain.repository.ConversationDirectory
 import com.bluechat.domain.repository.ConversationRepository
 import com.bluechat.domain.repository.MessageQueueRepository
+import com.bluechat.domain.repository.PeerDirectory
 import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -27,6 +30,8 @@ class MessageSender(
     private val client: BleController,
     private val server: BlePeripheralServer,
     private val conversations: ConversationRepository,
+    private val directory: ConversationDirectory,
+    private val peers: PeerDirectory,
 ) {
     enum class Outcome {
         Sent,
@@ -37,7 +42,10 @@ class MessageSender(
         /** Stored and marked Failed; the chat shows it. */
         Failed,
 
-        /** Nothing was stored: no such conversation, a blocked one, or an empty text. */
+        /**
+         * Nothing was stored: no such conversation, a blocked one, an empty text, or a topic
+         * message for a peer whose build cannot receive one (D9).
+         */
         Impossible,
     }
 
@@ -51,6 +59,7 @@ class MessageSender(
         topicId: String? = null,
         peerAddress: String? = null,
     ): Outcome {
+        if (topicId != null && !carriesTopics(topicId)) return Outcome.Impossible
         val connected = client.connectionState.value == ConnectionState.Connected &&
             (peerAddress == null || client.connectedDeviceId.value == peerAddress)
         val messageId = Uuid.random().toString()
@@ -64,6 +73,9 @@ class MessageSender(
 
     /** Sends what [conversationId]'s outbox holds. Entries are `"chatMessageId:messageUuid:text"`. */
     suspend fun drainOutbox(conversationId: String, topicId: String? = null) {
+        // A topic queued while the peer could receive one, drained after it downgraded: the
+        // entries stay in the outbox rather than landing in that peer's direct chat (D9).
+        if (topicId != null && !carriesTopics(topicId)) return
         for (pending in queue.getMessagesToSend(conversationId)) {
             val parts = pending.message.split(":", limit = 3)
             val chatMessageId = parts.getOrNull(0)?.toLongOrNull()
@@ -83,6 +95,7 @@ class MessageSender(
 
     /** Through our server, to the client [clientId]. There is no outbox on this side. */
     suspend fun sendAsServer(conversationId: String, clientId: String, text: String, topicId: String? = null): Outcome {
+        if (topicId != null && !carriesTopics(topicId)) return Outcome.Impossible
         val messageId = Uuid.random().toString()
         val id = store(conversationId, text, messageId, DeliveryStatus.Sending)
         return record(id) { server.sendTo(clientId, messageId, text, topicId) }
@@ -113,6 +126,22 @@ class MessageSender(
             ?: server.connectedClients.value.any { it.identifier == address }
         return if (serverSide) sendAsServer(conversationId, address, text, topicId)
         else sendAsClient(conversationId, text, topicId, peerAddress = address)
+    }
+
+    /**
+     * Whether [topicId]'s peer can receive a topic message (D9).
+     *
+     * [ConversationDirectory.createTopic] already refuses a topic with a peer that cannot, so
+     * this catches the one case that slips past it: a peer that *went back* to a build before
+     * M2, which `recordProtocol` duly strips of its capabilities. Without this the message
+     * would land in that peer's direct chat without a word. A topic this device has no record
+     * of is refused too -- there is then nobody to check.
+     */
+    private suspend fun carriesTopics(topicId: String): Boolean {
+        // The topic's other member, not whatever address we are connected to: the answer is the
+        // same in both roles, and it does not depend on a live link.
+        val member = directory.find(topicId)?.members?.firstOrNull() ?: return false
+        return peers.contactFor(member)?.supports(PeerProtocol.CONVERSATIONS) == true
     }
 
     private suspend fun store(conversationId: String, text: String, messageId: String, status: DeliveryStatus): Long =

@@ -116,6 +116,10 @@ them as existing.
   `capabilities` (M1), stored on the contact. Check `Contact.supports(...)` before sending
   anything newer than version 1, and fall back otherwise. Add a capability to
   `PeerProtocol.CAPABILITIES` in the same change that teaches this build to receive it.
+  Announced so far: `sealed` (F1) and `conversations` (M2). A topic is refused for a peer
+  without `conversations` in two places (D9) — `ConversationDirectory.createTopic` returns
+  `null`, and `MessageSender` drops a topic send for a peer that has since *downgraded*,
+  because `recordProtocol` replaces a contact's capabilities rather than merging them.
 - **Wire protocol** (`data/protocol/`): payload = JSON `Envelope` (`hello`, `text`, `profile`,
   `read`, `typing`, and F1's `sealed` around the last three), split into frames with a 10-byte header (`Frame.kt` documents the layout),
   reassembled by `Reassembler`. Decode UTF-8 only after reassembly. Writes use
