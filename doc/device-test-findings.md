@@ -1098,6 +1098,69 @@ drives the fake transport at 514 and asserts no emitted frame exceeds the limit.
 **Re-verified:** 130, 300 and 499 server→client all `Read` and byte-identical by SHA-256, and
 a 499-character group broadcast arrives intact.
 
+### Error pass, Bluetooth radio off/on: PASSED, both roles
+
+| case | result |
+|---|---|
+| server's radio off: releases the server, `Waiting for Bluetooth`, chat-list banner, session notification stays | pass (`09:28:22 Bluetooth turned off; releasing the server`) |
+| server's radio on: re-advertises unprompted, banner retires itself, no taps | pass, 52 ms (`09:31:54.804` → `.856`) |
+| client sees the peer vanish while its *own* radio is on: counts five attempts and gives up, then offers Connect | pass -- "Lost the connection and could not get it back." |
+| client's own radio off: waits **without** spending attempts | pass -- `waiting for Bluetooth to reconnect`, 61 s, 0 attempts |
+| client's radio on: reconnects with no tap | pass -- attempt 1 at `09:37:03.749`, connected `.495`, handshake and MTU 517 |
+
+Defect #17's fix holds now that the watching sits in `BluetoothRadio` rather than the server's
+own receiver, and the radio's message is derived rather than latched, so it went by itself.
+
+### E4 notification replies: the main case passes, the queued case does not
+
+**Passes:** a message arriving with the app in the background posts a `MessagingStyle`
+notification per conversation (tag = peer id, one Reply action). The inline reply sends,
+appears in the notification under **You**, arrives on the peer, and is marked `Read` once the
+peer has the chat open. A reply while genuinely disconnected is stored `Queued` and the
+notification says **"(sends when connected)"** -- the right wording and the right branch.
+The outbox is **persisted** (`pending_messages`), so a queued reply survives a process death.
+
+**Fails: a queued reply never sends, over a healthy sealed link.** `QUEUED-REPLY-E4` sat at
+`Failed` with the row still in the outbox (retryCount 2) while the chat showed
+`Connected · Signal good · Encrypted`. Three separate causes, two identified:
+
+1. **The drain is handed the wrong key when the chat was opened from the picker.**
+   `peerKey` "starts as the transport address and switches to the peer id once it is
+   announced", and `sendQueuedMessages()` takes `conversationKey.first()` -- the address at
+   that instant -- while the outbox rows are keyed on the peer id. It drains nothing, and
+   `distinctUntilChanged()` on the connection state guarantees no second try, because the
+   link never transitions again. Reopening the chat from the chat list *did* fire a drain with
+   the right key, which confirms this.
+2. **`drainOutbox` swallowed its exception** (`catch (_: Exception)`) -- the same trap as
+   defect #22, in a second place. Now logged. The send throws for a reason still unknown:
+   it failed again with no reconnect in flight, so the first guess (racing the chat screen's
+   own reconnect, `09:55:01 closing the previous link ... first`) does not explain it.
+3. **Still open:** after a reinstall the chat opened from the chat list is titled `Chat` with
+   no peer name, does not auto-connect, and its **Connect button logs nothing at all**. The
+   `Encrypted` badge also shows while `Not connected`.
+
+### Defect #23 -- stopping the server leaves its clients believing they are connected
+
+`stopAdvertising()` calls `releaseRadio()`, which does `gattServer?.close()`. There is no
+`cancelConnection()` anywhere in `AndroidBlePeripheralServer`, and on Android `close()` only
+releases this process's handle: it does not disconnect connected clients. The ACL link
+therefore survives with the service gone. The client went on showing
+`Connected · Signal excellent · Encrypted` for minutes (RSSI polling still succeeding), its
+server list emptied, and the first send failed with
+`NoSuchElementException: Service 1706bbc0-... not found` -- visible only because of the
+`record` logging added for #22. **Fix:** cancel each client's connection before closing the
+server, so the client sees a real disconnect and its reconnect engages. Not yet done.
+
+### Observation -- the picker serves stale scan entries, and that defeats the auto-reconnect
+
+After a radio cycle the Pixel 2 advertised a new address every time. The central's reconnect
+retries the *remembered* address, so all five attempts failed while the peer was advertising
+healthily a few feet away; only a fresh scan recovered it. Worse, the picker listed the dead
+address `67:C4:F9:2D:CE:0C` at **-56 dBm** two minutes after it had stopped being used, so the
+entry looked live and a connect to it burned the full 30 s timeout. M1 already puts a stable
+name in the scan response, so the peer is identifiable without its address; neither the
+reconnect nor the in-chat Connect uses it. Same staleness as the rename observation above.
+
 ### M1 — the advertised name: PASSED, both directions
 
 - Pixel 7a as server, Pixel 2 scanning: the picker showed `SevenA` on a phone that had never

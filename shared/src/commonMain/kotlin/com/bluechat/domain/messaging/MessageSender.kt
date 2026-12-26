@@ -87,7 +87,11 @@ class MessageSender(
                 client.send(messageId, body, topicId)
                 chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Sent) }
                 queue.removeMessage(pending.id)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                // Say why, for the same reason `record` does: a bare catch here hid why a
+                // reply queued from a notification would not drain over a healthy, sealed
+                // link (2026-12-26). The chat only shows "Failed".
+                bleLog("Send", "queued message $chatMessageId failed: ${e::class.simpleName}: ${e.message}")
                 queue.incrementRetryCount(pending.id)
                 chatMessageId?.let { chatRepository.updateMessageStatus(it, DeliveryStatus.Failed) }
             }
