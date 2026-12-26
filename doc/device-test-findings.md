@@ -1318,3 +1318,89 @@ other (`[Packages]: [com.bluechat]`), created during the attempt. Unpairing on b
 at once. The app does not ask for a bond — the characteristic uses plain
 `PERMISSION_READ | PERMISSION_WRITE`, not the `_ENCRYPTED` variants. Note that while bonded
 the peer advertised its *public* address; unpaired it uses a random one.
+
+### E4 — a notification reply in the *server* role: PASSED (2026-12-26)
+
+The Pixel 2 was the server with the tablet connected, its app on the launcher and the chat
+with the tablet not on screen. The tablet sent `E4-PROBE-2-from-tablet`; the Pixel 2 raised a
+`MessagingStyle` notification (channel `bluechat_messages`, `category=msg`, `actions=1`,
+tag `-mTIIXTMrX8MoyYIiJZLY0wrogdSMYX_WwSdosh7qHg` — the tablet's peer id); the reply
+`REPLY-FROM-NOTIF-1` was typed into the notification's own field and sent.
+
+| | row | conversation | from us | status |
+|---|---|---|---|---|
+| Pixel 2 (server) | 36 | the tablet's peer id | yes | **`Read`** |
+| Tablet (client) | 5 | the server's peer id | no | received |
+
+`pending_messages` was empty, so nothing queued. `Read` means the tablet's read receipt came
+back, so the round trip works over a link the server had no screen open for. This is the first
+verification of a notification reply going out through `sendAsServer`: the earlier E4 run
+(above) exercised only the client role.
+
+Two details worth keeping:
+
+- **Tapping the notification body** opened the chat with `Tablet`, `Connected · Encrypted` —
+  the right conversation. Leaving that screen again released the visibility suppression, so
+  the next inbound message notified normally.
+- **The reply is stored under the direct conversation only**, with no `broadcast` mirror. That
+  is right: the mirror in `IncomingMessageCoordinator` is for *inbound* direct messages in the
+  server role, not for what we send.
+
+### There is no Group Chat notification, so a reply can never broadcast (2026-12-26)
+
+Looked for while trying to test "reply to the server's Group Chat notification": that path does
+not exist. `MessageNotifier.showMessage` has exactly one caller
+(`IncomingMessageCoordinator.notify`), and it is passed the **direct** conversation with the
+sender. The group thread is written to storage as a mirror but is never notified, so no
+notification ever carries `broadcast` as its conversation id — on either platform.
+
+The consequence is that `MessageSender.reply`'s `if (conversation.isGroup) return broadcast(...)`
+branch is **unreachable from a notification**. A reply always resolves `isGroup = false` and
+goes to the one sender through `sendAsServer`.
+
+This looks like the right behaviour rather than a defect — one notification per sender, and a
+reply goes back to that person — but the group branch in `reply` is then dead code on the
+notification path, and it is worth deciding deliberately rather than leaving it ambiguous. If
+a group notification is ever wanted, M4's real group ids are the moment for it.
+
+### Observation #2 — the rotated address, reproduced deterministically, and what it explains
+
+The earlier observation (the picker serving a stale entry) now has a mechanism, caught with
+three devices live.
+
+The Pixel 2 (server) rotated its random advertising address during the session. The **tablet**
+followed it and held a working link to `70:6F:BE:CB:9D:7B`. The **Pixel 7a** meanwhile still
+had a link open to an *older* address, `48:9B:F8:EC:7C:0C`, which its own stack had carried
+since `10:08:42` — an established connection keeps the address it was made with, so it
+survives rotation. Pressing **Connect** in the chat closed that live link and dialled
+`62:62:B3:72:6A:31`, the address the picker was still offering:
+
+```
+12:51:17.583 Bluechat/Central: connect 62:62:B3:72:6A:31 (closing the previous link to 48:9B:F8:EC:7C:0C first)
+12:51:21.728 [..:7C:0C] aclStateChangeCallback: State:Disconnected, LE, Random, reason:22
+12:51:47.673 connect attempt 1 to 62:62:B3:72:6A:31 failed: Disconnect detected
+12:52:18.756 connect attempt 2 to 62:62:B3:72:6A:31 failed: Disconnect detected
+12:52:50.825 connect attempt 3 to 62:62:B3:72:6A:31 failed: Disconnect detected
+```
+
+Three addresses are in play at once, and the one the UI offers is the dead one. Points worth
+keeping:
+
+- **The server saw none of the three attempts.** Its only `onServerConnectionState` in that
+  window, at `12:51:21.156`, coincides with the *old* link closing. The server was healthy
+  throughout — the tablet's messages went through it the whole time.
+- **The stale entry carried a plausible −61 dBm**, which is what makes it convincing: the RSSI
+  is from when the peer was last seen, not from now.
+- **This explains the tablet's unreproduced episode earlier the same day** — five reconnects
+  that the server never saw, while the server stayed advertised and the other client stayed
+  connected. Same cause: dialling an address the peer has rotated away from. It is not
+  mysterious and it is not specific to API 24.
+- Each attempt costs a 30 s timeout, so the user waits 90 s to be told "Disconnect detected".
+
+Connect also left the 7a **worse off than before it was pressed**: it had a working link, and
+pressing Connect destroyed it to chase a dead address.
+
+The fix is the one already named: reconnect by identity, not by remembered address. M1 puts a
+stable name in the scan response and M3 a stable id in the profile; the auto-reconnect and the
+in-chat Connect should match a *current* advertisement rather than replay a stored
+`lastTransportId`, and the picker should expire entries it has not seen recently.
