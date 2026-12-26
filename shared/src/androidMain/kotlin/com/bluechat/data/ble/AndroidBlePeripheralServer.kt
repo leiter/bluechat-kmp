@@ -180,7 +180,29 @@ class AndroidBlePeripheralServer(
         advertiser = null
         gattServer = null
         clientMtu.clear()
+        clientDevices.clear()
         notificationAcks.keys.toList().forEach(::failPendingAck)
+    }
+
+    /**
+     * Hangs up on every connected client (defect #23).
+     *
+     * `close()` releases *our* handle and says nothing to anyone: the client keeps a live ACL
+     * link to a service that no longer exists, goes on reporting "Connected · Signal
+     * excellent · Encrypted" for minutes, and only finds out when its first send fails with
+     * `NoSuchElementException: Service ... not found`. Cancelling each connection first is what
+     * makes the stack tell the other end.
+     *
+     * Only worth doing while the radio is still on -- with the adapter gone the stack has
+     * already dropped every connection and the binder behind these calls is dead, which is
+     * why [onAdapterOff] does not call this.
+     */
+    private fun dropClients() {
+        val server = gattServer ?: return
+        val devices = clientDevices.values.toList()
+        if (devices.isEmpty()) return
+        Log.i(TAG, "stopping: disconnecting ${devices.size} client(s)")
+        devices.forEach { device -> runCatching { server.cancelConnection(device) } }
     }
 
     private val _lastError = MutableStateFlow<String?>(null)
@@ -205,6 +227,13 @@ class AndroidBlePeripheralServer(
      * Written on binder threads, read on the core's dispatcher.
      */
     private val clientMtu = ConcurrentHashMap<String, Int>()
+
+    /**
+     * The `BluetoothDevice` behind each connected client, so [dropClients] can hang up on them.
+     * Kept here rather than read back from the core, whose client list lives behind its own
+     * confined dispatcher and cannot be sampled synchronously while we are tearing down.
+     */
+    private val clientDevices = ConcurrentHashMap<String, BluetoothDevice>()
 
     /**
      * Raises this client's assumed MTU to whatever an inbound write has just demonstrated.
@@ -275,15 +304,18 @@ class AndroidBlePeripheralServer(
             Log.i(TAG, "onConnectionStateChange device=${device.address} status=$status newState=$newState")
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 if (newState == BluetoothGatt.STATE_CONNECTED) {
+                    clientDevices[device.address] = device
                     core.clientConnected(device.address, device, device.name)
                 } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
                     clientMtu.remove(device.address)
+                    clientDevices.remove(device.address)
                     failPendingAck(device.address)
                     core.clientGone(device.address)
                 }
             } else {
                 Log.e(TAG, "Connection state change error: $status")
                 clientMtu.remove(device.address)
+                clientDevices.remove(device.address)
                 failPendingAck(device.address)
                 core.clientGone(device.address)
             }
@@ -519,6 +551,9 @@ class AndroidBlePeripheralServer(
 
     override fun stopAdvertising() {
         shouldAdvertise = false
+        // Before releasing the radio, not after: `cancelConnection` needs the server that
+        // `releaseRadio` is about to close (defect #23).
+        dropClients()
         releaseRadio()
         core.allClientsGone()
         _serverState.value = ServerState.Idle

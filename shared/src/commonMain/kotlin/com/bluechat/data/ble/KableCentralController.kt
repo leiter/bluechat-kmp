@@ -169,6 +169,7 @@ class KableCentralController internal constructor(
 
     private var scanJob: Job? = null
     private var stateObserverJob: Job? = null
+    private var serviceObserverJob: Job? = null
     private var reconnectJob: Job? = null
     private var rssiPollingJob: Job? = null
 
@@ -498,11 +499,38 @@ class KableCentralController internal constructor(
     }
 
     /**
+     * Drops a link whose peer has taken our service away (defect #23).
+     *
+     * A server that stops advertising closes its GATT server, but the *central* owns the ACL
+     * link, so the connection itself stays up: the client went on reporting "Connected ·
+     * Signal excellent · Encrypted" for minutes, and only found out when its first send failed
+     * with `NoSuchElementException: Service ... not found` (device session 2026-12-26). What
+     * the stack does deliver is a service change -- `onServiceChanged`, then a re-discovery --
+     * which kable publishes here. Acting on it is what turns a silent half-dead link into an
+     * ordinary drop, and so into a reconnect.
+     *
+     * Only a non-null list counts: `services` is null until discovery has run, and treating
+     * "not discovered yet" as "gone" would kill every link the moment it came up.
+     */
+    private fun watchServices(link: Link) {
+        serviceObserverJob?.cancel()
+        serviceObserverJob = link.peripheral.services.onEach { services ->
+            if (_connection.value !== link || !link.wasConnected) return@onEach
+            if (services == null || services.any { it.serviceUuid == BleGattProfile.SERVICE_UUID }) return@onEach
+            log("link to ${link.deviceId} no longer offers the chat service; dropping it")
+            // Through the peripheral, so this arrives as the drop it is and the state observer
+            // above does the rest -- including handing it to the auto-reconnect.
+            runCatching { link.peripheral.disconnect() }
+        }.launchIn(scope)
+    }
+
+    /**
      * Mirrors the current link's state, and turns an unexpected drop into a reconnect.
      * Events from any other link are stale and ignored: a disconnect the user asked for has
      * already detached its link, so its "Disconnected" never reaches this.
      */
     private fun observePeripheralState(link: Link) {
+        watchServices(link)
         stateObserverJob?.cancel()
         stateObserverJob = link.peripheral.state.onEach { state ->
             if (_connection.value !== link) return@onEach
@@ -733,6 +761,8 @@ class KableCentralController internal constructor(
         reconnectJob = null
         stateObserverJob?.cancel()
         stateObserverJob = null
+        serviceObserverJob?.cancel()
+        serviceObserverJob = null
         stopRssiPolling()
         _rssi.value = null
         _reconnectAttempt.value = 0
@@ -915,6 +945,7 @@ class KableCentralController internal constructor(
         stopRssiPolling()
         reconnectJob?.cancel()
         stateObserverJob?.cancel()
+        serviceObserverJob?.cancel()
         scope.cancel()
     }
 

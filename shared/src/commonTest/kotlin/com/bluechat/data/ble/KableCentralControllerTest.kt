@@ -10,6 +10,7 @@ import com.bluechat.domain.model.PeerMessage
 import com.bluechat.testing.InMemoryAppPreferences
 import com.juul.kable.Characteristic
 import com.juul.kable.Descriptor
+import com.juul.kable.DiscoveredCharacteristic
 import com.juul.kable.DiscoveredService
 import com.juul.kable.ExperimentalApi
 import com.juul.kable.Identifier
@@ -40,6 +41,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.uuid.Uuid
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -71,7 +73,9 @@ class KableCentralControllerTest {
         override val state: StateFlow<State> = _state
         override val identifier: Identifier get() = error("not used")
         override val name: String? = name0
-        override val services: StateFlow<List<DiscoveredService>?> = MutableStateFlow(null)
+        /** What the peer offers. A test takes our service away to stand in for a stopped server. */
+        val discovered = MutableStateFlow<List<DiscoveredService>?>(null)
+        override val services: StateFlow<List<DiscoveredService>?> = discovered
 
         /** When set, [disconnect] waits here, as kable waits for the stack. */
         var disconnectGate: CompletableDeferred<Unit>? = null
@@ -205,6 +209,11 @@ class KableCentralControllerTest {
         }
     }
 
+    /** The least a [DiscoveredService] can be: this test only ever looks at its uuid. */
+    private class FakeService(override val serviceUuid: Uuid) : DiscoveredService {
+        override val characteristics: List<DiscoveredCharacteristic> = emptyList()
+    }
+
     private val server = "AA:BB:CC:DD:EE:01"
     private val serverIdentity = KeyPairIdentity.generate()
     private val clientIdentity = KeyPairIdentity.generate()
@@ -302,12 +311,44 @@ class KableCentralControllerTest {
             )
             assertEquals(server, controller.connectedDeviceId.value, "still connected to the same peer")
             assertTrue(
-                events.none { it.startsWith("disconnect") },
+                events.none { "disconnect" in it || "close" in it },
                 "nothing was torn down: $events",
             )
         } finally {
             scope.cancel()
         }
+    }
+
+    /**
+     * Defect #23: a server that stops closes its GATT server, but the *central* owns the ACL
+     * link, so the connection stays up and the client went on reporting "Connected" for
+     * minutes -- finding out only when a send failed with "Service not found". The stack does
+     * say the services changed; acting on that makes it an ordinary drop.
+     */
+    @Test
+    fun `a peer that takes our service away is treated as disconnected - defect 23`() = runController { s ->
+        s.controller.connect(server)
+        advanceUntilIdle()
+        val peripheral = s.peripherals.single()
+        assertEquals(ConnectionState.Connected, s.controller.connectionState.value)
+
+        // Discovery completing changes nothing while our service is there.
+        peripheral.discovered.value = listOf(FakeService(BleGattProfile.SERVICE_UUID))
+        advanceUntilIdle()
+        assertEquals(ConnectionState.Connected, s.controller.connectionState.value)
+
+        // The server stops: the link survives, the service does not.
+        peripheral.discovered.value = listOf(FakeService(Uuid.parse("0000180a-0000-1000-8000-00805f9b34fb")))
+        advanceUntilIdle()
+
+        assertTrue(
+            s.events.any { "disconnect" in it },
+            "the link was dropped rather than left looking healthy: ${s.events}",
+        )
+        assertTrue(
+            s.peripherals.size > 1,
+            "and handed to the auto-reconnect, which tried a fresh peripheral: ${s.events}",
+        )
     }
 
     @Test

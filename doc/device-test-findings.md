@@ -1455,3 +1455,65 @@ touching anything — the safe failure, which is what the third part above is fo
 every peer seen from an API 24 device (M1 cannot put a name on the air there). And a namesake
 could be dialled instead; the handshake catches it, but the user would see a connection to
 the wrong person. Real certainty needs the peer id, and that only exists after a link is up.
+
+### Defect #23 — stopping the server left its clients believing they were connected: FIXED (2026-12-26)
+
+Two halves, because the first turned out not to be enough.
+
+**Server half.** `stopAdvertising` went straight to `releaseRadio`, which calls
+`gattServer.close()` — that releases *our* handle and says nothing to anyone. It now hangs up
+on each client first (`dropClients`, `cancelConnection` per `BluetoothDevice`, tracked in
+`clientDevices` the way MTUs already were), before the server it needs is closed. Deliberately
+**not** done from `onAdapterOff`: with the adapter gone the stack has already dropped every
+connection and the binder behind those calls is dead.
+
+**Client half — the one that actually tells the user.** Cancelling is not sufficient, and the
+device log says why: the **central owns the ACL link**, so after the server cancelled and
+closed, the 7a's link stayed up and it went on polling RSSI happily. What the stack *does*
+deliver is a service change, and the app ignored it. `KableCentralController.watchServices`
+now follows kable's `peripheral.services` and drops a link whose peer no longer offers our
+service, which turns a silent half-dead link into an ordinary drop — and so into a reconnect.
+Only a non-null service list counts: it is null until discovery has run, and treating "not
+discovered yet" as "gone" would kill every link as it came up.
+
+**On the devices.** Pixel 2 server, 7a client, Stop Server pressed at `13:30:30`:
+
+```
+13:30:30.844 (p2) cancelConnection() - device: 74:20:2B:0B:79:D8
+13:30:30.845 (p2) cancelConnection() - device: 77:0E:FE:39:B1:44
+13:30:30.846 (p2) close()
+13:30:31.473 (7a) onServiceChanged(..:B8:D7)
+13:30:31.946 (7a) link to 62:C4:B8:EE:B8:D7 no longer offers the chat service; dropping it
+13:30:31.976 (7a) link to 62:C4:B8:EE:B8:D7 dropped: null
+13:30:32.023 (7a) reconnect attempt 1
+```
+
+**1.1 s** from Stop to the client knowing, where it used to show "Connected · Signal excellent ·
+Encrypted" for minutes. It then reconnected five times, failed (the server really is gone) and
+settled on "Lost the connection and could not get it back." — truthful, and the state the
+screen should be in. `KableCentralControllerTest` pins it with a fake whose service list loses
+our uuid; the test fails without `watchServices`.
+
+**The client half needs API 31.** The same Stop left the API 24 tablet showing
+"Connected · Encrypted" indefinitely. Its stack *does* receive the indication and confirm it —
+
+```
+13:34:50.681 E/bt_btif: bta_gattc_process_srvc_chg_ind: service changed s_handle:0x0001 e_handle:0xffff
+13:34:50.682 I/bt_att : GATTC_SendHandleValueConfirm conn_id=9 handle=0x3
+```
+
+— but never surfaces it: `BluetoothGattCallback.onServiceChanged` was added in **API 31**
+(Android 12), so there is nothing for kable to publish below that. The Pixel 2 (API 30) is in
+the same position when it acts as a client. Below API 31 a client still only finds out when a
+send fails, so the server half is all the protection there is. A "goodbye" envelope before the
+server closes would cover every version, and is worth considering with M4.
+
+### Observation — an API 24 client cannot follow a rotated address either
+
+Confirmed while re-testing the above: the tablet's in-chat Connect reported "Device is no
+longer in range. Scan again." and could not follow the Pixel 2's rotation, because the identity
+the resolver matches on is M1's advertised name and that never arrives at API 24 (see the M1
+entry above). The picker still works — it dials an address it has just seen — so the tablet
+connects from **New chat** and not from the chat list. This is the limitation named in the
+reconnect-by-identity entry, now seen rather than predicted, and another argument for raising
+`minSdk`.
