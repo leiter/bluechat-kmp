@@ -1601,3 +1601,33 @@ So `cancelConnection` before `close()` runs perfectly well on API 24 — an old 
 its peers it is going away, it just cannot be told. That narrows the limitation usefully: the
 API 31 floor applies to the **client** role alone, and a pair is only blind when the *client*
 is the old one.
+
+### Defect #25 — a chat opened from the chat list had no name: FIXED (2026-12-26)
+
+Open the same conversation from the picker and the top bar said `Pixel2`; open it from the
+chat list and it said **`Chat`**, the placeholder for a screen that has no peer name.
+
+Cause: `ChatViewModel`'s title comes from `PeerDirectory.observeDisplayName(transportId)`,
+and the route argument is *whichever id was known when the chat was opened* — the peer id from
+the chat list, a transport address from the picker. The lookup behind it understood only the
+address (`WHERE lastTransportId = :id`), so a peer id matched nothing and the name came back
+null.
+
+`observeConversationKey` reads the same row and was only accidentally right: it falls back to
+the argument it was given, and for a chat opened from the chat list that argument already *is*
+the conversation key. So the messages appeared under the right conversation while the name
+did not appear at all, which is why this looked like a display quirk rather than a failed
+lookup.
+
+The query now matches either column, with the `contactId` match preferred so the answer stays
+deterministic. The two can never collide in practice — a peer id is a key or an old UUID, an
+address is a MAC.
+
+Verified on the 7a: the same chat, opened from the chat list, is now titled `Pixel2`.
+`PeerDirectoryImplTest` covers both directions; reverting the lookup to `lastTransportId`
+alone fails exactly the peer-id case. Note the Room `@Query` itself has no test harness in
+this project, so the SQL is covered by the device run rather than by the suite.
+
+**Still open, visible in the same screenshot:** the top bar reads `Not connected · Encrypted`.
+The badge describes the *contact* — that this peer's build seals — not the link, and there is
+no link at all here. It should not claim encryption while nothing is connected.

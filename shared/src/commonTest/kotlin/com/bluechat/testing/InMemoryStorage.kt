@@ -122,8 +122,11 @@ class InMemoryContactDao : ContactDao {
         }
     }
 
-    override fun observeByTransportId(transportId: String): Flow<ContactEntity?> =
-        rows.map { map -> map.values.firstOrNull { it.lastTransportId == transportId } }
+    override fun observeByIdOrTransportId(id: String): Flow<ContactEntity?> =
+        rows.map { map ->
+            map.values.firstOrNull { it.contactId == id }
+                ?: map.values.firstOrNull { it.lastTransportId == id }
+        }
 
     override suspend fun findById(contactId: String): ContactEntity? = rows.value[contactId]
 

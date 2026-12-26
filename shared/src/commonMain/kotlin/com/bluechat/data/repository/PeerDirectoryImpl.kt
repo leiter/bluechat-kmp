@@ -44,10 +44,10 @@ class PeerDirectoryImpl(
     }
 
     override fun observeConversationKey(transportId: String): Flow<String> =
-        dao.observeByTransportId(transportId).map { it?.contactId ?: transportId }
+        dao.observeByIdOrTransportId(transportId).map { it?.contactId ?: transportId }
 
     override fun observeDisplayName(transportId: String): Flow<String?> =
-        dao.observeByTransportId(transportId).map { it?.toDomain()?.displayName }
+        dao.observeByIdOrTransportId(transportId).map { it?.toDomain()?.displayName }
 
     override suspend fun nameOf(peerId: String): String? =
         dao.findById(peerId)?.toDomain()?.displayName

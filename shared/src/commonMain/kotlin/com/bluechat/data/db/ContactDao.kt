@@ -50,8 +50,20 @@ interface ContactDao {
     @Query("UPDATE contacts SET protocolVersion = :protocolVersion, capabilities = :capabilities WHERE contactId = :contactId")
     suspend fun setProtocol(contactId: String, protocolVersion: Int, capabilities: String)
 
-    @Query("SELECT * FROM contacts WHERE lastTransportId = :transportId LIMIT 1")
-    fun observeByTransportId(transportId: String): Flow<ContactEntity?>
+    /**
+     * The contact [id] names, whether [id] is a peer id or a transport address.
+     *
+     * A chat's route argument is whichever of the two was known when it was opened (see
+     * `Routes`), so a lookup that understood only the address left a chat opened from the chat
+     * list with no name at all -- the title fell back to "Chat" (device session 2026-12-26).
+     * The two never collide: a peer id is a key or an old UUID, an address is a MAC. The
+     * ordering only makes the answer deterministic if they ever did.
+     */
+    @Query(
+        "SELECT * FROM contacts WHERE contactId = :id OR lastTransportId = :id " +
+            "ORDER BY CASE WHEN contactId = :id THEN 0 ELSE 1 END LIMIT 1",
+    )
+    fun observeByIdOrTransportId(id: String): Flow<ContactEntity?>
 
     @Query("SELECT * FROM contacts WHERE contactId = :contactId LIMIT 1")
     suspend fun findById(contactId: String): ContactEntity?
