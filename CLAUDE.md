@@ -307,6 +307,16 @@ through `retractError` (compare-and-set, so it never clears someone else's).
   but nothing calls `sendResponse`, so the central's write goes unanswered. `dropped: null` in
   the log means we dropped the link ourselves. The deadline can also mark a message `Failed`
   that the peer did receive, so D2 tap-to-retry needs de-duplication on `messageUuid`.
+- **Closing the GATT server tells the clients nothing.** `close()` releases our handle, and the
+  *central* owns the ACL link, so a stopped server left its clients polling RSSI and showing
+  "Connected · Signal excellent · Encrypted" for minutes — until a send failed with
+  `Service ... not found` (defect #23). `stopAdvertising` now calls `cancelConnection` per
+  client *before* closing (never from `onAdapterOff`: the binder is dead by then), and
+  `KableCentralController.watchServices` drops a link whose peer stops offering our service,
+  which makes it an ordinary drop and hands it to the reconnect. The client half needs
+  **API 31** (`onServiceChanged`); below that the stack confirms the indication but never
+  surfaces it, so a send failure is still the only hint. Only a non-null `services` list counts
+  — it is null until discovery runs.
 - **Never dial a remembered BLE address.** A random address rotates on every radio cycle, and
   an *established* connection keeps the one it was made with, so several addresses for one peer
   are live at once and a stored `lastTransportId` can belong to nobody — 30 s per attempt,
