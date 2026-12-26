@@ -1660,3 +1660,25 @@ it did not before.
 
 Verified on the 7a: disconnected the bar reads `Pixel2 · Not connected` with no badge;
 connected it reads `Pixel2 · Connected · Encrypted`.
+
+### The namesake warning was cut off mid-sentence: FIXED (2026-12-26)
+
+On a 1080 px phone the contact row read `Last seen 19 min ago · You already have a contact
+na…`. The supporting line was capped at `maxLines = 1`, and the namesake warning is appended
+*after* the reachability, so the half that gets cut is the half worth reading — a status, then
+an unfinished warning about a new key under a known name. The full text did reach the
+accessibility tree throughout, so a screen reader heard all of it; only the screen was short.
+
+`maxLines = 2`. A row whose text fits on one line still takes one, so ordinary rows are
+unchanged — verified in the same screenshot, where the row above stays single-line.
+
+**A second, smaller thing came out of setting the test up.** Renaming a contact to exactly the
+name it already announces produced `Tablet · Calls itself “Tablet”`. The comment above that
+branch says the claimed name is shown "only when it differs", but the condition never compared
+the two, so a local rename that changed nothing still announced itself. Now it compares.
+
+Neither has a test: the detail line is built inline in the composable and this project has no
+Android UI tests, so both are covered by the device run alone. The reproduction is worth
+recording — a **local rename** (Contacts → ⋮ → Rename) makes two contacts namesakes with no
+radio involved, which is far easier than renaming a second phone and waiting for the profile
+to propagate.

@@ -82,8 +82,11 @@ fun ContactRow(
         // M3: first, because it is the one that matters for trust. A new key under a known name.
         olderNamesake != null -> "You already have a contact named “$olderNamesake”"
         // Showing the claimed name only when it differs makes a local rename visible, instead
-        // of quietly hiding what the peer calls itself.
-        contact.nickname != null && !contact.announcedName.isNullOrBlank() ->
+        // of quietly hiding what the peer calls itself. "Only when it differs" is the point:
+        // renaming a contact to exactly what it already announces used to produce
+        // `Tablet / Calls itself “Tablet”` (device session 2026-12-26).
+        contact.nickname != null && !contact.announcedName.isNullOrBlank() &&
+            contact.nickname != contact.announcedName ->
             "Calls itself “${contact.announcedName}”"
         // M3, D4: an older build cannot prove who it is. Said in words, never colour alone.
         !contact.isVerified -> "Unverified"
@@ -124,7 +127,12 @@ fun ContactRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    maxLines = 1,
+                    // Two, because [detail] comes after the reachability and is the half worth
+                    // reading: on a 1080 px phone one line cut "You already have a contact
+                    // named “Pixel2”" down to "You already have a contact na…", leaving a
+                    // status and an unfinished warning (device session 2026-12-26). A row
+                    // whose text fits on one line still takes one.
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
