@@ -1166,6 +1166,43 @@ two phones the only way to make a second is to give one of them a new identity -
 data and keep the display name -- which is the real scenario the design describes, but it wipes
 that phone's contacts and history, so it has to come after anything that needs the current pair.
 
+### M1's advertised name does not arrive at all on API 24 (the minSdk floor)
+
+A third device joined the session: a Huawei MediaPad BAH-L09, **Android 7.0, API 24** --
+exactly `minSdk`, never tested before. The app installs, starts, resolves its Koin graph and
+shows the **two-pane tablet layout** (until now only run on the iPad simulator). Scanning needs
+Location, which it says in its own words -- "Location is off. This Android version needs it to
+scan for Bluetooth devices." -- and that banner **retired itself** when Location came on.
+
+But its picker lists a Bluechat server as **"Unknown device"** with only an address. Scanning the
+same advertiser at the same moment:
+
+| scanner | API | shows |
+|---|---|---|
+| Pixel 7a | 37 | `Pixel2` |
+| Pixel 2 | 30 | named correctly (earlier in this session) |
+| MediaPad | 24 | **`Unknown device`** |
+
+all for `62:62:B3:72:6A:31 · -61 dBm`. The name resolution is
+`serviceData(SERVICE_UUID) ?: peripheralName ?: name`, and on API 24 all three are empty: the
+Android server sets no local name on purpose (defects #7, #9) and the OS has no cached name for
+an address never connected, so everything rests on the service data.
+
+**Likely cause (inference, not verified):** AOSP's `ScanRecord` parser only handles
+`DATA_TYPE_SERVICE_DATA_128_BIT` from Android 8 (API 26), so a 128-bit service data field is
+silently absent on 24/25. The observed boundary -- 24 fails, 30 and 37 work -- fits.
+
+**There is no workaround inside M1's design.** The name rides in `addServiceData` under our
+128-bit UUID, and Android's advertiser offers only `setIncludeDeviceName(true)`, which would
+publish the *adapter* name -- the one thing B4 and defects #7/#9 forbid touching. A 16-bit
+service data field would need an assigned number, which the `AdvertisedName` KDoc already
+rejects for the same reason it rejects manufacturer data.
+
+So it degrades gracefully rather than breaking: an API 24--25 scanner shows the address until it
+connects, and the real name arrives in the profile. Worth deciding whether `minSdk` should
+become 26, since M1's entire purpose -- knowing who is there *before* connecting -- cannot work
+below it.
+
 ### Defect #24 -- the chat screen's Connect crashed the app
 
 Found by accident: the 7a's crash buffer held a `FATAL EXCEPTION: main` at `10:00:08`, which is
