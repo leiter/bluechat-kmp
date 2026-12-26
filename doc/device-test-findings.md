@@ -1144,6 +1144,27 @@ The outbox is **persisted** (`pending_messages`), so a queued reply survives a p
    no peer name, does not auto-connect, and its **Connect button logs nothing at all**. The
    `Encrypted` badge also shows while `Not connected`.
 
+### M3 -- the key fingerprints: PASSED, checked against an independent computation
+
+`Contacts -> <peer> -> Compare keys` on both phones, with the expected values computed
+separately from the stored peer ids (`base64url -> 32 raw bytes -> SHA-256 -> first 10 bytes ->
+five groups of four hex`):
+
+| | Their key | Your key |
+|---|---|---|
+| Pixel 7a | `B5D7 0B73 30B1 F2B4 B65E` | `6AA3 713C AE36 61A6 C9B2` |
+| Pixel 2 | `6AA3 713C AE36 61A6 C9B2` | `B5D7 0B73 30B1 F2B4 B65E` |
+
+Both dialogs matched the computed fingerprints exactly and showed the same pair swapped, which
+also confirms the peer id is the raw 32-byte Ed25519 public key and that the derivation follows
+design §5.4.
+
+**Not yet run: the namesake hint.** "You already have a contact named ..." needs *two* contacts
+sharing a display name on one phone (`olderNamesakeOf`), and each phone has exactly one. With
+two phones the only way to make a second is to give one of them a new identity -- clear its app
+data and keep the display name -- which is the real scenario the design describes, but it wipes
+that phone's contacts and history, so it has to come after anything that needs the current pair.
+
 ### Defect #23 -- stopping the server leaves its clients believing they are connected
 
 `stopAdvertising()` calls `releaseRadio()`, which does `gattServer?.close()`. There is no
