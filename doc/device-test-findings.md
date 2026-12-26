@@ -1517,3 +1517,48 @@ entry above). The picker still works — it dials an address it has just seen �
 connects from **New chat** and not from the chat list. This is the limitation named in the
 reconnect-by-identity entry, now seen rather than predicted, and another argument for raising
 `minSdk`.
+
+### M3 — the namesake hint: PASSED (2026-12-26)
+
+Design §5.4: someone you know turning up with a new key is a new contact, which is right, but
+it must not pass for the one you know.
+
+Set up with the third device, so nothing had to be wiped: the tablet was renamed `Pixel2` in
+Settings, put into Server Mode, and the 7a connected to it from **New chat**. The 7a then held
+two contacts with that name and different keys:
+
+| contact | `firstSeenAt` | which device |
+|---|---|---|
+| `PU0ffeIURhNqg83PBRCk…` | 1798270637334 | the real Pixel 2 |
+| `-mTIIXTMrX8MoyYIiJZL…` | 1798288847987 | the tablet |
+
+Contacts showed exactly what `olderNamesakeOf` specifies — the hint on the **newer** one only:
+
+```
+● Pixel2
+  Connected · You already have a contact named “Pixel2”
+
+  Pixel2
+  Last seen 11 min ago
+```
+
+**Nit, not a defect:** on a 1080 px phone the row truncates to "You already have a contact
+na…", so the part that carries the warning is the part cut off and a sighted user sees a status
+followed by an unfinished phrase. The full string reaches the accessibility tree, so it is
+spoken in full. Worth letting the supporting line wrap to two.
+
+### M1's advertised name does not go *out* from API 24 either
+
+The earlier entry recorded that an API 24 device cannot read a peer's advertised name. Setting
+up the namesake test showed the other direction: with the tablet advertising as a server, the
+**Pixel 7a** — which reads the Pixel 2's name perfectly well — listed it as `Unknown device`
+at `6F:1F:BC:7D:C0:C8 · -46 dBm`. The 7a only learned `Pixel2` from the profile, on connect.
+
+So an API 24 device is nameless in the picker **in both directions**. Collected with the other
+two findings of the day, a device below API 26:
+
+- cannot show who a peer is before connecting, and cannot be shown,
+- cannot follow a peer's rotated address (the identity matched on is that name),
+- is not told when its peer's server stops (`onServiceChanged`, API 31).
+
+Each is survivable alone. Together they are the case for raising `minSdk`, which is still open.
