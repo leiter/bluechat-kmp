@@ -1140,9 +1140,10 @@ The outbox is **persisted** (`pending_messages`), so a queued reply survives a p
    defect #22, in a second place. Now logged. The throw did not come back once the key fix
    was in and the link was clean, so it was the chat screen's own reconnect churn
    (`09:55:01 closing the previous link ... first`), not a separate defect.
-3. **Still open:** after a reinstall the chat opened from the chat list is titled `Chat` with
-   no peer name, does not auto-connect, and its **Connect button logs nothing at all**. The
-   `Encrypted` badge also shows while `Not connected`.
+3. **Partly explained:** after a reinstall the chat opened from the chat list is titled `Chat`
+   with no peer name, does not auto-connect, and its **Connect button logged nothing at all** --
+   that last part was the app crashing (defect #24). The missing name and the `Encrypted` badge
+   showing while `Not connected` are still open.
 
 ### M3 -- the key fingerprints: PASSED, checked against an independent computation
 
@@ -1164,6 +1165,35 @@ sharing a display name on one phone (`olderNamesakeOf`), and each phone has exac
 two phones the only way to make a second is to give one of them a new identity -- clear its app
 data and keep the display name -- which is the real scenario the design describes, but it wipes
 that phone's contacts and history, so it has to come after anything that needs the current pair.
+
+### Defect #24 -- the chat screen's Connect crashed the app
+
+Found by accident: the 7a's crash buffer held a `FATAL EXCEPTION: main` at `10:00:08`, which is
+the moment the earlier note below calls "its Connect button logs nothing at all". Nothing was
+logged because **the process died**.
+
+```
+com.juul.kable.NotConnectedException: Disconnect detected
+    at com.juul.kable.Connection$special$$inlined$on$1.invokeSuspend(Connection.kt:298)
+    Suppressed: ... [StandaloneCoroutine{Cancelling}, Dispatchers.Main.immediate]
+```
+
+kable throws from its own handler, which runs in *our* coroutine's context -- a
+`viewModelScope.launch`, hence `Main.immediate`. `ChatViewModel.connect()` wrapped the attempt
+in `try { ... } finally { ... }` with **no `catch`**, so the exception left the `launch` and
+reached the default handler. `DeviceViewModel.connectToDevice` has always caught it and reported
+through `errorMessage`; the chat screen's path never did -- two call sites, one guarded.
+
+**Fix:** catch it, log it, and show it on the screen, with `CancellationException` rethrown
+first so a connect cancelled by the screen closing is still not reported as a failure (the
+pattern `MessageSender.record` already uses). The state combine now falls back to the
+ViewModel's own error (`error ?: ui.errorMessage`) so a local failure has somewhere to show,
+and `connect()` clears it when the next attempt starts, so the error says what retires it.
+`ChatViewModelTest` holds it: without the guard the case fails.
+
+Both the crash and the stale-address problem are the same situation -- an in-chat Connect
+against an address the peer no longer advertises -- so this is what that path did *in addition*
+to not reconnecting.
 
 ### Defect #23 -- stopping the server leaves its clients believing they are connected
 

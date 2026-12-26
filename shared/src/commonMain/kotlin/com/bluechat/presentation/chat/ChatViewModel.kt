@@ -19,6 +19,7 @@ import com.bluechat.domain.repository.ChatRepository
 import com.bluechat.domain.repository.MessageQueueRepository
 import com.bluechat.domain.repository.PeerDirectory
 import com.bluechat.util.SignalStrength
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -97,7 +98,9 @@ class ChatViewModel(
                 deviceName = peerName,
                 isConnected = connState == ConnectionState.Connected,
                 connectionState = connState,
-                errorMessage = error,
+                // A producer's error outranks ours; ours shows when there is none. `connect`
+                // sets one when the attempt threw, and clears it when the next one starts.
+                errorMessage = error ?: ui.errorMessage,
             )
         },
         conversationKey.flatMapLatest(messageQueueRepository::getPendingCount),
@@ -237,7 +240,7 @@ class ChatViewModel(
     fun connect() {
         if (connectJob?.isActive == true) return
         connectJob = viewModelScope.launch {
-            _uiState.update { it.copy(isConnecting = true) }
+            _uiState.update { it.copy(isConnecting = true, errorMessage = null) }
             bleController.clearError()
             bleController.enableAutoReconnect(true)
             bleController.setScanHold(SCAN_HOLDER, true)
@@ -252,6 +255,17 @@ class ChatViewModel(
                 // Connect anyway when it never showed: the controller has the last word on
                 // whether it can reach the address, and says so in its own words.
                 bleController.connect(address)
+            } catch (e: CancellationException) {
+                // The screen closing cancels this job, and a cancelled connect must leave
+                // nothing behind: never report that as a failure.
+                throw e
+            } catch (e: Exception) {
+                // kable throws from its own handler, in *our* coroutine's context: with only a
+                // `finally` here the exception left `viewModelScope.launch` and killed the
+                // process (`NotConnectedException: Disconnect detected`, device session
+                // 2026-12-26). The picker has always caught it; this path had not.
+                bleLog("Chat", "connect failed: ${e::class.simpleName}: ${e.message}")
+                _uiState.update { it.copy(errorMessage = e.message ?: "Could not connect.") }
             } finally {
                 // Our own hold only; the controller is a singleton others scan through too.
                 bleController.setScanHold(SCAN_HOLDER, false)

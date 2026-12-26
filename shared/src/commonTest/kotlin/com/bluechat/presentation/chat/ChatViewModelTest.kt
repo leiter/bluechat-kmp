@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.AfterTest
@@ -98,6 +99,28 @@ class ChatViewModelTest {
         lastSeenAt = 0L,
         protocol = PeerProtocol(PeerProtocol.VERSION, capabilities),
     )
+
+    @Test
+    fun `a connect that throws is reported, not fatal - device session 2026-12-26`() = runTest {
+        // kable throws from its own handler, in this coroutine's context. With only a `finally`
+        // the exception left `viewModelScope.launch` and killed the process on the phone.
+        fakeBleController.connectFailure = IllegalStateException("Disconnect detected")
+        val viewModel = createViewModel()
+        val shown = mutableListOf<String?>()
+        val job = launch { viewModel.state.collect { shown += it.errorMessage } }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.connect()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(testDeviceId), fakeBleController.connectCalls)
+        assertTrue(
+            "Disconnect detected" in shown,
+            "the failure should reach the screen, was $shown",
+        )
+        assertEquals(false, viewModel.state.value.isConnecting, "it should stop connecting")
+        job.cancel()
+    }
 
     @Test
     fun `a queued reply drains once the peer id is known - device session 2026-12-26`() = runTest {
@@ -444,6 +467,7 @@ class FakeBleController : BleController {
     override fun clearError() { _lastError.value = null }
     override suspend fun connect(deviceId: String) {
         connectCalls += deviceId
+        connectFailure?.let { throw it }
         // Recorded at the moment of connecting: the hold must still be ours then, not only
         // before and after.
         scanHoldsWhenConnecting += scanHolds.toSet()
@@ -461,6 +485,9 @@ class FakeBleController : BleController {
 
     val autoReconnectCalls = mutableListOf<Boolean>()
     val connectCalls = mutableListOf<String>()
+
+    /** What `connect` should throw, as kable's own handler does on a lost link. */
+    var connectFailure: Exception? = null
     val scanHoldsWhenConnecting = mutableListOf<Set<String>>()
 
     override fun enableAutoReconnect(enabled: Boolean) { autoReconnectCalls += enabled }
