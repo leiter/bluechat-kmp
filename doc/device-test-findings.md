@@ -1166,6 +1166,34 @@ two phones the only way to make a second is to give one of them a new identity -
 data and keep the display name -- which is the real scenario the design describes, but it wipes
 that phone's contacts and history, so it has to come after anything that needs the current pair.
 
+### Group chat with two clients: PASSED -- the first run with more than one
+
+With the Pixel 2 as server and both the Pixel 7a (API 37) and the MediaPad (API 24) connected,
+`Connected clients (2)` listing `SevenB` and `Tablet`:
+
+| message | 7a | tablet | server |
+|---|---|---|---|
+| 45 characters | received | received | `Read` |
+| 499 characters | `6edd78c020d5da60` | `6edd78c020d5da60` | `6edd78c020d5da60`, `Read` |
+
+Byte-identical on all three. This is the first time `sendToAll` has run against more than one
+client, and the first time the server's 512-byte frame cap (defect #22, server half) has been
+exercised against two clients on different stacks at once -- the multi-frame fan-out is what
+that defect broke.
+
+The tablet's name reached the server through the profile on connect, which is the graceful
+degradation the API 24 note below predicts: unnamed in the picker, correctly named once
+connected. Its MTU negotiated to 517 and its frame size to 512, the same as the phones.
+
+Both clients still file a group message under the *server's peer conversation* rather than a
+group one, as noted before: groups get real ids in M4.
+
+**Observation, not reproduced:** on its first connection the tablet dropped its own link after
+31 seconds (`dropped: null`) and then failed all five reconnects without the server seeing a
+single attempt, though the server stayed advertised and the 7a stayed connected to it
+throughout. A fresh process reconnected and stayed up. Worth watching for; one occurrence, cause
+unknown.
+
 ### M1's advertised name does not arrive at all on API 24 (the minSdk floor)
 
 A third device joined the session: a Huawei MediaPad BAH-L09, **Android 7.0, API 24** --
