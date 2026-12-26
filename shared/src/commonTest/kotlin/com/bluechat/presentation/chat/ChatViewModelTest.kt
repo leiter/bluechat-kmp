@@ -102,7 +102,7 @@ class ChatViewModelTest {
     )
 
     @Test
-    fun `a connect that throws is reported, not fatal - device session 2026-12-26`() = runTest {
+    fun `a connect that throws is reported rather than fatal - device session 2026-12-26`() = runTest {
         // kable throws from its own handler, in this coroutine's context. With only a `finally`
         // the exception left `viewModelScope.launch` and killed the process on the phone.
         fakeBleController.connectFailure = IllegalStateException("Disconnect detected")

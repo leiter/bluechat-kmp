@@ -16,6 +16,7 @@ them as existing.
 ./gradlew :shared:testDebugUnitTest                 # commonTest, run this after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
+./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
 ```
 
 - `../kable` must exist, **at upstream commit `dbb7599`** (`0.42.0` plus two commits). It is a
@@ -234,6 +235,13 @@ through `retractError` (compare-and-set, so it never clears someone else's).
   generated `ComposeApp.h` when Swift can't find a Kotlin symbol.
 - **Test names must be legal on Kotlin/Native:** no `,`, `(`, `)`, `.`, `:` and the like in a
   backtick name, or the iOS test build fails (it did, unnoticed, until M3). Use ` - `.
+- **On Linux `:shared:iosSimulatorArm64Test` is SKIPPED, and still prints BUILD SUCCESSFUL.**
+  It needs a Mac and a simulator; here it writes no `test-results` directory at all, so reading
+  that line as "the iOS tests pass" is reading nothing (2026-12-26). What *is* worth running on
+  this machine is `compileTestKotlinIosSimulatorArm64`, which the test task runs first: it
+  compiles `commonTest` for Native and so catches an illegal test name, which
+  `compileKotlinIosSimulatorArm64` never will, because that compiles only main sources. Run it
+  after adding a test, not just after touching `commonMain`.
 - **Never pass a Kotlin `String` to `NSLog` as a `%@` vararg.** It is not bridged and crashes
   with SIGSEGV. Format the string in Kotlin and escape `%` (`BleLog.ios.kt`).
 - **A test fake that encodes with a constant message id loses messages.** The `Reassembler`
