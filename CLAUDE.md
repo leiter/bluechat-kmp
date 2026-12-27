@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 445 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 462 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -151,7 +151,7 @@ real, interactions) are still proposals; do not describe them as existing.
   message may be filed is the coordinator's decision, not the gate's** -- the gate proved who
   *wrote* it, which for a relayed message is not the peer it came from, so membership is checked
   in `conversationFor`. Note the forward-only rule is written twice, in the DAO's SQL and in the
-  in-memory fake, and only the fake is covered by a test: this project has no DAO tests.
+  in-memory fake. Both are now covered: `ConversationDaoTest` runs the real SQL.
   **Every transport signs where it builds the envelope** -- not in `LinkGate.seal`, which runs
   again on each hop. A relay unit test that builds its own signed envelope proves nothing about
   whether the app signs: `GroupRelayE2eTest` (three phones) is what catches that, and is the
@@ -232,6 +232,16 @@ real, interactions) are still proposals; do not describe them as existing.
   happened and skipped it. Asking again for a group already known would put both requests in
   flight before either answer is filed, which no watermark can stop, and every message arrives
   twice -- as it did.
+- **DAO tests run the real SQL, under Robolectric, in `androidUnitTest`.**
+  `ConversationDaoTest` is the only place a query is executed rather than imitated by an
+  in-memory fake, and `observeSummaries` is why it exists: it unions two sources, left-joins
+  three tables and aggregates, so a mistake shows as a wrong *number* on a row that is still
+  there -- a doubled unread count, not a missing conversation. Room's Android builder needs a
+  Context, hence Robolectric and this source set; the queries live in commonMain and are the
+  same ones iOS runs. Add a case here when changing that SQL, and **check it fails** with the
+  change reverted: a query test written after the query passes whatever the query does. Note a
+  scalar subquery returns its first row with or without `LIMIT 1`; what multiplies rows is
+  joining `conversation_members` in the FROM clause, which doubles every aggregate.
 - **An inbound message a conversation already has is dropped, not stored again.**
   `ChatMessageDao.insertIfNew` is what intake writes through, and the coordinator returns
   without notifying when it reports the message was already there. A message can arrive twice

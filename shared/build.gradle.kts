@@ -82,6 +82,14 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.turbine)
         }
+
+        // Room's Android builder needs a Context, so the DAO tests -- the only tests that run
+        // the real SQL rather than an in-memory fake of it -- live in androidUnitTest and run
+        // under Robolectric. The queries themselves are in commonMain and identical on iOS.
+        androidUnitTest.dependencies {
+            implementation(libs.robolectric)
+            implementation(libs.androidx.test.core)
+        }
     }
 }
 
@@ -96,6 +104,12 @@ android {
     // For BuildConfig.DEBUG, behind isDebugBuild (util/BuildInfo.kt).
     buildFeatures {
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
     }
 
     compileOptions {

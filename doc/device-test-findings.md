@@ -2265,8 +2265,6 @@ Carried here so it is in one place rather than spread across commit messages.
 | What | Where | Why it is left |
 |---|---|---|
 | Nothing re-sends a group read count | `IncomingMessageCoordinator.countGroupRead` | An author away when its message is read keeps the last tally it heard. The alternative is the author asking on connect, a round trip for a number that is decoration. |
-| The summary query has no test | `ConversationDao.observeSummaries` | Rewritten for M4 §4.5 with no DAO tests in the project at all. Room validates it at build time and it was checked on a device; that is the whole of its coverage. |
-| The forward-only watermark is written twice | `ConversationDao` SQL and the in-memory fake | Only the fake is covered by a test, for the same reason. |
 | A group's membership never shrinks | `rememberGroup` | Nobody is removed on the strength of a message; leaving a group is M6. |
 | iOS has run none of M4 | — | No Mac here. Compiled only, as for every milestone since M1. |
 
@@ -2298,3 +2296,36 @@ three-phone test replays the identical envelope, and fails without the check.
 messages reading Sent with an empty member database was not a regression, it was the member
 not being connected. The `Connected clients (1)` on the host was the tablet. Check *which*
 client before concluding anything from a count.
+
+## The summary query, tested against a real database (2026-12-27)
+
+The second gap from the table. `observeSummaries` had Room's build-time validation and one
+look at a device behind it, which catches a query that will not compile and a conversation
+that is missing -- not a wrong *number* on a row that is there.
+
+This is the project's first DAO test, so it needed infrastructure: Room's Android builder
+needs a Context, so `ConversationDaoTest` lives in `androidUnitTest` and runs under
+Robolectric against a real in-memory database. The queries themselves are in commonMain and
+are the ones iOS runs. 17 cases: what the list is made of (an empty group and topic appear, a
+direct chat with no messages does not, one does once it has a message), the numbers on a row
+(unread counts only inbound and unread, the preview is the newest message and says whose it
+is, two messages in one millisecond break by insertion order), which contact is joined (a
+topic takes its other member, a group takes its host, a group we host has no contact and is
+still listed), ordering (pinned first, then recency, an empty group by when it was made),
+archived rows returned and flagged, and the catch-up watermark.
+
+Every one was negative-checked by breaking the query:
+
+| Mutation | Caught by |
+|---|---|
+| Drop the UNION of made conversations | 5 tests |
+| Drop `v.createdAt` from the ordering COALESCE | 2 tests |
+| Join `conversation_members` in FROM instead of the subquery | the multi-member test — unread **2 → 4** |
+| Let the watermark move backwards | the forward-only test |
+
+One mutation taught me something: removing `LIMIT 1` from the member subquery changes
+**nothing**, because a scalar subquery returns its first row regardless. The row-multiplying
+danger is joining that table in the FROM clause, and that is what the test now pins.
+
+The watermark was a separate line in the table; it is three lines of test once the
+infrastructure exists, so it went in with this.
