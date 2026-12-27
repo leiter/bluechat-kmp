@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 477 tests (commonTest + androidUnitTest), after any logic change
+./gradlew :shared:testDebugUnitTest                 # 485 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -216,6 +216,15 @@ real, interactions) are still proposals; do not describe them as existing.
   host's own group message counts as **sent once it is held**: a member that is away is what the
   backlog is for, not a failure. Only the pre-M4 `broadcast` thread still has its own screen --
   it has no membership and no host to resolve.
+- **A topic is started from the chat list, and its name is required** (M4 §4.3,
+  `presentation/topic/`). `createTopic` had no caller in the UI at all until then: the
+  machinery was built and tested and no person could reach it. A group's name is optional
+  because a group is obviously a group; an unnamed *topic* is a second row with the same
+  person's name on it and nothing to tell the two apart, so `canCreate` requires one. Only
+  contacts announcing `conversations` are offered (D9) -- `createTopic` refuses the rest
+  anyway, and leaving them out is what stops the offer being made. **Known gap:** the name
+  does not travel, so the other side sees a second row labelled with your name and nothing
+  else. §4.3's `ConversationUpdate` is what fixes that, and is not built.
 - **A group reaches nobody until its host says so** (M4 §4.5). Making a group writes a row on
   the **host only**, so `Envelope.GroupInvite` tells each member it is in one -- on **every**
   connection, not once at creation, since a group is made from contacts who are mostly not

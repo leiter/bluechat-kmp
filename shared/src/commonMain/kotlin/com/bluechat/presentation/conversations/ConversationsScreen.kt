@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CellTower
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.People
@@ -65,6 +66,7 @@ fun ConversationsScreen(
     onServerMode: () -> Unit,
     onSettingsClicked: () -> Unit,
     onNewGroup: () -> Unit = {},
+    onNewTopic: () -> Unit = {},
     onDismissError: () -> Unit = {},
     selectedConversationId: String? = null,
     modifier: Modifier = Modifier,
@@ -81,6 +83,7 @@ fun ConversationsScreen(
                 onServerMode = onServerMode,
                 onSettings = onSettingsClicked,
                 onNewGroup = onNewGroup,
+                onNewTopic = onNewTopic,
             )
         },
         floatingActionButton = {
@@ -163,6 +166,7 @@ private fun ConversationsTopBar(
     onServerMode: () -> Unit,
     onSettings: () -> Unit,
     onNewGroup: () -> Unit,
+    onNewTopic: () -> Unit,
 ) {
     TopAppBar(
         title = { Text(if (showArchived) "Archived" else "Chats") },
@@ -173,6 +177,7 @@ private fun ConversationsTopBar(
             if (!showArchived && archivedCount > 0) {
                 TextButton(onClick = onToggleShowArchived) { Text("Archived ($archivedCount)") }
             }
+            TopBarIcon(Icons.Outlined.ChatBubbleOutline, "New topic", onNewTopic)
             TopBarIcon(Icons.Outlined.Groups, "New group", onNewGroup)
             TopBarIcon(Icons.Outlined.People, "Contacts", onContacts)
             TopBarIcon(Icons.Outlined.CellTower, "Server Mode", onServerMode)

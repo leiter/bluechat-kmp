@@ -2365,3 +2365,53 @@ the device: `You, 4 min ago: read-while-im-gone. Read by 1 of 2.`
 
 **Worth keeping in mind:** a screenshot is not the whole UI. The count was right in the
 database, right on screen, and wrong in the one place nobody was looking at.
+
+## Device session 2026-12-27 (ninth) — starting a topic from the app
+
+M4 §4.3's other half. `createTopic` had been built, tested and unreachable: no caller anywhere
+in the presentation layer, so a topic could be made by a test and never by a person. The same
+shape as #34, where a group reached nobody.
+
+A topic's name is **required**, where a group's is optional: a group without one is still
+obviously a group and the list calls it "Group Chat", but an unnamed topic is a second row
+with the same person's name on it and nothing to tell them apart.
+
+| Check | Result |
+|---|---|
+| "New topic" sits on the chat list beside "New group" | PASS |
+| Only contacts announcing `conversations` are offered | PASS — both were eligible |
+| No Start button with a person but no name | PASS |
+| No Start button with a name but no person | PASS |
+| Starting one writes a Topic with that one member | PASS — `d9f623c9`, member Pixel2 |
+| It opens its own chat screen, titled | PASS |
+| A message sent in it arrives **as a topic** on the other side | PASS — filed under `d9f623c9`, kind Topic, apart from the direct chat |
+
+### #42 — the Start button sat under the keyboard
+
+**Where:** `NewTopicScreen` and `NewGroupScreen`. Found by the button doing nothing: the taps
+were landing on the keyboard, which quietly typed `.` into the name — the field read
+`Holiday-planning..` before I noticed why.
+
+**Root cause:** the button that finishes the job is a floating one at the bottom, and these
+screens had no `imePadding`. The chat screen has had it since the iOS keyboard work; the two
+pickers never did, and they are the two screens with a text field *and* a FAB.
+
+**Fix:** `Modifier.imePadding()` on both Scaffolds. Verified on the device: the FAB moves from
+y≈2200 to y≈1400 with the keyboard up, and creating now works without dismissing it first.
+
+**Worth keeping in mind:** uiautomator reports a view's position in the app window, so the FAB
+looked perfectly tappable in the dump while the IME sat on top of it. A control's bounds do not
+tell you whether anything can reach it.
+
+### #43 — a topic's name is known only to whoever started it
+
+**Where:** the wire. Not fixed.
+
+`Envelope.Text` carries the conversation id and nothing else, so `conversationFor` creates the
+topic row on the receiving side with a null title. On the Pixel 2 the new topic therefore
+appears as a second row labelled **"SevenB"** — identical to the direct chat, which is exactly
+the confusion the required name was meant to prevent, moved to the other end.
+
+§4.3's `ConversationUpdate` is the designed answer: announce a conversation's title and
+membership rather than letting a message imply its existence. It is the next piece of M4, and
+the same envelope is what group member management needs.

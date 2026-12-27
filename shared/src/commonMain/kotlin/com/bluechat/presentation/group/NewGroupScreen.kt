@@ -3,6 +3,7 @@ package com.bluechat.presentation.group
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -48,6 +49,10 @@ fun NewGroupScreen(
     onBack: () -> Unit,
 ) {
     Scaffold(
+        // The FAB that finishes the job is at the bottom, and the keyboard sat on top of it:
+        // a tap there went to the IME, so the screen looked broken unless you knew to put the
+        // keyboard away first (found on a device).
+        modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
                 title = { Text("New group") },

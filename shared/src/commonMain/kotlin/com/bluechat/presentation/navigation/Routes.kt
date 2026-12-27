@@ -28,6 +28,7 @@ object Routes {
     const val SERVER = "server"
     const val BROADCAST = "server/broadcast"
     const val NEW_GROUP = "conversations/new-group"
+    const val NEW_TOPIC = "conversations/new-topic"
     const val CONTACTS = "contacts"
     const val SETTINGS = "settings"
     const val BACKUP = "settings/backup"

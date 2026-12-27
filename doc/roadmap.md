@@ -4,10 +4,11 @@
 (`dev` was merged into `main` on 2026-11-18; documentation re-checked against the code on
 2026-12-18)
 
-**Not merged:** `m3-identity-keys` carries M2, M3, F1, E4, the Bluetooth error pass and the iOS
-work, and is 10 commits ahead of `dev`, which has one doc commit it lacks (`48f199d`,
-2026-12-18 — written against `dev` alone, so it reads as though M2 were still next). Nothing on
-this branch has run on a phone.
+**Branches:** `dev` and `m3-identity-keys` are the same commit and both are pushed; they have
+been kept in step since M4 began. Between them they carry M2, M3, F1, E4, the Bluetooth error
+pass, the iOS work, M5 and M4 §4.3–§4.6. Much of M4 **has** now run on phones — see
+`device-test-findings.md`, sessions five to nine — though F2 (iOS on a device) has not, and
+cannot here.
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
 B2, C1, C2, C3, C5, E4, B5, the code side of F2 (2026-12-02), the code side of M1 and
@@ -502,7 +503,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
   crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
   by the first run of the unit tests on the iOS simulator; the app may have hit it too.
 - **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-26).**
-  `shared/src/commonTest` has **477 tests in 44 files**, all passing, run with
+  `shared/src/commonTest` has **485 tests in 44 files**, all passing, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server

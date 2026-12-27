@@ -32,7 +32,9 @@ import com.bluechat.presentation.chat.ChatScreen
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.contacts.ContactsScreen
 import com.bluechat.presentation.group.NewGroupScreen
+import com.bluechat.presentation.topic.NewTopicScreen
 import com.bluechat.presentation.group.NewGroupViewModel
+import com.bluechat.presentation.topic.NewTopicViewModel
 import com.bluechat.presentation.contacts.ContactsViewModel
 import com.bluechat.presentation.conversations.ConversationsScreen
 import com.bluechat.presentation.conversations.ConversationsUiState
@@ -182,6 +184,7 @@ private fun ConversationsPane(
         onConversationClicked = onOpen,
         onNewChat = { onShow(Routes.DEVICES) },
         onNewGroup = { onShow(Routes.NEW_GROUP) },
+        onNewTopic = { onShow(Routes.NEW_TOPIC) },
         onTogglePinned = viewModel::togglePinned,
         onToggleMuted = viewModel::toggleMuted,
         onSetArchived = viewModel::setArchived,
@@ -276,6 +279,35 @@ private fun AppNavHost(
                 state = state,
                 onTitleChanged = viewModel::onTitleChanged,
                 onToggle = viewModel::onToggle,
+                onCreate = viewModel::create,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(Routes.NEW_TOPIC) {
+            val viewModel = koinViewModel<NewTopicViewModel>()
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            // A topic opens on its person's link, told which topic it is -- the same screen
+            // the direct chat uses. popUpTo keeps the picker out of the back stack, so Back
+            // returns to the list and not to a form whose topic already exists.
+            LaunchedEffect(state.created) {
+                state.created?.let { made ->
+                    navController.navigate(
+                        Routes.chat(
+                            deviceId = made.peerAddress ?: made.conversationId,
+                            topic = made.conversationId,
+                        )
+                    ) {
+                        popUpTo(Routes.CONVERSATIONS)
+                    }
+                }
+            }
+
+            NewTopicScreen(
+                state = state,
+                onTitleChanged = viewModel::onTitleChanged,
+                onSelect = viewModel::onSelect,
                 onCreate = viewModel::create,
                 onBack = { navController.popBackStack() },
             )
