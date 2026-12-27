@@ -1841,3 +1841,27 @@ server came back. The Pixel 2 never received any of them.
 Test traffic on all three, and on the Pixel 2 a phantom conversation titled
 `68:70:35:F0:48:93` — the junk conversation from defect #27, kept as evidence. It can be
 deleted from the chat list whenever it is in the way.
+
+### Three-way verification of the #27 fix (2026-12-27)
+
+Two peers is the smallest case that can show identity addressing working; it cannot show it
+*discriminating*. So the fix was re-tested with all three devices: the Pixel 2 as server, the
+7a and the tablet both connected as clients.
+
+| Check | Result |
+|---|---|
+| The server lists both, each at its own address | **PASS** — `SevenB 72:DF:0B:B2:CA:E4`, `Tablet 5B:35:BF:AB:BD:3D` |
+| A message sent from SevenB's chat | **PASS** — `Read`; the 7a has it, the tablet has 0 |
+| A message sent from the Tablet's chat | **PASS** — `Read`; the tablet has it, the 7a has 0 |
+| **One client rotates while the other stays, chat open** | **PASS** — the 7a went `72:DF:…CA:E4` → `49:40:DF:0B:5C:D9`; the tablet did not move; the open chat stayed `SevenB · Connected · Encrypted` where before the fix it became `Chat · Not connected` |
+| **A send to the rotated peer, with another client connected** | **PASS** — the message the old build would have mis-sent or failed came back `Read`, reached the **7a** (1) and **not** the tablet (0), filed under `GuXdlxECHp7W…` |
+| The other peer is unaffected by the rotation | **PASS** — a send to the Tablet afterwards: tablet 1, 7a 0 |
+| Group broadcast | **PASS** — one `sendToAll` reached **both** clients |
+| Replies from both clients at once | **PASS** — filed under their own peer ids, each mirrored to `broadcast` as designed |
+| New phantom conversations | **none** — the only MAC-named row is the single pre-fix one from the reproduction |
+
+The eviction of a stale duplicate link did not fire here, and that is expected: Android reports
+a disconnect promptly, so the old entry is gone before the new one arrives. It is the slow-
+callback case — iOS, which learns only when notifications stop — that needs it, and that is
+covered by `a peer that comes back at a new address leaves no old link behind - defect 27` and
+`sendTo follows a peer to its new address - defect 27`, both of which fail without it.
