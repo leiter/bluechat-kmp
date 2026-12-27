@@ -9,6 +9,7 @@ import com.bluechat.domain.backup.BackupService
 import com.bluechat.domain.backup.BundleKind
 import com.bluechat.domain.backup.ImportRefusal
 import com.bluechat.domain.backup.ImportResult
+import com.bluechat.domain.repository.AppRestarter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -27,6 +28,7 @@ class BackupViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
     private val backups = FakeBackupService()
+    private val restarter = FakeRestarter()
 
     @BeforeTest
     fun setup() = Dispatchers.setMain(dispatcher)
@@ -34,7 +36,7 @@ class BackupViewModelTest {
     @AfterTest
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = BackupViewModel(backups, worker = dispatcher)
+    private fun viewModel() = BackupViewModel(backups, restarter, worker = dispatcher)
 
     @Test
     fun `a passphrase shorter than the minimum cannot export`() = runTest(dispatcher) {
@@ -188,6 +190,77 @@ class BackupViewModelTest {
         assertFalse(vm.state.value.busy)
     }
 
+    @Test
+    fun `removing the identity is not offered until an export has been written`() = runTest(dispatcher) {
+        val vm = viewModel()
+
+        // Offering it sooner is a way to destroy a key of which no copy exists.
+        assertFalse(vm.state.value.exported)
+        vm.removeIdentity()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse(backups.removed, "nothing was removed")
+    }
+
+    @Test
+    fun `removing the identity wipes it and asks the app to start over`() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.setPassphrase(PASSPHRASE)
+        vm.setConfirmation(PASSPHRASE)
+        vm.export { _, _ -> }
+        dispatcher.scheduler.advanceUntilIdle()
+        vm.exportFinished(saved = true)
+
+        vm.askToRemoveIdentity()
+        assertTrue(vm.state.value.confirmingRemoval, "the person is asked first")
+        vm.removeIdentity()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(backups.removed)
+        assertFalse(vm.state.value.confirmingRemoval)
+        // The running process still signs with the key it started with, so the screen must
+        // not let anything else happen.
+        assertEquals(Finished.Removed, vm.state.value.finished)
+    }
+
+    @Test
+    fun `backing out of the confirmation removes nothing`() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.setPassphrase(PASSPHRASE)
+        vm.setConfirmation(PASSPHRASE)
+        vm.export { _, _ -> }
+        dispatcher.scheduler.advanceUntilIdle()
+        vm.exportFinished(saved = true)
+
+        vm.askToRemoveIdentity()
+        vm.cancelRemoval()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse(backups.removed)
+        assertFalse(vm.state.value.confirmingRemoval)
+        assertNull(vm.state.value.finished)
+    }
+
+    @Test
+    fun `an import also demands a restart - the loaded key is still the old one`() = runTest(dispatcher) {
+        backups.importResult = ImportResult.Restored(BundleKind.Full, contacts = 1, messages = 2)
+        val vm = viewModel()
+        vm.fileChosen(someExport(BundleKind.Full))
+        vm.setImportPassphrase(PASSPHRASE)
+
+        vm.import()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(Finished.Imported, vm.state.value.finished)
+    }
+
+    @Test
+    fun `a phone that cannot restart itself says so instead of offering a button`() = runTest(dispatcher) {
+        val vm = BackupViewModel(backups, FakeRestarter(canRestart = false), worker = dispatcher)
+
+        assertFalse(vm.state.value.canRestart)
+    }
+
     private fun someExport(kind: BundleKind): ByteArray = BackupFile.write(
         BackupBody(identity = BackupIdentity(privateKey = "a2V5")),
         kind,
@@ -220,6 +293,19 @@ class BackupViewModelTest {
         override suspend fun import(bytes: ByteArray, passphrase: String): ImportResult {
             importedWith = passphrase
             return importResult
+        }
+
+        override suspend fun removeIdentity() {
+            removed = true
+        }
+
+        var removed = false
+    }
+
+    private class FakeRestarter(override val canRestart: Boolean = true) : AppRestarter {
+        var restarted = false
+        override fun restart() {
+            restarted = true
         }
     }
 

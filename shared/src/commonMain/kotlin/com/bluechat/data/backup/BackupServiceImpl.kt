@@ -77,6 +77,18 @@ class BackupServiceImpl(
     override suspend fun canImport(): Boolean =
         contacts.getAll().isEmpty() && messages.getAll().isEmpty()
 
+    override suspend fun removeIdentity() {
+        // The key first: if anything below fails, this phone has at least stopped being that
+        // person, which is the whole point. The leftovers only cost an install's worth of rows.
+        keyStore.clear()
+        messages.deleteAll()
+        contacts.deleteAll()
+        conversations.deleteAllMembers()
+        conversations.deleteAllConversations()
+        conversations.deleteAllPending()
+        preferences.setDisplayName("")
+    }
+
     override suspend fun import(bytes: ByteArray, passphrase: String): ImportResult {
         // Checked before the passphrase is even used: refusing after a slow derivation would
         // make the app look as though the passphrase were wrong.

@@ -37,4 +37,17 @@ interface BackupService {
     suspend fun canImport(): Boolean
 
     suspend fun import(bytes: ByteArray, passphrase: String): ImportResult
+
+    /**
+     * "Remove this identity from this phone" (design §6.3).
+     *
+     * After an export the old phone still holds the key, and nothing can stop that. Two live
+     * phones with one identity work badly -- both answer, and each sees half the messages --
+     * so the app offers to make this one stop being that person. The key goes, and so does
+     * every contact, conversation and message: an identity without its history is a stranger
+     * holding someone's letters, and leaving the history would also block a later import.
+     *
+     * Irreversible except from an export file. Only call it once one has been written.
+     */
+    suspend fun removeIdentity()
 }

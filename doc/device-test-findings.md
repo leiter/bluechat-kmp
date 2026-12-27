@@ -1924,3 +1924,61 @@ The tablet exported Identity **and** history (2 contacts, 19 messages, own peer 
 
 iOS file I/O (share sheet and `UIDocumentPickerViewController`) compiles but has never run —
 no Mac. "Remove this identity from this phone" (design §6.3) is not built.
+
+## Device session 2026-12-27 (third) — design §6.3, "Remove this identity from this phone"
+
+Huawei MediaPad (API 24). The tablet was removed and restored again, so it ends this session
+exactly as it began it.
+
+### #29 — an imported identity did nothing until the app was restarted
+
+**Where:** `KeyPairIdentity`, and anything holding `LocalIdentity`.
+
+**Symptom:** none visible, which is why it shipped in `f759d51`. The import said "Imported" and
+the database was right, but the running process kept signing with the key it started with.
+
+**Root cause:** `KeyPairIdentity` holds the private key in a constructor field, and Koin binds
+`LocalIdentity` as a `single`. Replacing the stored key changes nothing already built. Anyone who
+imported and then started chatting would have announced the *minted* peer id while their
+database described the imported one — messages filed under one identity, the peer seeing
+another, and the two halves splitting apart at the next launch. The earlier device run missed it
+because the tablet was force-stopped before its fingerprint was read, so the restart that made
+it work was mistaken for part of the import.
+
+**Fix:** `AppRestarter` (`domain/repository/`, bound per platform). An import and a removal both
+end in `BackupUiState.finished`, which replaces the whole form with a panel that offers only a
+restart. Android relaunches through the launcher intent and ends the process; iOS has no
+supported way to relaunch itself, so `canRestart` is false and the panel asks the person to close
+and reopen the app.
+
+**Re-verified:** below — the restart button changed the process id, and only then did the
+fingerprint change.
+
+### §6.3 — verified
+
+| Check | Result |
+|---|---|
+| Removal is not offered before an export | PASS — absent from the screen |
+| Removal is offered after one | PASS — "This phone still holds the key" and the button appear |
+| Confirmation names what goes, and that the export is the only way back | PASS |
+| "Keep it" | PASS — 2 contacts and 20 messages still there |
+| "Remove" | PASS — key, contacts, messages and conversations all 0 |
+| The form is replaced, so nothing else can be done | PASS — no Export or Choose a file control remains |
+| **"Restart Bluechat" really restarts** | PASS — pid 4761 → 6050 |
+| A new identity after the restart | PASS — `CD57 03A6 3E5D 7BA3 09C7`, where it had been `400C 101D 31A5 106D 19AD` |
+| Display name cleared | PASS |
+
+### The restore, which re-tested import on the same build
+
+| Check | Result |
+|---|---|
+| SAF did not overwrite the earlier export | PASS — saved as `bluechat-export-2026-12-27 (1).bluechat` |
+| Header read before the passphrase | PASS — "An identity and a history, exported 15:05." |
+| Import | PASS — "Imported: 2 contacts and 20 messages." |
+| Import now demands a restart (#29) | PASS |
+| Identity after the restart | PASS — back to `400C 101D 31A5 106D 19AD`, 2 contacts, 20 messages |
+
+### Not covered
+
+iOS: the file exchange and `IosAppRestarter` compile and have never run. `AndroidIdentityKeyStore.clear()`
+also deletes the Keystore wrapping key; that path ran here, but only on API 24.

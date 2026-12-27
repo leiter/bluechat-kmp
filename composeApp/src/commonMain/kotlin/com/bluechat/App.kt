@@ -353,6 +353,10 @@ private fun AppNavHost(
                 onImport = backupViewModel::import,
                 onCancelImport = backupViewModel::cancelImport,
                 onDismissMessage = backupViewModel::dismissMessage,
+                onAskToRemoveIdentity = backupViewModel::askToRemoveIdentity,
+                onConfirmRemoval = backupViewModel::removeIdentity,
+                onCancelRemoval = backupViewModel::cancelRemoval,
+                onRestart = backupViewModel::restart,
                 onBack = { navController.popBackStack() },
             )
         }

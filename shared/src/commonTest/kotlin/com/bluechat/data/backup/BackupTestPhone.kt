@@ -52,6 +52,10 @@ class InMemoryIdentityKeyStore(private var key: ByteArray?) : IdentityKeyStore {
     override fun save(privateKey: ByteArray) {
         key = privateKey
     }
+
+    override fun clear() {
+        key = null
+    }
 }
 
 class InMemoryPreferences(name: String = "Alice") : AppPreferences {
@@ -72,6 +76,10 @@ class InMemoryPreferences(name: String = "Alice") : AppPreferences {
 class RecordingConversationDao : ConversationDao {
     val conversations = mutableListOf<ConversationEntity>()
     val members = mutableListOf<ConversationMemberEntity>()
+
+    override suspend fun deleteAllConversations() = conversations.clear()
+    override suspend fun deleteAllMembers() = members.clear()
+    override suspend fun deleteAllPending() = Unit
 
     override suspend fun allConversations(): List<ConversationEntity> = conversations.toList()
     override suspend fun allMembers(): List<ConversationMemberEntity> = members.toList()

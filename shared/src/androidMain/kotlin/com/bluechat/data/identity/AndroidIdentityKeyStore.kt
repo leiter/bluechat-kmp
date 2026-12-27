@@ -41,6 +41,15 @@ class AndroidIdentityKeyStore(context: Context) : IdentityKeyStore {
         }
     }
 
+    /**
+     * The blob goes, and so does the Keystore key that wrapped it: leaving the wrapping key
+     * behind would serve no purpose, and a fresh identity generates a new one anyway.
+     */
+    override fun clear() {
+        check(prefs.edit().remove(KEY_BLOB).commit()) { "Could not remove the identity key" }
+        runCatching { KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(ALIAS) }
+    }
+
     private fun wrappingKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }

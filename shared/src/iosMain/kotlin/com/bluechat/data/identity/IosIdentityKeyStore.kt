@@ -16,4 +16,6 @@ class IosIdentityKeyStore : IdentityKeyStore {
     override fun load(): ByteArray? = item.load()
 
     override fun save(privateKey: ByteArray) = item.save(privateKey)
+
+    override fun clear() = item.delete()
 }

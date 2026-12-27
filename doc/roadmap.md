@@ -502,7 +502,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
   crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
   by the first run of the unit tests on the iOS simulator; the app may have hit it too.
 - **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-26).**
-  `shared/src/commonTest` has **361 tests in 38 files**, all passing, run with
+  `shared/src/commonTest` has **368 tests in 38 files**, all passing, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -867,7 +867,7 @@ Verified on the devices: the chat that read `Chat · Not connected` now reads
 and filed under the peer instead of `Failed` under a dead address. The group thread is
 unaffected — it is keyed on `broadcast`, and `sendToAll` needs no identity.
 
-### M5 — export and import — DONE 2026-12-27, verified on hardware
+### M5 — export and import — DONE 2026-12-27, verified on hardware (§6.3 included)
 
 Both bundle kinds, as decided: **Identity** (key pair and display name) and **Full** (that plus
 contacts, conversations, members and messages).

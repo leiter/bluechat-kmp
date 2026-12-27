@@ -38,11 +38,14 @@ import kotlin.uuid.Uuid
  */
 
 class InMemoryChatMessageDao : ChatMessageDao {
+
     private val rows = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
     private var nextId = 1L
 
     /** Every row, in insertion order. For assertions. */
     val all: List<ChatMessageEntity> get() = rows.value
+
+    override suspend fun deleteAll() { rows.value = emptyList() }
 
     override fun getMessagesForConversation(conversationId: String): Flow<List<ChatMessageEntity>> =
         rows.map { list -> list.filter { it.conversationId == conversationId }.sortedBy { it.timestamp } }
@@ -87,11 +90,14 @@ class InMemoryChatMessageDao : ChatMessageDao {
 }
 
 class InMemoryContactDao : ContactDao {
+
     private val rows = MutableStateFlow<Map<String, ContactEntity>>(emptyMap())
 
     val all: Collection<ContactEntity> get() = rows.value.values
 
     override suspend fun getAll(): List<ContactEntity> = rows.value.values.sortedBy { it.contactId }
+
+    override suspend fun deleteAll() { rows.value = emptyMap() }
 
     override suspend fun upsertAll(contacts: List<ContactEntity>) {
         rows.update { map -> map + contacts.associateBy { it.contactId } }

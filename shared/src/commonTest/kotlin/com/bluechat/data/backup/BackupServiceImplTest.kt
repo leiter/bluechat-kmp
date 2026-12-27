@@ -77,6 +77,33 @@ class BackupServiceImplTest {
     }
 
     @Test
+    fun `removing the identity leaves nothing of the person behind - design 6_3`() = runTest {
+        val phone = phone(withHistory = true)
+        assertTrue(phone.contacts.getAll().isNotEmpty())
+
+        phone.service.removeIdentity()
+
+        assertNull(phone.store.load(), "the key is gone")
+        assertTrue(phone.contacts.getAll().isEmpty(), "and the contacts")
+        assertTrue(phone.messagesDao.getAll().isEmpty(), "and the messages")
+        assertTrue(phone.conversations.allConversations().isEmpty())
+        assertTrue(phone.conversations.allMembers().isEmpty())
+    }
+
+    @Test
+    fun `a phone whose identity was removed can be imported into again`() = runTest {
+        // The whole point of wiping the history too: an install left with rows could never
+        // take a bundle back, because canImport measures emptiness by history.
+        val bytes = phone(withHistory = true).service.export(BundleKind.Full, PASSPHRASE)
+        val phone = phone(withHistory = true)
+
+        phone.service.removeIdentity()
+
+        assertTrue(phone.service.canImport())
+        assertTrue(phone.service.import(bytes, PASSPHRASE) is ImportResult.Restored)
+    }
+
+    @Test
     fun `a wrong passphrase leaves the phone untouched`() = runTest {
         val bytes = phone(withHistory = true).service.export(BundleKind.Full, PASSPHRASE)
         val new = phone(withHistory = false, identity = null)

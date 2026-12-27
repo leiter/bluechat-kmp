@@ -176,4 +176,14 @@ interface ConversationDao {
 
     @Query("SELECT * FROM conversation_members ORDER BY conversationId, contactId")
     suspend fun allMembers(): List<ConversationMemberEntity>
+
+    // Only "Remove this identity from this phone" (design §6.3) empties these.
+    @Query("DELETE FROM conversations")
+    suspend fun deleteAllConversations()
+
+    @Query("DELETE FROM conversation_members")
+    suspend fun deleteAllMembers()
+
+    @Query("DELETE FROM pending_messages")
+    suspend fun deleteAllPending()
 }

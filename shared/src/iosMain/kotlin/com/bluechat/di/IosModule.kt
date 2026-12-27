@@ -13,6 +13,8 @@ import com.bluechat.domain.notification.MessageNotifier
 import com.bluechat.domain.notification.NotificationReplies
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.BlePeripheralServer
+import com.bluechat.data.system.IosAppRestarter
+import com.bluechat.domain.repository.AppRestarter
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.bind
 import org.koin.dsl.module
@@ -20,6 +22,7 @@ import org.koin.dsl.module
 val iosModule = module {
     single { getDatabaseBuilder() }
     singleOf(::IosAppPreferences) bind AppPreferences::class
+    singleOf(::IosAppRestarter) bind AppRestarter::class
     singleOf(::IosIdentityKeyStore) bind IdentityKeyStore::class
     singleOf(::IosBluetoothRadio) bind BluetoothRadio::class
     singleOf(::IosBlePeripheralServer) bind BlePeripheralServer::class

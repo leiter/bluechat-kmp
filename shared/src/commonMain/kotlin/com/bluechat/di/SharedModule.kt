@@ -63,7 +63,7 @@ val sharedModule = module {
     single<BackupService> { BackupServiceImpl(get(), get(), get(), get(), get()) }
     // Spelled out, like the coordinator above: viewModelOf would also try to resolve the
     // dispatcher, which has a default and no binding.
-    viewModel { BackupViewModel(get()) }
+    viewModel { BackupViewModel(get(), get()) }
     // Spelled out: singleOf would also try to inject the test-only `scope` parameter.
     single {
         IncomingMessageCoordinator(

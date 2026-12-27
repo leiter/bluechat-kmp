@@ -150,6 +150,10 @@ class FakeChatMessageDao : ChatMessageDao {
         messages.forEach { insert(it) }
     }
 
+    override suspend fun deleteAll() {
+        _messages.value = emptyList()
+    }
+
     private val _messages = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
     val insertedEntities = mutableListOf<ChatMessageEntity>()
     val statusUpdates = mutableListOf<Pair<Long, String>>()

@@ -13,7 +13,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -58,6 +60,10 @@ fun BackupScreen(
     onImport: () -> Unit,
     onCancelImport: () -> Unit,
     onDismissMessage: () -> Unit,
+    onAskToRemoveIdentity: () -> Unit,
+    onConfirmRemoval: () -> Unit,
+    onCancelRemoval: () -> Unit,
+    onRestart: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -75,6 +81,13 @@ fun BackupScreen(
         ) {
             Column(Modifier.widthIn(max = 600.dp)) {
                 state.error?.let { StatusBanner(message = it, tone = BannerTone.Error, onDismiss = onDismissMessage) }
+
+                val finished = state.finished
+                if (finished != null) {
+                    FinishedPanel(finished, state.notice, state.canRestart, onRestart)
+                    return@Column
+                }
+
                 state.notice?.let { StatusBanner(message = it, tone = BannerTone.Info, onDismiss = onDismissMessage) }
 
                 SectionHeader("Export")
@@ -113,6 +126,8 @@ fun BackupScreen(
                     Text("Export…")
                 }
 
+                if (state.exported) RemovalOffer(onAskToRemoveIdentity)
+
                 SectionHeader("Import")
                 if (!state.canImport) {
                     Text(
@@ -145,6 +160,9 @@ fun BackupScreen(
                 }
                 Spacer(Modifier.height(24.dp))
             }
+        }
+        if (state.confirmingRemoval) {
+            RemovalConfirmation(onConfirm = onConfirmRemoval, onCancel = onCancelRemoval)
         }
     }
 }
@@ -257,4 +275,84 @@ private fun BundleKind.label(): String = when (this) {
 private fun BundleKind.explanation(): String = when (this) {
     BundleKind.Identity -> "You stay yourself to everyone. Messages and contacts stay on this phone."
     BundleKind.Full -> "Contacts, conversations and messages come too."
+}
+
+
+/**
+ * Design §6.3: after an export the old phone still holds the key, and nothing can stop that.
+ * Shown only once an export has been written, so the offer never destroys the only copy.
+ */
+@Composable
+private fun RemovalOffer(onAskToRemoveIdentity: () -> Unit) {
+    SectionHeader("This phone still holds the key")
+    Text(
+        "Exporting copied your identity; it did not move it. Two phones answering as the " +
+            "same person work badly -- both reply, and each sees half the conversation.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    )
+    OutlinedButton(
+        onClick = onAskToRemoveIdentity,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        modifier = Modifier.padding(16.dp),
+    ) {
+        Text("Remove this identity from this phone")
+    }
+}
+
+@Composable
+private fun RemovalConfirmation(onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Remove this identity?") },
+        text = {
+            Text(
+                "This phone stops being that person. Its key, contacts, conversations and " +
+                    "messages are all deleted. The only way back is the file you just " +
+                    "exported -- if you cannot open that, this cannot be undone.",
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text("Remove")
+            }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Keep it") } },
+    )
+}
+
+/**
+ * The identity on disk is no longer the one this process is running on, so nothing else on
+ * this screen may be used until the app starts over.
+ */
+@Composable
+private fun FinishedPanel(finished: Finished, notice: String?, canRestart: Boolean, onRestart: () -> Unit) {
+    SectionHeader(
+        when (finished) {
+            Finished.Imported -> "Imported"
+            Finished.Removed -> "Removed"
+        },
+    )
+    notice?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
+    }
+    Text(
+        if (canRestart) {
+            "Bluechat has to start again to pick up the change: until it does, it is still " +
+                "running as the identity it started with."
+        } else {
+            "Close Bluechat completely and open it again. Until you do, it is still running " +
+                "as the identity it started with."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+    )
+    if (canRestart) {
+        Button(onClick = onRestart, modifier = Modifier.padding(16.dp)) { Text("Restart Bluechat") }
+    }
 }

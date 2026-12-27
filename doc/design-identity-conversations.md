@@ -362,6 +362,13 @@ B → A   Profile(displayName, sig = signB("bluechat-v2" ‖ nonceA ‖ pubKeyA 
   identity work badly: both answer, and each sees half the messages. That is acceptable
   as a user error, not as a feature.
 
+**As built (2026-12-27).** The offer appears only once an export has been written in this
+session, so it can never destroy the only copy of a key. It asks for confirmation, then clears
+the key store and every contact, conversation and message: an identity without its history is a
+stranger holding someone's letters, and rows left behind would block a later import, which
+measures emptiness by history. Because the identity is read once at startup, the removal — like
+an import — ends in a screen state that offers nothing but a restart (`AppRestarter`).
+
 ---
 
 ## 7. The interaction framework (votes, estimation, games)

@@ -37,4 +37,8 @@ interface ChatMessageDao {
 
     @Insert
     suspend fun insertAll(messages: List<ChatMessageEntity>)
+
+    /** Only "Remove this identity from this phone" (design §6.3) empties the table. */
+    @Query("DELETE FROM chat_messages")
+    suspend fun deleteAll()
 }

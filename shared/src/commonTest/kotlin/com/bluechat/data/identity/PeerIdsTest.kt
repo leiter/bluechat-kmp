@@ -41,6 +41,7 @@ class PeerIdsTest {
             var key: ByteArray? = null
             override fun load() = key
             override fun save(privateKey: ByteArray) { key = privateKey }
+            override fun clear() { key = null }
         }
         val first = KeyPairIdentity.loadOrCreate(store)
         val again = KeyPairIdentity.loadOrCreate(store)
@@ -53,6 +54,7 @@ class PeerIdsTest {
             var saved: ByteArray? = null
             override fun load(): ByteArray? = throw IllegalStateException("wrapping key gone")
             override fun save(privateKey: ByteArray) { saved = privateKey }
+            override fun clear() { saved = null }
         }
         val identity = KeyPairIdentity.loadOrCreate(store)
         assertTrue(PeerIds.isKey(identity.peerId))

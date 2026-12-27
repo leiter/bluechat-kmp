@@ -12,4 +12,12 @@ interface IdentityKeyStore {
     fun load(): ByteArray?
 
     fun save(privateKey: ByteArray)
+
+    /**
+     * Forgets the key, so the next [load] behaves like a first launch (design §6.3).
+     *
+     * Only "Remove this identity from this phone" calls this. The key is not recoverable
+     * afterwards except from an export file.
+     */
+    fun clear()
 }

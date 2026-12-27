@@ -102,4 +102,8 @@ interface ContactDao {
      */
     @Upsert
     suspend fun upsertAll(contacts: List<ContactEntity>)
+
+    /** Only "Remove this identity from this phone" (design §6.3) empties the table. */
+    @Query("DELETE FROM contacts")
+    suspend fun deleteAll()
 }

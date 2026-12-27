@@ -8,6 +8,7 @@ import com.bluechat.domain.backup.BackupService
 import com.bluechat.domain.backup.BundleKind
 import com.bluechat.domain.backup.ImportRefusal
 import com.bluechat.domain.backup.ImportResult
+import com.bluechat.domain.repository.AppRestarter
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.withContext
  */
 class BackupViewModel(
     private val backups: BackupService,
+    private val restarter: AppRestarter,
     /** PBKDF2 at 210 000 iterations blocks for seconds; it must not do that on the main thread. */
     private val worker: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
@@ -33,6 +35,7 @@ class BackupViewModel(
     val state = _state.asStateFlow()
 
     init {
+        _state.update { it.copy(canRestart = restarter.canRestart) }
         viewModelScope.launch { _state.update { it.copy(canImport = backups.canImport()) } }
     }
 
@@ -70,6 +73,7 @@ class BackupViewModel(
         if (!saved) it else it.copy(
             passphrase = "",
             confirmation = "",
+            exported = true,
             notice = "Exported. Keep the passphrase somewhere safe -- without it the file " +
                 "cannot be opened, and nobody can reset it.",
         )
@@ -107,6 +111,9 @@ class BackupViewModel(
                         chosen = null,
                         importPassphrase = "",
                         canImport = false,
+                        // Not merely a notice: this process is still signing with the key it
+                        // started with, so nothing else may happen until it starts over.
+                        finished = Finished.Imported,
                         notice = describe(result),
                     )
 
@@ -125,6 +132,37 @@ class BackupViewModel(
             }
         }
     }
+
+    fun askToRemoveIdentity() = _state.update { it.copy(confirmingRemoval = true) }
+
+    fun cancelRemoval() = _state.update { it.copy(confirmingRemoval = false) }
+
+    /** Design §6.3. Offered only after an export, so there is a copy of the key somewhere. */
+    fun removeIdentity() {
+        if (!_state.value.exported || _state.value.busy) return
+        _state.update { it.copy(busy = true, confirmingRemoval = false, notice = null, error = null) }
+        viewModelScope.launch {
+            val result = runCatching { withContext(worker) { backups.removeIdentity() } }
+            _state.update { state ->
+                result.fold(
+                    onSuccess = {
+                        state.copy(
+                            busy = false,
+                            finished = Finished.Removed,
+                            notice = "Removed. This phone is no longer that person, and its " +
+                                "contacts and messages are gone with the key.",
+                        )
+                    },
+                    onFailure = { cause ->
+                        state.copy(busy = false, error = cause.message ?: "The removal failed.")
+                    },
+                )
+            }
+        }
+    }
+
+    /** Only meaningful while [BackupUiState.canRestart]; on iOS the screen asks instead. */
+    fun restart() = restarter.restart()
 
     private fun describe(result: ImportResult.Restored): String = when (result.kind) {
         BundleKind.Identity -> "Imported. This phone now uses that identity; its history stayed behind."

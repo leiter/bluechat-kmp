@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 361 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 368 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -143,6 +143,14 @@ real, interactions) are still proposals; do not describe them as existing.
   during startup, so requiring none made import unreachable on every real phone. A key on an
   install with no contacts and no messages has never been announced to anyone. The crypto is PBKDF2-HMAC-SHA512 and ChaCha20-Poly1305, not the design's original
   Argon2id/XChaCha20, which CryptoKit cannot provide (decision M5-1).
+- **The identity is read once, at startup, so changing it needs a restart.** `KeyPairIdentity`
+  holds the private key in a field and Koin hands out one instance for the life of the process.
+  An import or a "Remove this identity from this phone" (§6.3) therefore changes nothing that is
+  already running: the handshake would keep announcing the old peer id while the database
+  described the new one. Both end in a terminal screen state (`BackupUiState.finished`) that
+  offers `AppRestarter` instead of letting anything else happen. Android relaunches and ends the
+  process; iOS has no supported way to do that, so it asks the person. Anything else that
+  replaces the stored key must do the same.
 - **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,
   decoding, profile announcements and sending for both servers and the simulated one. The
   platform servers only translate Bluetooth callbacks into core calls and send one frame
