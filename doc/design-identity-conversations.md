@@ -327,17 +327,24 @@ B → A   Profile(displayName, sig = signB("bluechat-v2" ‖ nonceA ‖ pubKeyA 
 | **Identity** | Key pair, display name | New phone; you are still you to everyone; your history stays behind |
 | **Full** | Identity + contacts (with nicknames, favourites, blocks) + conversations + members + messages | New phone with your history |
 
-- **Decide:** offer both, or only Full. Recommendation: both; Identity-only is small enough
-  to move as a QR code later.
+- **Decided (2026-12-27): both.** Identity-only is what you want when a phone dies, and it is
+  small enough to move as a QR code later; Full is what you want when you replace a working
+  phone. `BundleKind` names the two, and the file's header says which it is, so the UI can tell
+  the person what they are about to import before asking for a passphrase.
 
 ### 6.2 Format
 
 - A file `bluechat-export-<date>.bluechat`, readable on both platforms and independent of the
   Room schema: a small header (`format: 1`, the creation time, the KDF parameters) and an
   encrypted body holding JSON.
-  - **Key derivation:** Argon2id from a passphrase the person chooses. A minimum length is
-    enforced, because the file holds the private key.
-  - **Body:** XChaCha20-Poly1305 over the JSON.
+  - **Key derivation:** ~~Argon2id~~ **PBKDF2-HMAC-SHA512, 210 000 iterations** (decision M5-1,
+    2026-12-27). A minimum length of 12 characters is enforced, because the file holds the
+    private key. The algorithm and the iteration count are written into the header, so raising
+    either does not break an existing file.
+  - **Body:** ~~XChaCha20-Poly1305~~ **ChaCha20-Poly1305** over the JSON, with the plaintext
+    header as associated data — so the salt and the iteration count cannot be altered without
+    the body failing to open. A 96-bit nonce is safe here: a freshly salted key encrypts
+    exactly one body.
 - The JSON has its own version and its own shape, with conversations, members and messages
   as plain records. A schema version bump therefore never breaks an old export, and an
   export from Android imports on iOS.
@@ -449,4 +456,5 @@ D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07, D9 on 2026-12-26 (m
 | D6 | Crypto library | **Decided: `cryptography-kotlin` 0.6.0** (BouncyCastle provider on Android, CryptoKit on iOS). It needed Kotlin 2.3, so M3 moved the project to Kotlin 2.3.21. See §5.5 |
 | D7 | Hidden votes: held by the host, or commit-reveal? | Decide when designing estimation (M6) |
 | D8 | F1: verified M3 builds (no `sealed`): allowed unsealed until F0, or refused? | Allowed until F0, labelled "Verified, not encrypted", as D4. Implemented that way; open to confirm. See `design-f1-encryption.md` |
+| M5-1 | Argon2id and XChaCha20-Poly1305 are not available on both platforms. Take a new dependency, or use what is there? | **Decided: use what is there** — PBKDF2-HMAC-SHA512 at 210 000 iterations and ChaCha20-Poly1305. `cryptography-kotlin` 0.6.0 offers PBKDF2, HKDF and ChaCha20-Poly1305; CryptoKit has no Argon2id, so no JVM-side provider could have fixed iOS. PBKDF2 resists custom hardware less well than Argon2id, and that is the real cost; a hand-rolled or thinly-maintained Argon2id guarding a private key was judged the worse trade. The KDF is named in the header, so a later format can move to Argon2id without orphaning old files |
 | D9 | A topic with a peer whose build predates M2: send it anyway, send it as prefixed plain text, or do not offer it? | **Decided: do not offer it.** M2 shipped topics on the wire without announcing or checking a capability, which §3's rule forbids. `conversations` is now in `PeerProtocol.CAPABILITIES`, `ConversationDirectory.createTopic` returns `null` for a peer that lacks it, and `MessageSender` refuses a topic send outright (the peer may have *downgraded* since the topic was made). A prefixed plain-text fallback was rejected: the peer's reply would come back with no id and land in the direct chat, so the thread would only half exist. M4's UI must hide the affordance for such a contact |

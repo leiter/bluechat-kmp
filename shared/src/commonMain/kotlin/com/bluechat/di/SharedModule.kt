@@ -33,7 +33,9 @@ import com.bluechat.presentation.server.BroadcastChatViewModel
 import com.bluechat.presentation.server.ServerChatViewModel
 import com.bluechat.presentation.server.ServerViewModel
 import com.bluechat.presentation.settings.SettingsViewModel
+import com.bluechat.data.backup.BackupServiceImpl
 import com.bluechat.data.identity.KeyPairIdentity
+import com.bluechat.domain.backup.BackupService
 import com.bluechat.domain.identity.LocalIdentity
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
@@ -56,6 +58,8 @@ val sharedModule = module {
     single { KableCentralController(get(), get(), get()) } bind BleController::class
     // M3: this install's key pair, from the platform's IdentityKeyStore, created on first use.
     single<LocalIdentity> { KeyPairIdentity.loadOrCreate(get()) }
+    // M5: moving that key, and optionally the history, to another phone.
+    single<BackupService> { BackupServiceImpl(get(), get(), get(), get(), get()) }
     // Spelled out: singleOf would also try to inject the test-only `scope` parameter.
     single {
         IncomingMessageCoordinator(

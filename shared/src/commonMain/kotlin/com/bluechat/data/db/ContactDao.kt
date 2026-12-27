@@ -1,6 +1,7 @@
 package com.bluechat.data.db
 
 import androidx.room.Dao
+import androidx.room.Upsert
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
@@ -89,4 +90,16 @@ interface ContactDao {
 
     @Query("DELETE FROM contacts WHERE contactId = :contactId")
     suspend fun delete(contactId: String)
+
+    /** Every contact, for an export (M5). Ordered so two exports of one database match. */
+    @Query("SELECT * FROM contacts ORDER BY contactId")
+    suspend fun getAll(): List<ContactEntity>
+
+    /**
+     * Restores contacts as they were exported, nicknames, favourites and blocks included.
+     * [touch] cannot do this: it exists to record a sighting and deliberately leaves the
+     * fields the user owns alone.
+     */
+    @Upsert
+    suspend fun upsertAll(contacts: List<ContactEntity>)
 }

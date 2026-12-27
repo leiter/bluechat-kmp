@@ -13,7 +13,7 @@ them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 331 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 350 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -135,6 +135,12 @@ them as existing.
   claiming that peer, because a rotation leaves the old entry behind until the platform reports
   it gone -- late on iOS -- and a send could otherwise go to the corpse. Do not add a server
   send that takes an address.
+- **An export file is not the database** (M5, `data/backup/`). `BackupBody` is mapped to and
+  from the Room entities by hand, on purpose: the database is wiped and recreated on every
+  schema bump, and these files exist to survive exactly that. Do not serialise entities into a
+  backup, and move `BackupBody.version` only when that shape changes, never when the schema
+  does. The crypto is PBKDF2-HMAC-SHA512 and ChaCha20-Poly1305, not the design's original
+  Argon2id/XChaCha20, which CryptoKit cannot provide (decision M5-1).
 - **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,
   decoding, profile announcements and sending for both servers and the simulated one. The
   platform servers only translate Bluetooth callbacks into core calls and send one frame

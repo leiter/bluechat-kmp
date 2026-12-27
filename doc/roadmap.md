@@ -502,7 +502,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
   crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
   by the first run of the unit tests on the iOS simulator; the app may have hit it too.
 - **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-26).**
-  `shared/src/commonTest` has **331 tests in 35 files**, all passing, run with
+  `shared/src/commonTest` has **350 tests in 37 files**, all passing, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -866,3 +866,28 @@ Verified on the devices: the chat that read `Chat · Not connected` now reads
 `SevenB · Connected · Encrypted` across a genuine rotation, and a message sent there is `Read`
 and filed under the peer instead of `Failed` under a dead address. The group thread is
 unaffected — it is keyed on `broadcast`, and `sendToAll` needs no identity.
+
+### M5 — export and import — core done 2026-12-27, no UI yet
+
+Both bundle kinds, as decided: **Identity** (key pair and display name) and **Full** (that plus
+contacts, conversations, members and messages).
+
+The file is `bluechat-export-<date>.bluechat`: the magic `BLUECHAT`, a length-prefixed
+plaintext header, then the sealed body. The header is plaintext because a reader needs the salt
+and the iteration count before it can derive a key, and wants to show what the file holds before
+asking for a passphrase — but it is the body's associated data, so winding the iteration count
+down breaks the file rather than weakening it.
+
+Crypto is PBKDF2-HMAC-SHA512 at 210 000 iterations and ChaCha20-Poly1305, not the design's
+Argon2id and XChaCha20-Poly1305: neither exists on both platforms, and CryptoKit has no Argon2id
+at all. See decision M5-1 — the cost is real and is written down there.
+
+`BackupBody` is mapped to and from the Room entities by hand so that a schema bump, which wipes
+this project's database by design, never invalidates an export.
+
+**What is done:** the format, both bundle kinds, export and import over the real stores,
+refusal to import into an app that already has an identity or a history, and 19 tests.
+
+**What is not:** any UI, the platform file I/O (share sheet, document picker), import at first
+launch, and "Remove this identity from this phone" (§6.3). Nothing calls `BackupService` yet,
+so none of this has run on a device.

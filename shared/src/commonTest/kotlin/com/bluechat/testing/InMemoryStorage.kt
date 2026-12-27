@@ -47,6 +47,12 @@ class InMemoryChatMessageDao : ChatMessageDao {
     override fun getMessagesForConversation(conversationId: String): Flow<List<ChatMessageEntity>> =
         rows.map { list -> list.filter { it.conversationId == conversationId }.sortedBy { it.timestamp } }
 
+    override suspend fun getAll(): List<ChatMessageEntity> = rows.value
+
+    override suspend fun insertAll(messages: List<ChatMessageEntity>) {
+        messages.forEach { insert(it) }
+    }
+
     override suspend fun insert(message: ChatMessageEntity): Long {
         val id = nextId++
         rows.update { it + message.copy(id = id) }
@@ -84,6 +90,12 @@ class InMemoryContactDao : ContactDao {
     private val rows = MutableStateFlow<Map<String, ContactEntity>>(emptyMap())
 
     val all: Collection<ContactEntity> get() = rows.value.values
+
+    override suspend fun getAll(): List<ContactEntity> = rows.value.values.sortedBy { it.contactId }
+
+    override suspend fun upsertAll(contacts: List<ContactEntity>) {
+        rows.update { map -> map + contacts.associateBy { it.contactId } }
+    }
 
     /** Same upsert as the SQL: user-owned columns are never touched, a null name keeps the old one. */
     override suspend fun setProtocol(contactId: String, protocolVersion: Int, capabilities: String) {

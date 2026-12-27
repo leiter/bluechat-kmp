@@ -169,4 +169,11 @@ interface ConversationDao {
         deleteMembers(conversationId)
         deleteFlags(conversationId)
     }
+
+    /** Every conversation row and every membership, for an export (M5). */
+    @Query("SELECT * FROM conversations ORDER BY conversationId")
+    suspend fun allConversations(): List<ConversationEntity>
+
+    @Query("SELECT * FROM conversation_members ORDER BY conversationId, contactId")
+    suspend fun allMembers(): List<ConversationMemberEntity>
 }

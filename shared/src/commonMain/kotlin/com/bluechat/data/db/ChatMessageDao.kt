@@ -30,4 +30,11 @@ interface ChatMessageDao {
 
     @Query("DELETE FROM chat_messages WHERE conversationId = :conversationId")
     suspend fun deleteMessagesForConversation(conversationId: String)
+
+    /** Every message, for an export (M5). */
+    @Query("SELECT * FROM chat_messages ORDER BY id")
+    suspend fun getAll(): List<ChatMessageEntity>
+
+    @Insert
+    suspend fun insertAll(messages: List<ChatMessageEntity>)
 }

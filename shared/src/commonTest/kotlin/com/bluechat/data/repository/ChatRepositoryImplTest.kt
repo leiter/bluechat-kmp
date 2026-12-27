@@ -144,6 +144,12 @@ class ChatRepositoryImplTest {
 // Fake DAO
 
 class FakeChatMessageDao : ChatMessageDao {
+    override suspend fun getAll(): List<ChatMessageEntity> = _messages.value
+
+    override suspend fun insertAll(messages: List<ChatMessageEntity>) {
+        messages.forEach { insert(it) }
+    }
+
     private val _messages = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
     val insertedEntities = mutableListOf<ChatMessageEntity>()
     val statusUpdates = mutableListOf<Pair<Long, String>>()
