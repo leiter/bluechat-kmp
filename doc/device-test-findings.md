@@ -1727,3 +1727,44 @@ version.
 
 Not device-verified: the rig was unplugged. Three unit tests cover it, each checked against the
 unfixed code. Worth confirming on the phones, since this is the send path.
+
+### Defect #27 — a server chat is bound to the client's address, and a rotation orphans it (2026-12-27)
+
+Found while verifying #26 on the devices, then reproduced deliberately three times.
+
+Open a client's chat from the server screen, and while it is open let that client reconnect —
+which it does on a **new** BLE address, because the address rotates on every radio cycle. The
+screen does not follow:
+
+| | before the client reconnects | after |
+|---|---|---|
+| title | `SevenB` | **`Chat`** |
+| status | `Connected · Encrypted` | **`Not connected`** |
+| the client really is | connected | **still connected**, listed on the server screen at its new address |
+
+A message typed into the orphaned screen is recorded **`Failed`** — honest, and
+`ServerChatViewModel` never produces `Queued` (defect #19), so nothing is silently lost. But
+it is filed under the **dead address**, which creates a brand new conversation:
+
+```
+68:70:35:F0:48:93 | ORPHAN-PROBE | Failed      <- a new conversation, keyed on a dead address
+GuXdlxECHp7W_0rjE1| ... 22 messages ...        <- SevenB's real conversation
+```
+
+so the chat list gains a phantom row titled with a raw MAC address, above the real one, and
+marked Connected.
+
+Cause: `ServerChatViewModel` is built from the route `serverChat/{clientId}`, whose argument is
+the client's **transport address**, and the title, the connection state, the conversation key
+and the send all hang off it. An address is not an identity — the project's own rule is "do not
+key new persistence on MAC/UUID" — and once it rotates, nothing on that screen can find the
+peer again. `observeConversationKey` falls back to the argument it was given, so the stale
+address becomes a conversation id.
+
+This is the server-side mirror of #25 and #26. The client chat was taught to resolve and then
+*follow* its peer; the server chat still keys on the address it was opened with. The fix is
+the same shape: resolve the peer id when the screen opens and hold that, taking the current
+address from the contact rather than from the route argument.
+
+Not fixed yet. Severity: no misdelivery and no loss, but a screen that stops working while the
+peer is connected, and junk conversations named after dead addresses.
