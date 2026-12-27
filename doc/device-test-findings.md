@@ -2265,8 +2265,36 @@ Carried here so it is in one place rather than spread across commit messages.
 | What | Where | Why it is left |
 |---|---|---|
 | Nothing re-sends a group read count | `IncomingMessageCoordinator.countGroupRead` | An author away when its message is read keeps the last tally it heard. The alternative is the author asking on connect, a round trip for a number that is decoration. |
-| No de-duplication by `messageUuid` on arrival | intake | Two deliveries of one message store it twice. The one known cause was removed (§4.5 catch-up), but D2's tap-to-retry will bring it back, as the write-deadline note already says. |
 | The summary query has no test | `ConversationDao.observeSummaries` | Rewritten for M4 §4.5 with no DAO tests in the project at all. Room validates it at build time and it was checked on a device; that is the whole of its coverage. |
 | The forward-only watermark is written twice | `ConversationDao` SQL and the in-memory fake | Only the fake is covered by a test, for the same reason. |
 | A group's membership never shrinks | `rememberGroup` | Nobody is removed on the strength of a message; leaving a group is M6. |
 | iOS has run none of M4 | — | No Mac here. Compiled only, as for every milestone since M1. |
+
+## De-duplication by `messageUuid` (2026-12-27)
+
+Closed the gap the table above listed. Intake writes through `ChatMessageDao.insertIfNew`, and
+the coordinator returns without notifying when the message was already there -- a second
+notification for something the user has read is the visible half of a duplicate.
+
+Per **conversation**, not globally: the `broadcast` mirror (defect #14) stores a direct
+message's id a second time on purpose. A blank id never matches, so a build that sends none
+does not collapse into one message. One `@Transaction`, so two frames at once cannot both pass
+the check.
+
+Verified on the 7a (host) and the Pixel 2 (member):
+
+| Check | Result |
+|---|---|
+| Four messages sent while the member was away | PASS — all four held |
+| The member connects and is caught up | PASS — each **exactly once**, no duplicate `(conversationId, messageUuid)` anywhere in its database |
+| A live message with the member connected | PASS — arrives, once |
+| Nothing legitimate dropped | PASS — all five expected rows present |
+
+The failure this guards against could not be produced on the devices: tap-to-retry (D2) does
+not exist yet, and the §4.5 ordering fix removed the other known cause. The simulated
+three-phone test replays the identical envelope, and fails without the check.
+
+**Method note:** "Sent" on a host's group message means *held*, not delivered -- so four
+messages reading Sent with an empty member database was not a regression, it was the member
+not being connected. The `Connected clients (1)` on the host was the tablet. Check *which*
+client before concluding anything from a count.

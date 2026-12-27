@@ -206,14 +206,19 @@ class IncomingMessageCoordinator(
                 if (sender?.isBlocked == true) return
 
                 val conversationId = conversationFor(message) ?: return
-                store(conversationId, message.body, message.messageId, senderId = message.peerId)
+                val isNew = store(conversationId, message.body, message.messageId, senderId = message.peerId)
 
                 // M4 (D3): remember how far this group has got, in the author's clock, so the
                 // next catch-up asks the host only for what came after it. Harmless for a
-                // direct chat or a topic, which never ask.
+                // direct chat or a topic, which never ask. Moved even for a message we already
+                // had: arriving twice is itself a sign the watermark was behind.
                 if (message.conversationId != null) {
                     conversationDirectory.advanceCatchUp(conversationId, message.sentAt)
                 }
+
+                // A re-delivery. Already filed and already announced, and a second
+                // notification for a message the user has read is the visible half of this.
+                if (!isNew) return
 
                 // Mirror into the group thread so Server Mode's Group Chat shows the
                 // conversation, not just our own outgoing broadcasts.
@@ -355,8 +360,14 @@ class IncomingMessageCoordinator(
         runCatching { bleController.sendGroupSync(group.conversationId, group.since) }
     }
 
-    private suspend fun store(conversationId: String, text: String, messageId: String, senderId: String) {
-        chatRepository.insertMessage(
+    /** @return false when this conversation already had the message: a re-delivery. */
+    private suspend fun store(
+        conversationId: String,
+        text: String,
+        messageId: String,
+        senderId: String,
+    ): Boolean =
+        chatRepository.insertIncomingMessage(
             ChatMessage(
                 conversationId = conversationId,
                 senderId = senderId,
@@ -367,7 +378,6 @@ class IncomingMessageCoordinator(
                 messageUuid = messageId,
             )
         )
-    }
 
     companion object {
         /** Conversation id for the server's Group Chat thread. */

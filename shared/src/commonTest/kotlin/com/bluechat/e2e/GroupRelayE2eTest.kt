@@ -416,6 +416,40 @@ class GroupRelayE2eTest {
         assertTrue("host replying" in g.bob.messagesIn(GROUP).map { it.message })
     }
 
+    @Test
+    fun `a message delivered twice is stored and announced once`() = runTest {
+        // A write deadline can mark a message Failed that in fact arrived, so D2's
+        // tap-to-retry will send the same uuid again; a host's catch-up can hand back
+        // something already filed. Either way the receiver must not end up with two rows,
+        // or with a second notification for a message the user has already read.
+        val g = group()
+        g.host.sender.sendToGroup(GROUP, "said once")
+        advanceUntilIdle()
+        val notifiedOnce = g.alice.notifier.shown.size
+
+        // The very same envelope again, as a retry puts it on the wire.
+        val sent = g.host.chatDao.all.first { it.message == "said once" }
+        g.host.server.sendToGroup(GROUP, sent.messageUuid, "said once")
+        advanceUntilIdle()
+
+        assertEquals(listOf("said once"), g.alice.messagesIn(GROUP).map { it.message })
+        assertEquals(notifiedOnce, g.alice.notifier.shown.size, "and not announced again")
+    }
+
+    @Test
+    fun `two messages that carry no id are both kept`() = runTest {
+        // A build that sends no uuid would otherwise have every message it ever sent
+        // collapse into the first one.
+        val g = group()
+
+        g.host.server.sendToGroup(GROUP, "", "first")
+        advanceUntilIdle()
+        g.host.server.sendToGroup(GROUP, "", "second")
+        advanceUntilIdle()
+
+        assertEquals(listOf("first", "second"), g.alice.messagesIn(GROUP).map { it.message })
+    }
+
     private companion object {
         const val GROUP = "group-1"
     }

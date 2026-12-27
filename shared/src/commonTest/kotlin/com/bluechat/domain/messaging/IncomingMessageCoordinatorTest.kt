@@ -508,10 +508,19 @@ private class FailingOnceChatRepository(
     private var failed = false
 
     override suspend fun insertMessage(message: ChatMessage): Long {
+        failOnce()
+        return delegate.insertMessage(message)
+    }
+
+    override suspend fun insertIncomingMessage(message: ChatMessage): Boolean {
+        failOnce()
+        return delegate.insertIncomingMessage(message)
+    }
+
+    private fun failOnce() {
         if (!failed) {
             failed = true
             throw IllegalStateException("database is closed")
         }
-        return delegate.insertMessage(message)
     }
 }

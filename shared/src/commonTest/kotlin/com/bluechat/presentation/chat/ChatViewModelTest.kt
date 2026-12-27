@@ -809,6 +809,11 @@ class FakeChatRepository : ChatRepository {
         statusUpdates.add(id to status)
     }
 
+    override suspend fun insertIncomingMessage(message: ChatMessage): Boolean {
+        insertMessage(message)
+        return true
+    }
+
     override suspend fun setGroupReadCount(messageUuid: String, readers: Int, members: Int) = Unit
 
     override suspend fun updateMessageStatusByUuid(messageUuid: String, status: DeliveryStatus, readAt: Long?) {}

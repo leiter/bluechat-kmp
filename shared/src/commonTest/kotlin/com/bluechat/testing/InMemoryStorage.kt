@@ -85,6 +85,9 @@ class InMemoryChatMessageDao : ChatMessageDao {
         }
     }
 
+    override suspend fun countWithUuid(conversationId: String, messageUuid: String): Int =
+        rows.value.count { it.conversationId == conversationId && it.messageUuid == messageUuid }
+
     override suspend fun getMessageByUuid(messageUuid: String): ChatMessageEntity? =
         rows.value.firstOrNull { it.messageUuid == messageUuid }
 

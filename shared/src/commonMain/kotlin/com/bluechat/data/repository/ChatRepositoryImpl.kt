@@ -22,6 +22,9 @@ class ChatRepositoryImpl(
         return dao.insert(message.toEntity())
     }
 
+    override suspend fun insertIncomingMessage(message: ChatMessage): Boolean =
+        dao.insertIfNew(message.toEntity()) != -1L
+
     override suspend fun updateMessageStatus(id: Long, status: DeliveryStatus) {
         dao.updateMessageStatus(id, status.name)
     }

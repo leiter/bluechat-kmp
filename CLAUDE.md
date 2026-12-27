@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 443 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 445 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -232,6 +232,16 @@ real, interactions) are still proposals; do not describe them as existing.
   happened and skipped it. Asking again for a group already known would put both requests in
   flight before either answer is filed, which no watermark can stop, and every message arrives
   twice -- as it did.
+- **An inbound message a conversation already has is dropped, not stored again.**
+  `ChatMessageDao.insertIfNew` is what intake writes through, and the coordinator returns
+  without notifying when it reports the message was already there. A message can arrive twice
+  honestly: a host's catch-up handing back what is already filed, or D2's tap-to-retry, since
+  the write deadline can mark a message Failed that in fact arrived. Per **conversation**, not
+  globally -- a direct message is deliberately mirrored into the `broadcast` thread under the
+  same id (defect #14), and that row is not a duplicate. A blank id never matches, or builds
+  that send none would collapse into one message. One `@Transaction`, so two frames arriving at
+  once cannot both pass the check. The sender's id is the only thing that can settle this:
+  `timestamp` is our arrival time and differs on every delivery.
 - **Anything that branches on what a conversation *is* must read `kind`/`hostId`, and be
   tested through a fake that has them.** `MessageSender.reply` sent every group through
   `broadcast` (to whoever is connected, naming no conversation) until M4 step 4; it now mirrors

@@ -7,6 +7,15 @@ import kotlinx.coroutines.flow.Flow
 interface ChatRepository {
     fun getMessagesForConversation(conversationId: String): Flow<List<ChatMessage>>
     suspend fun insertMessage(message: ChatMessage): Long
+
+    /**
+     * Stores a message that arrived from a peer, unless its conversation already has one with
+     * the same [ChatMessage.messageUuid].
+     *
+     * @return false when it was already there, which is a re-delivery: it must not be filed
+     *   again and must not be announced again.
+     */
+    suspend fun insertIncomingMessage(message: ChatMessage): Boolean
     suspend fun updateMessageStatus(id: Long, status: DeliveryStatus)
     suspend fun updateMessageStatusByUuid(messageUuid: String, status: DeliveryStatus, readAt: Long? = null)
 
