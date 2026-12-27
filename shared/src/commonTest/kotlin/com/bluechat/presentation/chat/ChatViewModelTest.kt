@@ -65,6 +65,9 @@ class ChatViewModelTest {
         Dispatchers.resetMain()
     }
 
+    /** Shared by the ViewModel and its sender, so a client of ours is the same client to both. */
+    private val fakeServer = FakePeripheralServer()
+
     private fun createViewModel(
         contact: Contact? = null,
         key: String = testDeviceId,
@@ -81,11 +84,77 @@ class ChatViewModelTest {
             bleController = fakeBleController,
             chatRepository = fakeChatRepository,
             peerDirectory = peers,
+            server = fakeServer,
             messageQueueRepository = queue,
             conversationVisibility = ConversationVisibility(),
             topicId = topicId,
-            sender = MessageSender(fakeChatRepository, queue, fakeBleController, FakePeripheralServer(), FakeConversationRepository(), directory, peers),
+            sender = MessageSender(fakeChatRepository, queue, fakeBleController, fakeServer, FakeConversationRepository(), directory, peers),
         )
+    }
+
+    @Test
+    fun `one screen reaches a peer through whichever role its contact records - M4`() = runTest {
+        // A peer that dialled us: there is no link of ours to it, and the reply has to go out
+        // through the peripheral role. Before M4 this needed a second screen, and choosing the
+        // wrong one of the two is what defects #19, #26 and #27 all were.
+        fakeServer.setClients(testDeviceId)
+        val theirs = peerSupporting().copy(reachedAsServer = true)
+        val viewModel = createViewModel(contact = theirs, key = testDeviceId)
+
+        viewModel.sendMessage("over the peripheral role")
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(Triple(testDeviceId, "over the peripheral role", null as String?)),
+            fakeServer.sentTo.toList(),
+        )
+        assertTrue(fakeBleController.sentMessages.isEmpty(), "and not over the central role")
+    }
+
+    @Test
+    fun `a peer that dialled us is away when the server is not listing it - not when our own link drops`() = runTest {
+        // The central link belongs to somebody else's conversation entirely; reading it here
+        // said "Connected" about a client that had walked away.
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+        val theirs = peerSupporting().copy(reachedAsServer = true)
+        val viewModel = createViewModel(contact = theirs, key = testDeviceId)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            // Not awaitItem: ChatUiState's own default is Connected, which is the seed.
+            assertEquals(ConnectionState.Disconnected, expectMostRecentItem().connectionState)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a chat with a peer that dialled us offers no Disconnect - M4`() = runTest {
+        // There is no link of ours to drop. Offering it would drop whatever the central
+        // happened to be connected to, which is somebody else's conversation (found on a
+        // device the day the two chat screens merged).
+        fakeServer.setClients(testDeviceId)
+        val theirs = peerSupporting().copy(reachedAsServer = true)
+        val viewModel = createViewModel(contact = theirs, key = testDeviceId)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            val state = expectMostRecentItem()
+            assertEquals(ConnectionState.Connected, state.connectionState, "it is connected")
+            assertFalse(state.canDisconnect, "but not by us")
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a chat over our own link does offer Disconnect`() = runTest {
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+        val viewModel = createViewModel(contact = peerSupporting(), key = testDeviceId)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            assertTrue(expectMostRecentItem().canDisconnect)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test
@@ -132,6 +201,7 @@ class ChatViewModelTest {
             bleController = fakeBleController,
             chatRepository = fakeChatRepository,
             peerDirectory = peers,
+            server = fakeServer,
             messageQueueRepository = queue,
             conversationVisibility = ConversationVisibility(),
             topicId = null,

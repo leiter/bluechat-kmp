@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 368 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 372 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -174,6 +174,16 @@ real, interactions) are still proposals; do not describe them as existing.
   controller resolves which address that peer is actually advertising now (see "Never dial a
   remembered BLE address"). Anything new that dials from a chat screen goes through the same
   resolution.
+- **One chat screen, either BLE role** (M4, design §4.6). `chat/{conversationId}` is the only
+  one-to-one chat route: `ChatViewModel` serves a peer we dialled and a peer that dialled us,
+  and `server/chat/{clientId}` is gone. Who the peer is comes from `ChatPeer` (the server's
+  client list first, then the contacts table, and the answer sticks); which role reaches it
+  comes from `Contact.reachedAsServer`, with the live client list only as a positive signal.
+  Sending goes through `MessageSender.sendToPeer`, the single place that choice is made --
+  `reply` delegates to it. **Do not add a second chat screen or a second copy of the role
+  rule**: three screens with three ideas of who the peer was is what defects #19, #26 and #27
+  were, one bug per screen. `ChatUiState.canDisconnect` says whether the link is ours to drop,
+  because only the ViewModel knows.
 - **Navigation:** string routes (`presentation/navigation/Routes.kt`), wired in
   `composeApp/.../App.kt`. The start destination is `conversations`; on wide screens the list
   is a pane beside the NavHost instead. A topic opens its person's chat screen with

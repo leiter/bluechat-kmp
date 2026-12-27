@@ -1982,3 +1982,45 @@ fingerprint change.
 
 iOS: the file exchange and `IosAppRestarter` compile and have never run. `AndroidIdentityKeyStore.clear()`
 also deletes the Keystore wrapping key; that path ran here, but only on API 24.
+
+## Device session 2026-12-27 (fourth) — M4 route unification, all three devices
+
+`SERVER_CHAT` and `ServerChatViewModel` are gone; `chat/{conversationId}` and `ChatViewModel`
+serve a peer we dialled and a peer that dialled us.
+
+### #31 — the merged screen offered Disconnect for a peer that dialled us
+
+**Where:** `ChatScreen`, found on a device within minutes of the merge.
+
+**Symptom:** the 7a's chat with its own client showed "Disconnect" in the top bar.
+
+**Root cause:** `leavesConnection` was a parameter the *caller* passed, and the old
+`SERVER_CHAT` composable passed `false`. One composable means one default, and the default was
+`true`. Tapping it would have called `bleController.disconnectIntentionally()` and dropped
+whatever the central was connected to -- somebody else's conversation entirely.
+
+**Fix:** `ChatUiState.canDisconnect`, set by the ViewModel, which is the only thing that knows
+whether the link on screen is ours. The parameter is gone. Two tests cover both answers.
+
+### Verified on hardware
+
+| Check | Result |
+|---|---|
+| Server role: 7a's chat with its client | PASS — "Tablet · Connected · Encrypted", **Back**, no Disconnect |
+| Client role: 7a dialling the tablet | PASS — "Tablet · Connected · Encrypted", **Disconnect** offered |
+| Server-role send | PASS — "Read" on the 7a, received by the tablet |
+| Client-role send | PASS — received, filed under the sender's peer id |
+| **Both roles file into one conversation** | PASS — `M4-SERVER-ROLE-ONE-SCREEN` and `M4-CLIENT-ROLE-VERIFIED` both under `-mTIIXTMrX8M…` |
+| Title resolves to the peer, not the link | PASS — a client whose handshake had not finished still showed "Tablet", not its adapter name |
+| Two clients at once, one screen type | PASS — `M4-ONLY-FOR-PIXEL2` reached the Pixel 2 and not the tablet; `M4-ONLY-FOR-TABLET-2` the reverse |
+| Phantom address-keyed conversations | PASS — none created |
+
+### Unexplained, and left open
+
+Once during the session the Pixel 2's chat read "Not connected" and offered Connect while the
+7a listed it as a connected client -- and a message sent from it **arrived anyway**. Restarting
+the app and reconnecting gave the right indicator, and the contact's address matched the link
+throughout, so the stale-address theory does not hold. It is not the unification: with a
+client-role peer the new `when` reduces exactly to the expression it replaced. Most likely a
+half-dropped link of the shape defect #23 describes, where one side still lists the other.
+Recorded rather than diagnosed; worth watching for.

@@ -17,7 +17,9 @@ class RoutesTest {
     fun conversationsOpenInTheRoleThatCanReachThem() {
         assertEquals(Routes.BROADCAST, Routes.forConversation(group, serverSide = false))
         assertEquals("chat/peer-1", Routes.forConversation(client, serverSide = false))
-        assertEquals("server/chat/CC:DD", Routes.forConversation(server, serverSide = true))
+        // One chat route since M4: a peer that dialled us opens the same screen, keyed on the
+        // address its link is on, because that is what the server knows it by.
+        assertEquals("chat/CC:DD", Routes.forConversation(server, serverSide = true))
     }
 
     @Test
@@ -25,7 +27,7 @@ class RoutesTest {
         val topic = conversation("topic-1", transportId = "AA:BB")
             .copy(kind = ConversationKind.Topic, peerId = "peer-1")
         assertEquals("chat/peer-1?topic=topic-1", Routes.forConversation(topic, serverSide = false))
-        assertEquals("server/chat/AA:BB?topic=topic-1", Routes.forConversation(topic, serverSide = true))
+        assertEquals("chat/AA:BB?topic=topic-1", Routes.forConversation(topic, serverSide = true))
         // The direct chat with the same person is still the plain route.
         assertEquals("chat/peer-1", Routes.forConversation(client, serverSide = false))
     }
@@ -33,7 +35,7 @@ class RoutesTest {
     @Test
     fun anOpenTopicIsSelectedRatherThanTheDirectChatWithItsPerson() {
         assertEquals("topic-1", Routes.selectedConversationId(Routes.CHAT, "peer-1", all, topic = "topic-1"))
-        assertEquals("topic-1", Routes.selectedConversationId(Routes.SERVER_CHAT, "CC:DD", all, topic = "topic-1"))
+        assertEquals("topic-1", Routes.selectedConversationId(Routes.CHAT, "CC:DD", all, topic = "topic-1"))
     }
 
     @Test
@@ -48,7 +50,8 @@ class RoutesTest {
         assertEquals("peer-1", Routes.selectedConversationId(Routes.CHAT, "peer-1", all))
         // From the device picker: keyed on the address.
         assertEquals("peer-1", Routes.selectedConversationId(Routes.CHAT, "AA:BB", all))
-        assertEquals("peer-2", Routes.selectedConversationId(Routes.SERVER_CHAT, "CC:DD", all))
+        // A peer that dialled us: the same route, keyed on the address its link is on.
+        assertEquals("peer-2", Routes.selectedConversationId(Routes.CHAT, "CC:DD", all))
         assertEquals(Conversation.BROADCAST_ID, Routes.selectedConversationId(Routes.BROADCAST, null, all))
     }
 

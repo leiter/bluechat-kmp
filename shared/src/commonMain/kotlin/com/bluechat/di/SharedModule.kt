@@ -30,7 +30,6 @@ import com.bluechat.presentation.conversations.ConversationsViewModel
 import com.bluechat.presentation.device.DeviceViewModel
 import com.bluechat.presentation.navigation.ConversationDeepLinks
 import com.bluechat.presentation.server.BroadcastChatViewModel
-import com.bluechat.presentation.server.ServerChatViewModel
 import com.bluechat.presentation.server.ServerViewModel
 import com.bluechat.presentation.settings.SettingsViewModel
 import com.bluechat.data.backup.BackupServiceImpl
@@ -92,7 +91,7 @@ val sharedModule = module {
     // since Koin's typed lookup cannot tell two String parameters apart.
     viewModel { params ->
         ChatViewModel(
-            params[0], get(), get(), get(), get(), get(),
+            params[0], get(), get(), get(), get(), get(), get(),
             topicId = params.values.getOrNull(1) as String?,
             conversationDirectory = get(),
             radio = get(),
@@ -100,14 +99,6 @@ val sharedModule = module {
         )
     }
     viewModelOf(::ServerViewModel)
-    viewModel { params ->
-        ServerChatViewModel(
-            params[0], get(), get(), get(), get(),
-            topicId = params.values.getOrNull(1) as String?,
-            conversationDirectory = get(),
-            sender = get(),
-        )
-    }
     viewModelOf(::BroadcastChatViewModel)
     viewModelOf(::SettingsViewModel)
 }

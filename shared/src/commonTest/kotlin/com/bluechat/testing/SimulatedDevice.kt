@@ -15,7 +15,6 @@ import com.bluechat.domain.messaging.IncomingMessageCoordinator
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.server.BroadcastChatViewModel
-import com.bluechat.presentation.server.ServerChatViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 
@@ -96,20 +95,17 @@ class SimulatedDevice(
         bleController = client,
         chatRepository = chatRepository,
         peerDirectory = peerDirectory,
+        server = server,
         messageQueueRepository = queueRepository,
         conversationVisibility = visibility,
         sender = sender,
     )
 
-    /** The server-role chat screen for the client at [clientAddress]. */
-    fun serverChat(clientAddress: String) = ServerChatViewModel(
-        transportId = clientAddress,
-        server = server,
-        chatRepository = chatRepository,
-        peerDirectory = peerDirectory,
-        conversationVisibility = visibility,
-        sender = sender,
-    )
+    /**
+     * The chat screen for a client at [clientAddress]: the same screen as [clientChat] since
+     * M4's route unification, opened on a peer that dialled us rather than one we dialled.
+     */
+    fun serverChat(clientAddress: String) = clientChat(clientAddress)
 
     fun groupChat() = BroadcastChatViewModel(server = server, chatRepository = chatRepository, sender = sender)
 

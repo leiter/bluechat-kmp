@@ -12,6 +12,15 @@ data class Contact(
     val announcedName: String?,
     val nickname: String?,
     val lastTransportId: String,
+    /**
+     * Which BLE role last reached this peer: true when it is a client of ours, so a reply has
+     * to go out through the peripheral role. Null for a peer never connected to.
+     *
+     * Recorded rather than inferred. The live client list is right only while the peer is
+     * connected, and a chat has to be able to reach a client of ours that has stepped away
+     * (defect #19).
+     */
+    val reachedAsServer: Boolean? = null,
     val firstSeenAt: Long,
     val lastSeenAt: Long,
     val isFavourite: Boolean = false,

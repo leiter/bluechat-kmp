@@ -3,6 +3,7 @@ package com.bluechat.presentation.server
 import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.presentation.conversations.FakeConversationRepository
+import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.chat.FakeBleController
 import com.bluechat.presentation.chat.FakeMessageQueue
 
@@ -34,7 +35,7 @@ import kotlin.test.assertTrue
 
 /** C3: the server acknowledges what a client sent, while the conversation is on screen. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ServerChatViewModelTest {
+class ServerRoleChatViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
     private val server = FakePeripheralServer()
@@ -53,15 +54,17 @@ class ServerChatViewModelTest {
     private fun createViewModel(
         topicId: String? = null,
         capabilities: Set<String> = setOf(PeerProtocol.CONVERSATIONS),
-    ): ServerChatViewModel {
+    ): ChatViewModel {
         val peers = SinglePeerDirectory(peerId, capabilities)
         // The topic's member is the client: that is whose build the sender checks (D9).
         val directory = InMemoryConversationDirectory(peers).apply { topicId?.let { seedTopic(it, peerId) } }
-        return ServerChatViewModel(
+        return ChatViewModel(
             transportId = clientAddress,
+            bleController = FakeBleController(),
             server = server,
             chatRepository = chat,
             peerDirectory = peers,
+            messageQueueRepository = FakeMessageQueue(),
             conversationVisibility = visibility,
             topicId = topicId,
             sender = MessageSender(chat, FakeMessageQueue(), FakeBleController(), server, FakeConversationRepository(), directory, peers),
@@ -239,6 +242,9 @@ private class SinglePeerDirectory(
         announcedName = "Alice",
         nickname = null,
         lastTransportId = peerId,
+        // This whole file is the chat screen in the server role, which on a device is what
+        // the contact records the moment the client's connection comes up.
+        reachedAsServer = true,
         firstSeenAt = 0L,
         lastSeenAt = 0L,
         protocol = PeerProtocol(PeerProtocol.VERSION, capabilities),

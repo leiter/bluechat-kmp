@@ -41,7 +41,6 @@ import com.bluechat.presentation.device.DeviceViewModel
 import com.bluechat.presentation.navigation.ConversationDeepLinks
 import com.bluechat.presentation.navigation.Routes
 import com.bluechat.presentation.server.BroadcastChatViewModel
-import com.bluechat.presentation.server.ServerChatViewModel
 import com.bluechat.presentation.server.ServerScreen
 import com.bluechat.presentation.server.ServerViewModel
 import com.bluechat.presentation.backup.BackupScreen
@@ -84,9 +83,7 @@ fun App() {
         val backStackEntry by navController.currentBackStackEntryAsState()
         val selectedConversationId = backStackEntry?.let { entry ->
             val route = entry.destination.route
-            val argument = entry.arguments?.read {
-                getStringOrNull(Routes.CHAT_ARG) ?: getStringOrNull(Routes.SERVER_CHAT_ARG)
-            }
+            val argument = entry.arguments?.read { getStringOrNull(Routes.CHAT_ARG) }
             val topic = entry.arguments?.read { getStringOrNull(Routes.TOPIC_ARG) }
             Routes.selectedConversationId(route, argument, conversationsState.conversations, topic)
         }
@@ -264,31 +261,12 @@ private fun AppNavHost(
                 state = state,
                 onStartServer = viewModel::startServer,
                 onStopServer = viewModel::stopServer,
-                onClientClicked = { clientId -> navController.navigate(Routes.serverChat(clientId)) },
+                onClientClicked = { clientId -> navController.navigate(Routes.chat(clientId)) },
                 onGroupChatClicked = { navController.navigate(Routes.BROADCAST) },
                 // Leaving the screen deliberately does NOT stop the server: the foreground
                 // service keeps it advertising in the background. Stopping is an explicit
                 // act, via the button here or the notification action.
                 onBack = { navController.popBackStack() },
-            )
-        }
-
-        composable(Routes.SERVER_CHAT, arguments = listOf(topicArgument)) { backStackEntry ->
-            val clientId = backStackEntry.arguments?.read { getStringOrNull(Routes.SERVER_CHAT_ARG) } ?: return@composable
-            val topic = backStackEntry.arguments?.read { getStringOrNull(Routes.TOPIC_ARG) }
-            val viewModel = koinViewModel<ServerChatViewModel>(parameters = { parametersOf(clientId, topic) })
-            val state by viewModel.state.collectAsStateWithLifecycle()
-            LifecycleResumeEffect(viewModel) {
-                viewModel.onVisibilityChanged(true)
-                onPauseOrDispose { viewModel.onVisibilityChanged(false) }
-            }
-
-            ChatScreen(
-                state = state,
-                onSendMessage = viewModel::sendMessage,
-                // The server's chats: leaving keeps the clients connected.
-                onLeave = { navController.popBackStack() },
-                leavesConnection = false,
             )
         }
 
@@ -300,7 +278,6 @@ private fun AppNavHost(
                 state = state,
                 onSendMessage = viewModel::sendMessage,
                 onLeave = { navController.popBackStack() },
-                leavesConnection = false,
                 fallbackTitle = "Group chat",
             )
         }

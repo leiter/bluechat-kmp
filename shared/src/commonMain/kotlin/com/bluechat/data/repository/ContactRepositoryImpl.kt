@@ -47,6 +47,7 @@ class ContactRepositoryImpl(
 }
 
 internal fun ContactEntity.toDomain() = Contact(
+    reachedAsServer = lastReachedAsServer,
     contactId = contactId,
     fingerprint = PeerIds.fingerprint(contactId),
     announcedName = announcedName,

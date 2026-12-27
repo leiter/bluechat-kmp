@@ -15,7 +15,8 @@ import com.bluechat.presentation.components.StatusBanner
 /**
  * A conversation: [ChatTopBar] (who, and whether they are connected), [MessageList] and
  * [MessageComposer]. Shared by the client's chat, the server's per-client chats and the group
- * chat; they differ only in what leaving means ([leavesConnection]) and in [fallbackTitle].
+ * chat; whether leaving can drop a link is [ChatUiState.canDisconnect], and the group
+ * chat differs only in [fallbackTitle].
  */
 @Composable
 fun ChatScreen(
@@ -34,7 +35,6 @@ fun ChatScreen(
      * True where leaving drops the link (a client chat): the top bar then says "Disconnect".
      * False for the server's chats, whose clients stay connected: a plain back arrow.
      */
-    leavesConnection: Boolean = true,
     /** The title when the state has no peer name, e.g. "Group chat". */
     fallbackTitle: String = "Chat",
     modifier: Modifier = Modifier,
@@ -46,7 +46,9 @@ fun ChatScreen(
                 connectionState = state.connectionState,
                 signalStrength = state.signalStrength,
                 // Only while there is something of ours to drop: see ChatTopBar.
-                canDisconnect = leavesConnection && state.connectionState != ConnectionState.Disconnected,
+                // From the state, not the caller: only the screen's own ViewModel knows
+                // whether the link on screen is one of ours to drop (M4).
+                canDisconnect = state.canDisconnect,
                 onDisconnect = onLeave,
                 onBack = onBack ?: onLeave,
                 peerIdentity = state.peerIdentity,

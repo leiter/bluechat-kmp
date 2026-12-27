@@ -138,8 +138,36 @@ class MessageSender(
             // Identity, not address: the client list is keyed on who each client is, and the
             // address on a conversation row can be one its peer has already left.
             ?: (peerId != null && server.connectedClients.value.any { it.peerId == peerId })
+        return sendToPeer(conversationId, peerId, text, topicId, address, reachedAsServer = serverSide)
+    }
+
+    /**
+     * Send to a named peer in whichever role reaches it: the one place that choice is made.
+     *
+     * [reply] has a conversation row to read the role from. A chat screen may not: opened
+     * straight from the device picker or the server's client list, it is talking to someone
+     * no row exists for yet, and the first message still has to go. It passes what it does
+     * know, and the role falls back to the live client list, by identity.
+     *
+     * Keeping both callers on one rule is the point. The role used to be worked out in each
+     * screen, and each worked it out differently -- which is how a chat could reply over
+     * another peer's link (#26) and how the server's chat lost a client that moved (#27).
+     */
+    suspend fun sendToPeer(
+        conversationId: String,
+        peerId: String?,
+        text: String,
+        topicId: String?,
+        peerAddress: String,
+        reachedAsServer: Boolean? = null,
+    ): Outcome {
+        if (text.isBlank()) return Outcome.Impossible
+        val serverSide = reachedAsServer
+            // Identity, not address: the client list is keyed on who each client is, and the
+            // address on a conversation row can be one its peer has already left.
+            ?: (peerId != null && server.connectedClients.value.any { it.peerId == peerId })
         return when {
-            !serverSide -> sendAsClient(conversationId, text, topicId, peerAddress = address)
+            !serverSide -> sendAsClient(conversationId, text, topicId, peerAddress = peerAddress)
             // A client of ours is addressed by identity, so one we cannot name we cannot
             // reply to. In practice a conversation only exists once its peer has announced
             // itself, so this is the unreachable arm of the three.

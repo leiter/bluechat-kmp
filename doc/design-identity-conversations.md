@@ -201,6 +201,14 @@ contacts             + protocol, capabilities                   (+ §5: publicKe
   merge. The screen resolves members to transports. Two of the three chat ViewModels merge
   into one whose sending depends on the conversation's kind and on its members' roles. This
   is the "extract sending" refactor that E4 direct reply has been waiting for.
+
+  **As built (2026-12-27).** `SERVER_CHAT` is gone and `ServerChatViewModel` with it;
+  `ChatViewModel` serves both roles. `BROADCAST` still stands on its own, as planned -- the
+  group relay is §4.4 and not built. Three pieces carry the merge: `ChatPeer` resolves who the
+  screen is about (client list, then contacts, sticky); `Contact.reachedAsServer` carries the
+  recorded role out of the database; and `MessageSender.sendToPeer` is the one place the role
+  is turned into a send, with `reply` delegating to it. `ChatUiState.canDisconnect` replaced a
+  `leavesConnection` flag passed in by the caller -- the caller had no way to know.
 - **Notifications, deep links, `ConversationVisibility`:** already keyed on a value called
   `conversationId`; the value changes, the code mostly does not.
 - **Chat list:** one row per conversation. A person with a direct chat and a topic gets two

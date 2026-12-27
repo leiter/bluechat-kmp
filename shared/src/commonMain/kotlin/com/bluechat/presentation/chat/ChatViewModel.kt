@@ -15,6 +15,7 @@ import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.domain.notification.ConversationVisibility
 import com.bluechat.domain.repository.BleController
+import com.bluechat.domain.repository.BlePeripheralServer
 import com.bluechat.domain.repository.BluetoothRadio
 import com.bluechat.domain.repository.ChatRepository
 import com.bluechat.domain.repository.MessageQueueRepository
@@ -26,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -51,6 +53,8 @@ import kotlin.time.Clock
 class ChatViewModel(
     private val transportId: String,
     private val bleController: BleController,
+    /** The peripheral role: this peer may be a client of ours rather than us of theirs. */
+    private val server: BlePeripheralServer,
     private val chatRepository: ChatRepository,
     private val peerDirectory: PeerDirectory,
     /** Only for the outbox's count; [MessageSender] fills and drains it. */
@@ -73,11 +77,13 @@ class ChatViewModel(
     private var connectJob: Job? = null
     private var isCurrentlyTyping = false
 
-    /** Starts as the transport address and switches to the peer id once it is announced. */
-    private val peerKey = peerDirectory.observeConversationKey(transportId)
+    private val peer = ChatPeer(server, peerDirectory)
+
+    /** Who this screen is about; see [ChatPeer] for why the route's argument will not do. */
+    private val peerId: StateFlow<String> = peer.observe(transportId, viewModelScope)
 
     /** The direct chat's key, or the topic's id (M2). */
-    private val conversationKey: Flow<String> = if (topicId != null) flowOf(topicId) else peerKey
+    private val conversationKey: Flow<String> = if (topicId != null) flowOf(topicId) else peerId
 
     /**
      * The address this conversation's peer is currently reached at; see [peerAddress].
@@ -111,10 +117,52 @@ class ChatViewModel(
     ) { connected, address -> connected == null || connected == address }
 
     /** A topic is called by its own name; the direct chat, after the peer. */
-    private val title: Flow<String?> = peerDirectory.observeDisplayName(transportId)
+    private val title: Flow<String?> = peerId.flatMapLatest(peerDirectory::observeDisplayName)
         .combine(flow { emit(topicId?.let { conversationDirectory?.find(it)?.title }) }) { peer, topic ->
             topic ?: peer
         }
+
+    /** True while this peer is one of our clients: it reaches us, rather than us it. */
+    private val isOurClient: Flow<Boolean> = combine(server.connectedClients, peerId) { clients, id ->
+        clients.any { it.peerId == id }
+    }
+
+    /**
+     * Which role last reached this peer, from its contact; null for one never reached.
+     *
+     * Recorded, not inferred from the live client list, which is right only while the peer is
+     * connected -- and this screen exists precisely so that a client of ours that has stepped
+     * away can still be opened and replied to (defect #19).
+     */
+    private val reachedAsServer: Flow<Boolean?> =
+        peerId.flatMapLatest(peerDirectory::observeContact).map { it?.reachedAsServer }
+
+    /**
+     * Connected in **either** role, which is the whole point of one chat screen.
+     *
+     * A peer we dialled shows the central link's state, but only while that link is this
+     * peer's ([linkIsOurs]). A peer that dialled us is connected exactly while the server
+     * lists it, by identity -- comparing a remembered address instead said "Not connected"
+     * about a client that was connected and listed under a rotated one (defect #27).
+     */
+    /** The connection as this screen sees it, and whether this screen is the one holding it. */
+    private data class Link(val state: ConnectionState, val ours: Boolean)
+
+    private val reachable: Flow<Link> = combine(
+        bleController.connectionState,
+        linkIsOurs,
+        isOurClient,
+        reachedAsServer,
+    ) { state, ours, theirs, serverSide ->
+        when {
+            theirs -> Link(ConnectionState.Connected, ours = false)
+            // A client of ours the server is not listing is away, whatever the central link
+            // is doing: that link is somebody else's conversation entirely.
+            serverSide == true -> Link(ConnectionState.Disconnected, ours = false)
+            ours -> Link(state, ours = state == ConnectionState.Connected)
+            else -> Link(ConnectionState.Disconnected, ours = false)
+        }
+    }
 
     private val messages = conversationKey.flatMapLatest(chatRepository::getMessagesForConversation)
 
@@ -123,15 +171,14 @@ class ChatViewModel(
             _uiState,
             messages,
             title,
-            bleController.connectionState.combine(linkIsOurs) { state, ours ->
-                if (ours) state else ConnectionState.Disconnected
-            },
+            reachable,
             error,
-        ) { ui, msgs, peerName, connState, error ->
+        ) { ui, msgs, peerName, link, error ->
             ui.copy(
                 messages = msgs,
                 deviceName = peerName,
-                connectionState = connState,
+                connectionState = link.state,
+                canDisconnect = link.ours,
                 // A producer's error outranks ours; ours shows when there is none. `connect`
                 // sets one when the attempt threw, and clears it when the next one starts.
                 errorMessage = error ?: ui.errorMessage,
@@ -140,7 +187,7 @@ class ChatViewModel(
         conversationKey.flatMapLatest(messageQueueRepository::getPendingCount),
         bleController.reconnectAttempt,
         bleController.rssi.combine(linkIsOurs) { rssi, ours -> rssi.takeIf { ours } },
-        peerDirectory.observePeerIdentity(transportId),
+        peerId.flatMapLatest(peerDirectory::observePeerIdentity),
     ) { base, pendingCount, reconnectAttempt, rssi, peerIdentity ->
         base.copy(
             pendingMessageCount = pendingCount,
@@ -167,7 +214,7 @@ class ChatViewModel(
             }
             .launchIn(viewModelScope)
 
-        // Drain on the *pair*, not on the connection alone. `peerKey` starts as the transport
+        // Drain on the *pair*, not on the connection alone. The key starts as the transport
         // address and becomes the peer id once the peer announces itself, while the outbox is
         // keyed on whatever the key was when the message was queued -- so a reply queued from a
         // notification is filed under the peer id, and a chat opened from the picker would drain
@@ -189,25 +236,44 @@ class ChatViewModel(
 
     fun sendMessage(text: String) {
         if (text.isBlank()) return
-        // Name the peer. Without it the sender's own guard short-circuits and the message goes
-        // over whatever link is up -- see [linkIsOurs].
+        // Named by identity, and left to the sender to route: it reads the role off the
+        // contact, so one screen serves a peer we dialled and a peer that dialled us. Without
+        // the name the sender's own guard short-circuits and the message goes over whatever
+        // link happens to be up -- see [linkIsOurs].
         viewModelScope.launch {
-            sender.sendAsClient(conversationKey.first(), text, topicId, peerAddress = peerAddress())
+            val peer = peerNow()
+            sender.sendToPeer(
+                conversationId = topicId ?: peer,
+                peerId = peer,
+                text = text,
+                topicId = topicId,
+                peerAddress = peerAddress(),
+                reachedAsServer = reachedAsServerNow(peer),
+            )
         }
     }
 
-    /** Tells the peer we have seen everything of theirs that is on screen. */
+    /**
+     * Tells the peer we have seen everything of theirs that is on screen.
+     *
+     * The receipt goes out through whichever role reaches this peer, named by identity for a
+     * client of ours so the server can follow it to the link it is on now (defect #27).
+     *
+     * Marked read even when the receipt cannot go out, so the unread badge does not stick:
+     * since #19 this screen opens for a peer that is not connected at all, which is the point
+     * of it. A receipt lost that way leaves the peer's message at Sent instead of Read.
+     */
     private suspend fun acknowledgeUnreadMessages() {
-        val conversationId = conversationKey.first()
+        val peer = peerNow()
+        val conversationId = topicId ?: peer
+        val serverSide = reachedAsServerNow(peer)
         for (msg in chatRepository.getUnreadMessages(conversationId)) {
             if (msg.messageUuid.isBlank()) continue
             runCatching {
-                bleController.sendReadReceipt(msg.messageUuid)
-                chatRepository.markMessageAsRead(
-                    msg.id,
-                    Clock.System.now().toEpochMilliseconds(),
-                )
+                if (serverSide) server.sendReadReceipt(peer, msg.messageUuid)
+                else bleController.sendReadReceipt(msg.messageUuid)
             }
+            chatRepository.markMessageAsRead(msg.id, Clock.System.now().toEpochMilliseconds())
         }
     }
 
@@ -244,10 +310,12 @@ class ChatViewModel(
         visibilityJob = if (visible) {
             viewModelScope.launch {
                 conversationVisibility.track(conversationKey, this)
-                combine(messages, bleController.connectionState) { _, state -> state }
-                    .onEach { state ->
-                        if (state == ConnectionState.Connected) acknowledgeUnreadMessages()
-                    }
+                // On what is on screen and on reachability, not on the *central* link: a peer
+                // that dialled us has no link of ours, and gating on one meant the server role
+                // never acknowledged anything. Reachability still re-triggers, so a receipt
+                // that could not go out is retried when the peer comes back.
+                combine(messages, reachable) { _, _ -> }
+                    .onEach { acknowledgeUnreadMessages() }
                     .launchIn(this)
             }
         } else {
@@ -332,9 +400,25 @@ class ChatViewModel(
      * last reached at is recorded on its contact, so that is the one to use, falling back to
      * the route argument for a peer we have never exchanged profiles with.
      */
+    /** This screen's peer, read now rather than awaited; see [ChatPeer.now]. */
+    private suspend fun peerNow(): String = peer.now(transportId, peerId.value)
+
+    /**
+     * Whether a reply to [peer] has to go out through the peripheral role, decided once for
+     * both the message and its read receipts.
+     *
+     * The recorded role first, then the live client list for a peer we have never reached --
+     * which is the only case where guessing from it is not the mistake defect #19 was.
+     */
+    private suspend fun reachedAsServerNow(peer: String): Boolean =
+        // A peer the server is listing right now is reachable that way, whatever the contact
+        // remembers. Defect #19 was inferring the role from this list when the peer was
+        // *absent* from it; reading it as a positive signal is not the same mistake.
+        server.connectedClients.value.any { it.peerId == peer } ||
+            peerDirectory.observeContact(peer).first()?.reachedAsServer == true
+
     private suspend fun peerAddress(): String {
-        val key = peerKey.first()
-        return peerDirectory.contactFor(key)?.lastTransportId ?: transportId
+        return peerDirectory.contactFor(peerNow())?.lastTransportId ?: transportId
     }
 
     /**
@@ -345,7 +429,7 @@ class ChatViewModel(
     private suspend fun peerAdvertisedName(): String? =
         // Only a name somebody actually gave: `displayName` otherwise falls back to a truncated
         // peer id, which no peer advertises and which would be a fabricated identity to hunt by.
-        peerDirectory.contactFor(peerKey.first())?.takeIf { it.isNamed }?.displayName
+        peerDirectory.contactFor(peerNow())?.takeIf { it.isNamed }?.displayName
 
     fun disconnect() {
         if (isCurrentlyTyping) setTyping(false)
