@@ -1,5 +1,6 @@
 package com.bluechat.data.ble
 
+import com.bluechat.data.identity.AuthorSignature
 import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
@@ -427,13 +428,22 @@ internal class PeripheralServerCore<C : Any>(
         } != null
     }
 
-    private fun textEnvelope(messageId: String, body: String, conversationId: String? = null) = Envelope.Text(
-        senderId = identity.peerId,
-        messageId = messageId,
-        sentAt = Clock.System.now().toEpochMilliseconds(),
-        body = body,
-        conversationId = conversationId,
-    )
+    /**
+     * Signed when it belongs to a conversation (M4, D10), because such a message may be relayed
+     * on by a host, and a member's gate believes a `senderId` that is not its link's peer only
+     * with a signature. Signed here, where the envelope is built, rather than in
+     * [LinkGate.seal], which runs again on every hop.
+     */
+    private fun textEnvelope(messageId: String, body: String, conversationId: String? = null): Envelope.Text {
+        val text = Envelope.Text(
+            senderId = identity.peerId,
+            messageId = messageId,
+            sentAt = Clock.System.now().toEpochMilliseconds(),
+            body = body,
+            conversationId = conversationId,
+        )
+        return if (conversationId == null) text else AuthorSignature.sign(identity, text)
+    }
 
     private enum class Mode {
         /** A missing client and transport errors both reach the caller. */

@@ -1,5 +1,6 @@
 package com.bluechat.data.ble
 
+import com.bluechat.data.identity.AuthorSignature
 import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
@@ -874,16 +875,17 @@ class KableCentralController internal constructor(
             _lastError.value = HANDSHAKE_TIMEOUT_MESSAGE
             error(HANDSHAKE_TIMEOUT_MESSAGE)
         }
-        writeEnvelope(
-            link,
-            Envelope.Text(
-                senderId = identity.peerId,
-                messageId = messageId,
-                sentAt = Clock.System.now().toEpochMilliseconds(),
-                body = body,
-                conversationId = conversationId,
-            ),
+        val text = Envelope.Text(
+            senderId = identity.peerId,
+            messageId = messageId,
+            sentAt = Clock.System.now().toEpochMilliseconds(),
+            body = body,
+            conversationId = conversationId,
         )
+        // Signed when it belongs to a conversation (M4, D10): a group message is relayed on by
+        // the host, and the other members' gates believe an author that is not their link's
+        // peer only with a signature. Not in `seal`, which runs again on every hop.
+        writeEnvelope(link, if (conversationId == null) text else AuthorSignature.sign(identity, text))
     }
 
     override suspend fun sendReadReceipt(messageId: String) {

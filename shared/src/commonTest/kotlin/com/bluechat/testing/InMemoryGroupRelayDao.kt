@@ -22,8 +22,8 @@ class InMemoryGroupRelayDao : GroupRelayDao {
         if (!already) rows += row.copy(id = nextId++)
     }
 
-    override suspend fun since(conversationId: String, since: Long): List<GroupRelayEntity> =
-        rows.filter { it.conversationId == conversationId && it.sentAt > since }
+    override suspend fun since(conversationId: String, since: Long, requester: String): List<GroupRelayEntity> =
+        rows.filter { it.conversationId == conversationId && it.sentAt > since && it.senderId != requester }
             .sortedWith(compareBy({ it.sentAt }, { it.id }))
 
     override suspend fun deleteConversation(conversationId: String) {

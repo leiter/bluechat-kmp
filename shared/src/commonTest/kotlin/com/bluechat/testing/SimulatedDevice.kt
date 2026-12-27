@@ -13,6 +13,8 @@ import com.bluechat.data.repository.PeerDirectoryImpl
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.messaging.IncomingMessageCoordinator
 import com.bluechat.domain.notification.ConversationVisibility
+import com.bluechat.data.conversation.GroupRelayStore
+import com.bluechat.domain.conversation.GroupAudience
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.server.BroadcastChatViewModel
 import kotlinx.coroutines.CoroutineDispatcher
@@ -52,7 +54,12 @@ class SimulatedDevice(
     val contactRepository = ContactRepositoryImpl(contactDao)
     val queueRepository = MessageQueueRepositoryImpl(pendingDao)
     val conversations = InMemoryConversationFlags(chatDao, contactDao)
-    val conversationDirectory = InMemoryConversationDirectory(peerDirectory)
+    val conversationDirectory = InMemoryConversationDirectory(peerDirectory, localPeerId = identity.peerId)
+
+    /** M4: a host's relay policy and its store-and-forward spool. */
+    val groupRelayDao = InMemoryGroupRelayDao()
+    val groupRelay = GroupRelayStore(groupRelayDao, conversationDirectory, identity)
+    private val groupAudience = GroupAudience(conversationDirectory, identity)
 
     val notifier = RecordingMessageNotifier()
     val visibility = ConversationVisibility()
@@ -70,6 +77,9 @@ class SimulatedDevice(
         // Tests run on one thread, so the scope's own dispatcher is a valid confinement.
         confined = requireNotNull(scope.coroutineContext[CoroutineDispatcher]),
         advertisedName = name,
+        groupAudience = { conversationId, author -> groupAudience(conversationId, author) },
+        spoolGroupMessage = { groupRelay.keep(it) },
+        groupBacklog = { conversationId, requester, since -> groupRelay.backlogFor(conversationId, requester, since) },
     )
 
     /** Sending, as the app's single: the chat screens and notification replies share it. */

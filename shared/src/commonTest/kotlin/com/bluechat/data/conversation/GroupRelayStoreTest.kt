@@ -18,6 +18,7 @@ class GroupRelayStoreTest {
     private val us = KeyPairIdentity.generate()
     private val alice = KeyPairIdentity.generate()
     private val bob = KeyPairIdentity.generate()
+    private val carol = KeyPairIdentity.generate()
     private val stranger = KeyPairIdentity.generate().peerId
 
     private val dao = InMemoryGroupRelayDao()
@@ -33,7 +34,7 @@ class GroupRelayStoreTest {
     private fun ourGroup(
         kind: ConversationKind = ConversationKind.Group,
         ownerId: String = us.peerId,
-    ) = ConversationInfo(GROUP, kind, "Team", ownerId, listOf(alice.peerId, bob.peerId))
+    ) = ConversationInfo(GROUP, kind, "Team", ownerId, listOf(alice.peerId, bob.peerId, carol.peerId))
 
     private fun storeFor(info: ConversationInfo?) = GroupRelayStore(dao, FakeDirectory(info), us)
 
@@ -49,7 +50,8 @@ class GroupRelayStoreTest {
         store.keep(message(bob, "second", sentAt = 20))
         store.keep(message(alice, "third", sentAt = 30))
 
-        val owed = store.backlogFor(GROUP, requester = bob.peerId, since = 10)
+        // Carol wrote none of them, so all three are hers to catch up on.
+        val owed = store.backlogFor(GROUP, requester = carol.peerId, since = 10)
 
         assertEquals(listOf("second", "third"), owed.map { it.body }, "strictly newer than `since`")
     }
@@ -76,6 +78,19 @@ class GroupRelayStoreTest {
         store.keep(once)
 
         assertEquals(1, store.backlogFor(GROUP, requester = bob.peerId, since = 0).size)
+    }
+
+    @Test
+    fun `a member is not sent its own messages back`() = runTest {
+        // Its watermark only moves on messages it *receives*, so without this the host hands a
+        // member everything it ever wrote in the group on every reconnection.
+        val store = storeFor(ourGroup())
+        store.keep(message(alice, "mine", sentAt = 10))
+        store.keep(message(bob, "theirs", sentAt = 20))
+
+        val owed = store.backlogFor(GROUP, requester = alice.peerId, since = 0)
+
+        assertEquals(listOf("theirs"), owed.map { it.body })
     }
 
     @Test

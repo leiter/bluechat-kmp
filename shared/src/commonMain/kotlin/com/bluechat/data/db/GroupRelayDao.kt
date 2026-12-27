@@ -13,17 +13,21 @@ interface GroupRelayDao {
     suspend fun keep(row: GroupRelayEntity)
 
     /**
-     * What a member is owed, oldest first. `sentAt` is the author's clock, so two authors'
+     * What [requester] is owed, oldest first. `sentAt` is the author's clock, so two authors'
      * messages interleave by when they were written; `id` only breaks a tie.
+     *
+     * Never what [requester] wrote itself: a member's watermark moves only on messages it
+     * *receives*, so without this it would be handed everything it ever wrote in the group,
+     * every time it reconnects.
      */
     @Query(
         """
         SELECT * FROM group_relay
-        WHERE conversationId = :conversationId AND sentAt > :since
+        WHERE conversationId = :conversationId AND sentAt > :since AND senderId != :requester
         ORDER BY sentAt ASC, id ASC
         """
     )
-    suspend fun since(conversationId: String, since: Long): List<GroupRelayEntity>
+    suspend fun since(conversationId: String, since: Long, requester: String): List<GroupRelayEntity>
 
     @Query("DELETE FROM group_relay WHERE conversationId = :conversationId")
     suspend fun deleteConversation(conversationId: String)

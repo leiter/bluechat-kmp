@@ -152,6 +152,10 @@ real, interactions) are still proposals; do not describe them as existing.
   *wrote* it, which for a relayed message is not the peer it came from, so membership is checked
   in `conversationFor`. Note the forward-only rule is written twice, in the DAO's SQL and in the
   in-memory fake, and only the fake is covered by a test: this project has no DAO tests.
+  **Every transport signs where it builds the envelope** -- not in `LinkGate.seal`, which runs
+  again on each hop. A relay unit test that builds its own signed envelope proves nothing about
+  whether the app signs: `GroupRelayE2eTest` (three phones) is what catches that, and is the
+  smallest thing that can, since the point of a relay is reaching a member never sent to.
 - **An export file is not the database** (M5, `data/backup/`). `BackupBody` is mapped to and
   from the Room entities by hand, on purpose: the database is wiped and recreated on every
   schema bump, and these files exist to survive exactly that. Do not serialise entities into a

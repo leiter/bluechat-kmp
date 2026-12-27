@@ -4,6 +4,7 @@ import com.bluechat.data.ble.InboundConnection
 import com.bluechat.data.ble.PeripheralServerCore
 import com.bluechat.data.ble.inboundMessages
 import com.bluechat.data.ble.bleLog
+import com.bluechat.data.identity.AuthorSignature
 import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
@@ -100,6 +101,10 @@ class SimulatedPeripheralServer(
     val advertisedName: String? = null,
     /** M4: who else a group message reaches. No relay unless a test or the app wires one in. */
     private val groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
+    /** M4 (D3): holds a hosted group message for members that were away. */
+    private val spoolGroupMessage: suspend (Envelope.Text) -> Unit = {},
+    /** M4 (D3): what a member asking to catch up is owed. */
+    private val groupBacklog: suspend (String, String, Long) -> List<Envelope.Text> = { _, _, _ -> emptyList() },
 ) : BlePeripheralServer {
 
     private val _serverState = MutableStateFlow(ServerState.Idle)
@@ -112,6 +117,8 @@ class SimulatedPeripheralServer(
         preferences = prefs,
         identity = identity,
         groupAudience = groupAudience,
+        spoolGroupMessage = spoolGroupMessage,
+        groupBacklog = groupBacklog,
         transport = object : PeripheralServerCore.Transport<SimulatedCentral> {
             override fun maxFrameSize(client: SimulatedCentral) = air.frameSize
 
@@ -311,16 +318,15 @@ class SimulatedCentral(
     override suspend fun send(messageId: String, body: String, conversationId: String?) {
         connection.value ?: error("Not connected")
         val server = handshakenServer() ?: error("The other phone has not confirmed who it is yet")
-        writeEnvelope(
-            server,
-            Envelope.Text(
-                senderId = identity.peerId,
-                messageId = messageId,
-                sentAt = Clock.System.now().toEpochMilliseconds(),
-                body = body,
-                conversationId = conversationId,
-            ),
+        val text = Envelope.Text(
+            senderId = identity.peerId,
+            messageId = messageId,
+            sentAt = Clock.System.now().toEpochMilliseconds(),
+            body = body,
+            conversationId = conversationId,
         )
+        // Signed as the real transports do (M4, D10), so the e2e tests exercise the same path.
+        writeEnvelope(server, if (conversationId == null) text else AuthorSignature.sign(identity, text))
     }
 
     override suspend fun sendReadReceipt(messageId: String) {

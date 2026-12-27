@@ -148,6 +148,38 @@ sealed interface Envelope {
     data class ReadReceipt(
         override val senderId: String,
         val messageId: String,
+        /**
+         * M4 §4.2: the group this acknowledges a message in, which a member sends to the
+         * **host** -- the author may not be connected, and in a group only the host is.
+         * `null` for a direct chat or a topic, where the receipt goes straight to the author,
+         * which is what every build before M4 sends.
+         */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val conversationId: String? = null,
+    ) : Envelope
+
+    /**
+     * M4 §4.4 step 4: how many members of a group have read one of the author's messages, sent
+     * by the **host** to that author. This is what makes "Read by 3 of 5" possible.
+     *
+     * A count and not the receipts themselves, because a relayed receipt could not be believed:
+     * it would arrive naming a reader who is not the link's peer, and only a `Text` carries an
+     * author's signature (D10). So the host counts, and the author is told a number.
+     *
+     * That means **the host is trusted to count honestly**. It already relays every message and
+     * could simply drop one, so a dishonest count is strictly less harmful than what the
+     * topology already allows; see the design note in §4.4.
+     */
+    @Serializable
+    @SerialName("group-read")
+    data class GroupRead(
+        override val senderId: String,
+        val conversationId: String,
+        val messageId: String,
+        /** How many members other than the author have read it. */
+        val readers: Int,
+        /** How many members other than the author there are, so the count has a denominator. */
+        val members: Int,
     ) : Envelope
 
     /**

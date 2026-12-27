@@ -52,7 +52,7 @@ class GroupRelayStore(
         if (info.kind != ConversationKind.Group) return emptyList()
         if (info.ownerId != identity.peerId) return emptyList()
         if (requester !in info.members) return emptyList()
-        return relay.since(conversationId, since).mapNotNull { row ->
+        return relay.since(conversationId, since, requester).mapNotNull { row ->
             // A row that cannot be read is skipped rather than failing the whole catch-up: the
             // rest of the group's history is still worth having.
             runCatching { ProtocolCodec.json.decodeFromString<Envelope>(row.envelope) }
