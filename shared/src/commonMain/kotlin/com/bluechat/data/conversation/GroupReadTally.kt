@@ -21,6 +21,36 @@ class GroupReadTally(
     private val conversations: ConversationDirectory,
     private val identity: LocalIdentity,
 ) {
+    /** One author's message, with the count to send it. */
+    data class Owed(
+        val conversationId: String,
+        val messageUuid: String,
+        val readers: Int,
+        val members: Int,
+    )
+
+    /**
+     * The counts [author] has not necessarily heard, for when its link comes up.
+     *
+     * A count is sent once, when the read arrives, and an author that was away at that moment
+     * is never told again -- so its message kept a tally that was simply wrong. The host is
+     * the one that knows, so the host repeats itself rather than the author asking: it needs
+     * no new envelope, and it reuses the moment it already tells this peer which groups it is
+     * in.
+     *
+     * Asks the same questions [record] does, per group, because the spool is searched by
+     * author and knows nothing about who may hear the answer. Re-sending a count the author
+     * already has costs one small envelope and writes the same numbers again.
+     */
+    suspend fun countsOwedTo(author: String): List<Owed> =
+        reads.countsFor(author, RESEND_LIMIT).mapNotNull { row ->
+            val info = conversations.find(row.conversationId) ?: return@mapNotNull null
+            if (info.kind != ConversationKind.Group) return@mapNotNull null
+            if (info.ownerId != identity.peerId) return@mapNotNull null
+            if (author !in info.members) return@mapNotNull null
+            Owed(row.conversationId, row.messageUuid, row.readers, info.members.size)
+        }
+
     /** What a host knows after recording one read: who wrote the message, and the count. */
     data class Counted(val author: String, val readers: Int, val members: Int)
 
@@ -52,5 +82,13 @@ class GroupReadTally(
             // it -- and that is the denominator the author should see.
             members = info.members.size,
         )
+    }
+
+    private companion object {
+        /**
+         * How many of an author's messages are brought up to date on one connection. A read
+         * count is decoration on an old message; the recent ones are what anybody looks at.
+         */
+        const val RESEND_LIMIT = 50
     }
 }

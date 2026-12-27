@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 462 tests (commonTest + androidUnitTest), after any logic change
+./gradlew :shared:testDebugUnitTest                 # 477 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -232,6 +232,10 @@ real, interactions) are still proposals; do not describe them as existing.
   happened and skipped it. Asking again for a group already known would put both requests in
   flight before either answer is filed, which no watermark can stop, and every message arrives
   twice -- as it did.
+- **A bubble's spoken label must say what its visible one says.** A group message shows the
+  read count in place of the tick, and `describeMessage` went on saying "Sent" -- so a
+  screen-reader user heard the wrong thing while the screen read "Read by 1 of 2". Anything
+  that changes what a bubble shows changes `Descriptions.describeMessage` too.
 - **DAO tests run the real SQL, under Robolectric, in `androidUnitTest`.**
   `ConversationDaoTest` is the only place a query is executed rather than imitated by an
   in-memory fake, and `observeSummaries` is why it exists: it unions two sources, left-joins
@@ -267,8 +271,13 @@ real, interactions) are still proposals; do not describe them as existing.
   as the backlog (known, a group, hosted here, the reader is a member), the reader being the
   link's own identity and never a name off the envelope; the author comes from the spool, so a
   message the host never held cannot be acknowledged. A count for the host's *own* message is
-  written straight in rather than sent. Best effort: an author that is away is simply not told,
-  and **nothing re-sends a count**, so its message keeps the last tally it heard.
+  written straight in rather than sent. An author that is away is not told at the
+  time and is brought up to date when its link next comes up (`resendGroupReadCounts`, beside
+  the invites, which is the moment the host already has): the host is the one that knows, so it
+  repeats itself rather than the author asking, which needs no new envelope. `countsOwedTo`
+  asks the same four questions again, because the spool is searched by author and knows nothing
+  about who may hear the answer. Capped at 50 messages, newest first, so a reconnection costs
+  the same whatever a group's age; an older message keeps the last tally its author heard.
   The bubble shows the number instead of a tick, because a single tick in a group would mean
   "the host has it" -- true the moment it is sent, and nothing about anyone reading it.
 - **The chat list shows conversations that have no messages** (M4 §4.5). `observeSummaries` is

@@ -63,7 +63,8 @@ interface BlePeripheralServer {
      */
     /**
      * M4 §4.4 step 4: tells an author how many members have read one of its group messages.
-     * Best effort -- an author that is away is simply not told, and nothing re-sends it.
+     * Best effort -- an author that is away is not told at the time, and is brought up to date
+     * on its next connection (`IncomingMessageCoordinator.resendGroupReadCounts`).
      */
     suspend fun sendGroupRead(
         peerId: String,

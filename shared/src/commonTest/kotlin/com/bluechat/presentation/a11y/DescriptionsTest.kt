@@ -19,6 +19,28 @@ class DescriptionsTest {
     }
 
     @Test
+    fun ownGroupMessageSaysTheReadCountRatherThanTheStatus() {
+        // The bubble shows the count in place of the tick, so the spoken version must match.
+        // It said "Sent" while the screen said "Read by 1 of 2" (found on a device).
+        assertEquals(
+            "You, 10:42: Hello. Read by 1 of 2.",
+            describeMessage(
+                message("Hello", mine = true).copy(groupReaders = 1, groupMembers = 2),
+                "Ada",
+                "10:42",
+            ),
+        )
+    }
+
+    @Test
+    fun aDirectMessageStillSaysItsDeliveryStatus() {
+        assertEquals(
+            "You, 10:42: Hello. Sent.",
+            describeMessage(message("Hello", mine = true), "Ada", "10:42"),
+        )
+    }
+
+    @Test
     fun theirMessageIsAttributedToThemAndHasNoDeliveryState() {
         assertEquals("Ada, 10:42: Hi", describeMessage(message("Hi", mine = false), "Ada", "10:42"))
     }

@@ -47,7 +47,19 @@ fun describeMessage(message: ChatMessage, senderName: String?, time: String): St
     append(if (message.isFromLocalUser) "You" else senderName?.takeIf { it.isNotBlank() } ?: "Them")
     if (time.isNotEmpty()) append(", ").append(time)
     append(": ").append(message.message)
-    if (message.isFromLocalUser) append(". ").append(deliveryStatusLabel(message.deliveryStatus)).append('.')
+    if (message.isFromLocalUser) {
+        // A group message's bubble shows the read count in place of the tick, so the spoken
+        // version has to say the same thing. It said "Sent" while the screen said "Read by 1
+        // of 2" (found on a device).
+        val readers = message.groupReaders
+        val members = message.groupMembers
+        val status = if (readers != null && members != null) {
+            groupReadLabel(readers, members)
+        } else {
+            deliveryStatusLabel(message.deliveryStatus)
+        }
+        append(". ").append(status).append('.')
+    }
 }
 
 fun connectionStateLabel(state: ConnectionState): String = when (state) {

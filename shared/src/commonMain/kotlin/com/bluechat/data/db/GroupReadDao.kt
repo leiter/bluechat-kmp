@@ -16,6 +16,30 @@ interface GroupReadDao {
     @Query("SELECT COUNT(*) FROM group_read WHERE conversationId = :conversationId AND messageUuid = :messageUuid")
     suspend fun countFor(conversationId: String, messageUuid: String): Int
 
+    /**
+     * Every message [authorId] wrote that somebody has read, newest first, with its count.
+     *
+     * For telling an author what it missed while it was away. Joined against the spool
+     * because that is where authorship is recorded, which also bounds this to messages the
+     * host still holds. Capped: a reconnection should cost the same whether a group is a day
+     * or a year old, and an older message simply keeps the last tally its author heard.
+     */
+    @Query(
+        """
+        SELECT g.conversationId AS conversationId,
+               g.messageUuid AS messageUuid,
+               COUNT(r.readerId) AS readers
+        FROM group_relay g
+        JOIN group_read r
+          ON r.conversationId = g.conversationId AND r.messageUuid = g.messageUuid
+        WHERE g.senderId = :authorId
+        GROUP BY g.conversationId, g.messageUuid
+        ORDER BY MAX(g.sentAt) DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun countsFor(authorId: String, limit: Int): List<GroupReadCountRow>
+
     @Query("DELETE FROM group_read WHERE conversationId = :conversationId")
     suspend fun deleteConversation(conversationId: String)
 

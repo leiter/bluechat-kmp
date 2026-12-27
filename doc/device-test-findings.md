@@ -2264,7 +2264,6 @@ Carried here so it is in one place rather than spread across commit messages.
 
 | What | Where | Why it is left |
 |---|---|---|
-| Nothing re-sends a group read count | `IncomingMessageCoordinator.countGroupRead` | An author away when its message is read keeps the last tally it heard. The alternative is the author asking on connect, a round trip for a number that is decoration. |
 | A group's membership never shrinks | `rememberGroup` | Nobody is removed on the strength of a message; leaving a group is M6. |
 | iOS has run none of M4 | — | No Mac here. Compiled only, as for every milestone since M1. |
 
@@ -2329,3 +2328,40 @@ danger is joining that table in the FROM clause, and that is what the test now p
 
 The watermark was a separate line in the table; it is three lines of test once the
 infrastructure exists, so it went in with this.
+
+## Device session 2026-12-27 (eighth) — the read count an author never heard
+
+The last of the three open items. All three phones: the 7a hosting, the Pixel 2 as the author,
+the tablet as the second member. Two members are needed to produce this at all — a host sends
+itself no receipt, so with one member a member's message can never be read by anybody.
+
+**The fix:** the host re-sends on connection, beside the invites it already sends there. The
+host is the one that knows, so it repeats itself rather than the author asking, which needs no
+new envelope and no change on the member's side. `countsOwedTo` asks the same four questions as
+the rest of §4.4, because the spool is searched by author and knows nothing about who may hear
+the answer. Capped at 50 messages, newest first.
+
+| Check | Result |
+|---|---|
+| The tablet re-registers and both members announce `groups` | PASS |
+| A group made with both, both invited at once | PASS |
+| The Pixel 2 (a member) authors; it reaches the host and the tablet | PASS |
+| The author disconnects | PASS — the host shows one client left |
+| The tablet reads it; the host records the read | PASS — a `group_read` row for the tablet |
+| **The author, away, has no count** | PASS — `groupReaders` null, the old broken state |
+| **The author reconnects and is told** | **PASS — 1 of 2**, and the bubble reads "✓ Read by 1 of 2" |
+
+### #41 — the spoken label said "Sent" while the screen said "Read by 1 of 2"
+
+**Where:** `Descriptions.describeMessage`. Found by reading the accessibility tree in the check
+above rather than only the screenshot.
+
+**Root cause:** a group message shows the read count in place of the tick, and the description
+was still built from `deliveryStatus`. A sighted user saw the count; a screen-reader user was
+told "Sent".
+
+**Fix:** `describeMessage` uses `groupReadLabel` when a message carries a count. Re-verified on
+the device: `You, 4 min ago: read-while-im-gone. Read by 1 of 2.`
+
+**Worth keeping in mind:** a screenshot is not the whole UI. The count was right in the
+database, right on screen, and wrong in the one place nobody was looking at.

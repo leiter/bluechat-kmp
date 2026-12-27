@@ -14,8 +14,8 @@ import kotlin.test.assertNull
 class GroupReadTallyTest {
 
     private val identity = KeyPairIdentity.generate()
-    private val reads = InMemoryGroupReadDao()
     private val relay = InMemoryGroupRelayDao()
+    private val reads = InMemoryGroupReadDao(relay)
     private val directory = InMemoryConversationDirectory(localPeerId = identity.peerId)
     private val store = GroupRelayStore(relay, directory, identity)
     private val tally = GroupReadTally(reads, relay, directory, identity)
@@ -110,6 +110,90 @@ class GroupReadTallyTest {
         hostedGroup("anna", "bob")
 
         assertNull(tally.record(GROUP, "never-seen", reader = "bob"))
+    }
+
+    // ---- bringing an author that was away up to date -------------------------------------
+
+    @Test
+    fun `an author is owed the count of a message read while it was away`() = runTest {
+        hostedGroup("anna", "bob")
+        spool(author = "anna")
+        tally.record(GROUP, MESSAGE, reader = "bob")
+
+        val owed = tally.countsOwedTo("anna").single()
+
+        assertEquals(GROUP, owed.conversationId)
+        assertEquals(MESSAGE, owed.messageUuid)
+        assertEquals(1, owed.readers)
+        assertEquals(2, owed.members)
+    }
+
+    @Test
+    fun `nothing is owed for a message nobody has read`() = runTest {
+        hostedGroup("anna", "bob")
+        spool(author = "anna")
+
+        assertEquals(emptyList(), tally.countsOwedTo("anna"))
+    }
+
+    @Test
+    fun `an author is owed nothing for somebody else's message`() = runTest {
+        hostedGroup("anna", "bob")
+        spool(author = "anna")
+        tally.record(GROUP, MESSAGE, reader = "bob")
+
+        assertEquals(emptyList(), tally.countsOwedTo("bob"), "Bob read it - he did not write it")
+    }
+
+    @Test
+    fun `a group we do not host owes nobody anything`() = runTest {
+        // The spool is searched by author and knows nothing about which group it belongs to,
+        // so the same four questions are asked again here.
+        directory.seedGroup(GROUP, hostId = "somebody-else", members = listOf("anna", "bob"))
+        spool(author = "anna")
+        reads.keep(
+            com.bluechat.data.db.GroupReadEntity(
+                conversationId = GROUP, messageUuid = MESSAGE, readerId = "bob",
+            )
+        )
+
+        assertEquals(emptyList(), tally.countsOwedTo("anna"))
+    }
+
+    @Test
+    fun `somebody who has left the group is owed nothing`() = runTest {
+        hostedGroup("bob")
+        spool(author = "anna")
+        reads.keep(
+            com.bluechat.data.db.GroupReadEntity(
+                conversationId = GROUP, messageUuid = MESSAGE, readerId = "bob",
+            )
+        )
+
+        assertEquals(emptyList(), tally.countsOwedTo("anna"), "Anna is not a member")
+    }
+
+    @Test
+    fun `only the most recent messages are brought up to date`() = runTest {
+        // A reconnection should cost the same whether a group is a day or a year old.
+        hostedGroup("anna", "bob")
+        repeat(60) { n ->
+            store.keep(
+                Envelope.Text(
+                    senderId = "anna",
+                    messageId = "m$n",
+                    sentAt = n.toLong(),
+                    body = "anything",
+                    conversationId = GROUP,
+                )
+            )
+            tally.record(GROUP, "m$n", reader = "bob")
+        }
+
+        val owed = tally.countsOwedTo("anna")
+
+        assertEquals(50, owed.size)
+        assertEquals("m59", owed.first().messageUuid, "newest first")
     }
 
     private companion object {

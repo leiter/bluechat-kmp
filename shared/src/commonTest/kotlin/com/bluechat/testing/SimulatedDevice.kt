@@ -61,7 +61,7 @@ class SimulatedDevice(
     /** M4: a host's relay policy and its store-and-forward spool. */
     val groupRelayDao = InMemoryGroupRelayDao()
     val groupRelay = GroupRelayStore(groupRelayDao, conversationDirectory, identity)
-    val groupReadDao = InMemoryGroupReadDao()
+    val groupReadDao = InMemoryGroupReadDao(groupRelayDao)
     private val groupReads = GroupReadTally(groupReadDao, groupRelayDao, conversationDirectory, identity)
 
     private val groupAudience = GroupAudience(conversationDirectory, identity)

@@ -132,7 +132,13 @@ class IncomingMessageCoordinator(
                 // The other half (M4 §4.5): as a host, tell this peer about the groups it is
                 // in. Every time it connects, not only when the group is made -- a group is
                 // usually made while most of its members are nowhere near.
-                if (role == Role.SERVER) inviteToGroupsWeHost(message.peerId)
+                if (role == Role.SERVER) {
+                    inviteToGroupsWeHost(message.peerId)
+                    // And bring its own messages' read counts up to date: a count is sent
+                    // once, when the read arrives, so an author that was away then kept a
+                    // tally that was wrong until it sent something else.
+                    resendGroupReadCounts(message.peerId)
+                }
             }
 
             is PeerMessage.GroupInvite -> {
@@ -329,6 +335,27 @@ class IncomingMessageCoordinator(
      */
     private suspend fun inviteToGroupsWeHost(peerId: String) {
         runCatching { groupInvites.announceTo(peerId) }
+    }
+
+    /**
+     * Tells [peerId] what its own group messages' read counts are now (M4 §4.4 step 4).
+     *
+     * Only as the host, and only for groups this phone hosts -- [GroupReadTally.countsOwedTo]
+     * asks that. Best effort like the rest of it: a send that fails is tried again on the
+     * next connection, and the message keeps the last tally its author heard until then.
+     */
+    private suspend fun resendGroupReadCounts(peerId: String) {
+        runCatching {
+            groupReads.countsOwedTo(peerId).forEach { owed ->
+                server.sendGroupRead(
+                    peerId = peerId,
+                    conversationId = owed.conversationId,
+                    messageId = owed.messageUuid,
+                    readers = owed.readers,
+                    members = owed.members,
+                )
+            }
+        }
     }
 
     /**

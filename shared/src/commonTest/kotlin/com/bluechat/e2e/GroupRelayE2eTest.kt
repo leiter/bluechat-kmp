@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -448,6 +449,39 @@ class GroupRelayE2eTest {
         advanceUntilIdle()
 
         assertEquals(listOf("first", "second"), g.alice.messagesIn(GROUP).map { it.message })
+    }
+
+    @Test
+    fun `an author away when its message was read is told on its next connection`() = runTest {
+        // A count is sent once, when the read arrives. An author that was away then used to
+        // keep a tally that was simply wrong, for good.
+        val g = group()
+        g.alice.sender.sendToPeer(
+            conversationId = GROUP,
+            peerId = g.host.peerId,
+            text = "read this while I am gone",
+            topicId = GROUP,
+            peerAddress = g.host.address,
+        )
+        advanceUntilIdle()
+        val uuid = g.alice.messagesIn(GROUP).single().messageUuid
+
+        g.alice.client.disconnect()
+        advanceUntilIdle()
+
+        g.bob.client.sendReadReceipt(uuid, GROUP)
+        advanceUntilIdle()
+        assertNull(
+            g.alice.messagesIn(GROUP).single().groupReaders,
+            "she was not there to be told",
+        )
+
+        g.alice.client.connect(g.host.address)
+        advanceUntilIdle()
+
+        val mine = g.alice.messagesIn(GROUP).single()
+        assertEquals(1, mine.groupReaders, "and is brought up to date on arrival")
+        assertEquals(2, mine.groupMembers)
     }
 
     private companion object {

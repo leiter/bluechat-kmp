@@ -29,3 +29,10 @@ data class GroupReadEntity(
     /** The member that read it, taken from its link's gate -- never from the envelope. */
     val readerId: String,
 )
+
+/** One of an author's messages and how many members have read it ([GroupReadDao.countsFor]). */
+data class GroupReadCountRow(
+    val conversationId: String,
+    val messageUuid: String,
+    val readers: Int,
+)
