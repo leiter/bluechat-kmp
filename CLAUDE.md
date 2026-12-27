@@ -205,6 +205,17 @@ real, interactions) are still proposals; do not describe them as existing.
   rule**: three screens with three ideas of who the peer was is what defects #19, #26 and #27
   were, one bug per screen. `ChatUiState.canDisconnect` says whether the link is ours to drop,
   because only the ViewModel knows.
+- **A group opens the chat screen, and which role you have decides how** (M4 §4.4/§4.6).
+  As a **member** a group is mechanically a topic whose person is the host, so
+  `Routes.forConversation` sends it to `chat/<host address>?topic=<groupId>`: same screen, link,
+  outbox and receipts as any topic. As its **host** there is no one person behind it, so the
+  route is `chat/<groupId>` and `ChatViewModel.sendMessage` fans out through
+  `MessageSender.sendToGroup` → `BlePeripheralServer.sendToGroup`, which builds and signs the
+  envelope **once**, spools it, then sends it on each member's link. Building it once is what
+  makes the spooled copy the same message, `sentAt` included, which the signature covers. A
+  host's own group message counts as **sent once it is held**: a member that is away is what the
+  backlog is for, not a failure. Only the pre-M4 `broadcast` thread still has its own screen --
+  it has no membership and no host to resolve.
 - **Navigation:** string routes (`presentation/navigation/Routes.kt`), wired in
   `composeApp/.../App.kt`. The start destination is `conversations`; on wide screens the list
   is a pane beside the NavHost instead. A topic opens its person's chat screen with

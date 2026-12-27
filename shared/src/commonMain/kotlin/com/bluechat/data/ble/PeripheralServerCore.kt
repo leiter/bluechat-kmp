@@ -399,6 +399,26 @@ internal class PeripheralServerCore<C : Any>(
         return ids.count { awaitHandshake(it) && send(it, envelope, Mode.BestEffort) }
     }
 
+    /**
+     * One message to a whole group we host (M4 §4.4), kept for whoever is away (D3).
+     *
+     * The envelope is built **once** and signed once, then sent on each member's own link, which
+     * re-seals it per link. Building it once is what makes the copy in the backlog the same
+     * message the connected members got, down to `sentAt` -- which the signature covers.
+     *
+     * Our own group messages are spooled here, and not by [relayToGroup], which only ever sees
+     * what arrives from somebody else. Without this a member that was away would be caught up on
+     * every message except the host's.
+     */
+    suspend fun sendToGroup(conversationId: String, messageId: String, body: String): Int {
+        val members = groupAudience(conversationId, identity.peerId)
+        if (members.isEmpty()) return 0
+        val envelope = textEnvelope(messageId, body, conversationId)
+        spoolGroupMessage(envelope)
+        val links = withContext(confined) { members.mapNotNull { linkFor(it) } }
+        return links.count { awaitHandshake(it) && send(it, envelope, Mode.BestEffort) }
+    }
+
     /** Best effort: does nothing if [peerId] is no longer connected. Addressed as [sendTo]. */
     suspend fun sendReadReceipt(peerId: String, messageId: String) {
         val id = withContext(confined) { linkFor(peerId) } ?: return

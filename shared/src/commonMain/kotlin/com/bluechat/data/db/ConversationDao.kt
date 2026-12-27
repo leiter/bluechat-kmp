@@ -51,7 +51,8 @@ interface ConversationDao {
             COALESCE(v.isMuted, 0) AS isMuted,
             COALESCE(v.isArchived, 0) AS isArchived,
             v.kind AS kind,
-            v.title AS title
+            v.title AS title,
+            v.ownerId AS ownerId
         FROM chat_messages m
         LEFT JOIN conversations v ON v.conversationId = m.conversationId
         -- A direct chat's id is the contact's id. A topic's contact is its one other member
@@ -62,6 +63,10 @@ interface ConversationDao {
                 SELECT contactId FROM conversation_members
                 WHERE conversationId = m.conversationId LIMIT 1
             )
+            -- M4: a group is reached through its host, so that is the contact whose address
+            -- matters. For a group of our own the host is us, we are in nobody's contacts, and
+            -- the join finds nothing -- which is right: a host dials no one.
+            WHEN v.kind = 'Group' THEN v.ownerId
             ELSE m.conversationId
         END
         GROUP BY m.conversationId

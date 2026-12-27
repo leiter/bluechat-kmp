@@ -49,6 +49,15 @@ object Routes {
         // A topic opens the same screen as the direct chat with its person, told which topic.
         val topic = conversation.conversationId.takeIf { conversation.kind == ConversationKind.Topic }
         return when {
+            // A real group (M4). As a *member* it is mechanically a topic whose person is the
+            // host: same screen, same link, same outbox, with the group's id on each message.
+            // As its *host* there is no one person to open, so the screen is keyed on the group
+            // itself and sends to every member.
+            conversation.isGroup && conversation.hostId != null ->
+                conversation.peerTransportId?.let { chat(it, conversation.conversationId) }
+                    ?: chat(conversation.conversationId)
+            // The pre-M4 broadcast thread has no membership and no host: nothing for the group
+            // screen to resolve, so it keeps its own.
             conversation.isGroup -> BROADCAST
             serverSide && conversation.peerTransportId != null -> chat(conversation.peerTransportId, topic)
             topic != null -> chat(conversation.peerId ?: conversation.peerTransportId ?: topic, topic)

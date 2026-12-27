@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.domain.notification.ConversationVisibility
@@ -116,10 +117,10 @@ class ChatViewModel(
         peerAddressFlow,
     ) { connected, address -> connected == null || connected == address }
 
-    /** A topic is called by its own name; the direct chat, after the peer. */
+    /** A topic or group is called by its own name; the direct chat, after the peer. */
     private val title: Flow<String?> = peerId.flatMapLatest(peerDirectory::observeDisplayName)
-        .combine(flow { emit(topicId?.let { conversationDirectory?.find(it)?.title }) }) { peer, topic ->
-            topic ?: peer
+        .combine(flow { emit(conversationDirectory?.find(topicId ?: transportId)?.title) }) { peer, own ->
+            own ?: peer
         }
 
     /** True while this peer is one of our clients: it reaches us, rather than us it. */
@@ -148,7 +149,20 @@ class ChatViewModel(
     /** The connection as this screen sees it, and whether this screen is the one holding it. */
     private data class Link(val state: ConnectionState, val ours: Boolean)
 
-    private val reachable: Flow<Link> = combine(
+    /**
+     * For a group we host: whether any of its members is connected, which is as much as
+     * "connected" can mean for a group -- there is no one link behind it.
+     *
+     * `null` for anything else, so the ordinary peer rules below decide. A member's group chat
+     * is not this case: it runs on the host's own link, like any topic.
+     */
+    private val groupReach: Flow<ConnectionState?> = server.connectedClients.map { clients ->
+        val group = hostedGroup() ?: return@map null
+        val members = conversationDirectory?.find(group)?.members.orEmpty()
+        if (clients.any { it.peerId in members }) ConnectionState.Connected else ConnectionState.Disconnected
+    }
+
+    private val peerReach: Flow<Link> = combine(
         bleController.connectionState,
         linkIsOurs,
         isOurClient,
@@ -162,6 +176,11 @@ class ChatViewModel(
             ours -> Link(state, ours = state == ConnectionState.Connected)
             else -> Link(ConnectionState.Disconnected, ours = false)
         }
+    }
+
+    /** A group of ours answers for itself; everything else is one peer. Never ours to drop. */
+    private val reachable: Flow<Link> = combine(groupReach, peerReach) { group, peer ->
+        group?.let { Link(it, ours = false) } ?: peer
     }
 
     private val messages = conversationKey.flatMapLatest(chatRepository::getMessagesForConversation)
@@ -241,6 +260,13 @@ class ChatViewModel(
         // the name the sender's own guard short-circuits and the message goes over whatever
         // link happens to be up -- see [linkIsOurs].
         viewModelScope.launch {
+            // A group of our own has no one person behind it: the message goes to every member,
+            // and is kept for those that are away (M4 §4.4). A group we only belong to is a
+            // topic whose person is the host, which the branch below already handles.
+            hostedGroup()?.let { group ->
+                sender.sendToGroup(group, text)
+                return@launch
+            }
             val peer = peerNow()
             sender.sendToPeer(
                 conversationId = topicId ?: peer,
@@ -252,6 +278,18 @@ class ChatViewModel(
             )
         }
     }
+
+    /**
+     * The id of the group this screen hosts, or `null` when it is not one.
+     *
+     * A screen keyed on a group's own id can only be its host's: a member reaches a group
+     * through the host, so its route names that person and carries the group as a topic
+     * ([Routes.forConversation]).
+     */
+    private suspend fun hostedGroup(): String? = conversationDirectory
+        ?.find(transportId)
+        ?.takeIf { it.kind == ConversationKind.Group }
+        ?.conversationId
 
     /**
      * Tells the peer we have seen everything of theirs that is on screen.

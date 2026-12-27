@@ -159,6 +159,58 @@ class GroupRelayE2eTest {
         assertTrue(signed.authorSignature != null)
     }
 
+    @Test
+    fun `a message from the host reaches every member - M4`() = runTest {
+        val g = group()
+
+        g.host.sender.sendToGroup(GROUP, "from the host")
+        advanceUntilIdle()
+
+        assertEquals(listOf("from the host"), g.alice.messagesIn(GROUP).map { it.message })
+        assertEquals(listOf("from the host"), g.bob.messagesIn(GROUP).map { it.message })
+    }
+
+    @Test
+    fun `the host keeps its own messages too - for whoever was away`() = runTest {
+        // The relay only ever sees what arrives from somebody else, so a host's own sends used
+        // to be the one thing a member could never catch up on.
+        val air = SimulatedAir(frameSize = 20)
+        val host = SimulatedDevice(air, "Host", deviceScope())
+        val alice = SimulatedDevice(air, "Alice", deviceScope())
+        val bob = SimulatedDevice(air, "Bob", deviceScope())
+        host.server.startAdvertising()
+        advanceUntilIdle()
+        host.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(alice.peerId, bob.peerId))
+        alice.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(host.peerId, bob.peerId))
+        bob.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(host.peerId, alice.peerId))
+
+        // Nobody is connected at all when the host writes it.
+        host.sender.sendToGroup(GROUP, "said while you were all out")
+        advanceUntilIdle()
+
+        bob.client.connect(host.address)
+        advanceUntilIdle()
+
+        assertEquals(listOf("said while you were all out"), bob.messagesIn(GROUP).map { it.message })
+    }
+
+    @Test
+    fun `a host's group message counts as sent even with nobody connected`() = runTest {
+        // It is held for the members, which is what a hosted group means; calling that a failure
+        // would put "Failed" on a message every member will receive.
+        val air = SimulatedAir(frameSize = 20)
+        val host = SimulatedDevice(air, "Host", deviceScope())
+        val alice = SimulatedDevice(air, "Alice", deviceScope())
+        host.server.startAdvertising()
+        advanceUntilIdle()
+        host.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(alice.peerId))
+
+        host.sender.sendToGroup(GROUP, "to an empty room")
+        advanceUntilIdle()
+
+        assertEquals(1, host.groupRelayDao.held.size, "held for the members")
+    }
+
     private companion object {
         const val GROUP = "group-1"
     }

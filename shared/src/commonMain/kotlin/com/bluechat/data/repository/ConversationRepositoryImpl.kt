@@ -75,6 +75,7 @@ private fun ConversationSummaryRow.toDomain(): Conversation {
         previewIsFromLocalUser = previewIsFromLocalUser,
         unreadCount = unreadCount,
         isGroup = isGroup,
+        hostId = ownerId.takeIf { isGroup && conversationId != Conversation.BROADCAST_ID },
         isKnownContact = contactId != null,
         peerTransportId = peerTransportId,
         peerReachedAsServer = peerReachedAsServer,

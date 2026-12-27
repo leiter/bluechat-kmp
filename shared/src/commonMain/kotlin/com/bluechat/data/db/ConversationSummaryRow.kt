@@ -26,4 +26,6 @@ data class ConversationSummaryRow(
     val kind: String? = null,
     /** M2: a topic's or group's own name. */
     val title: String? = null,
+    /** M4: a group's host, which is what tells one this phone hosts from one it belongs to. */
+    val ownerId: String? = null,
 )

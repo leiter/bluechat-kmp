@@ -394,6 +394,9 @@ class IosBlePeripheralServer(
     override suspend fun sendTo(peerId: String, messageId: String, body: String, conversationId: String?) =
         core.sendTo(peerId, messageId, body, conversationId)
 
+    override suspend fun sendToGroup(conversationId: String, messageId: String, body: String): Int =
+        core.sendToGroup(conversationId, messageId, body)
+
     override suspend fun sendReadReceipt(peerId: String, messageId: String) =
         core.sendReadReceipt(peerId, messageId)
 

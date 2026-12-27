@@ -14,6 +14,11 @@ data class Conversation(
     val previewIsFromLocalUser: Boolean,
     val unreadCount: Int,
     val isGroup: Boolean,
+    /**
+     * M4: a group's host. `null` for a direct chat, a topic, and the pre-M4 broadcast thread,
+     * which has no membership and no host of record.
+     */
+    val hostId: String? = null,
     val isKnownContact: Boolean,
     /**
      * Where this peer was last reachable, or `null` for the group thread / an unknown peer.

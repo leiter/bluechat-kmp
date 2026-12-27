@@ -45,6 +45,18 @@ interface BlePeripheralServer {
      * Tells one client we have read its message [messageId] (C3). Best effort: does nothing
      * if that peer is no longer connected. Addressed by identity, as [sendTo].
      */
+    /**
+     * M4 §4.4: sends one message to every member of a group **this phone hosts**, and keeps it
+     * for the members that are away (D3).
+     *
+     * Separate from [sendToAll], which goes to whoever is connected and carries no conversation
+     * id: this is addressed to a group's membership, which is not the same set. Members that are
+     * not connected are not an error -- they are what the backlog is for.
+     *
+     * @return how many members it reached now.
+     */
+    suspend fun sendToGroup(conversationId: String, messageId: String, body: String): Int
+
     suspend fun sendReadReceipt(peerId: String, messageId: String)
 
     fun release()

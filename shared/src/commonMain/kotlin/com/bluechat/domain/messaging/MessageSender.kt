@@ -121,6 +121,21 @@ class MessageSender(
     }
 
     /**
+     * To every member of a group **this phone hosts** (M4 §4.4), kept for those that are away.
+     *
+     * Not [broadcast]: that goes to whoever is connected and carries no conversation id, so it
+     * lands in every client's old group thread. This is addressed to a membership, and a member
+     * that is away is not a failure -- it is what the host's backlog exists for. So the message
+     * counts as sent once it is held, even if nobody is connected at all.
+     */
+    suspend fun sendToGroup(conversationId: String, text: String): Outcome {
+        if (text.isBlank()) return Outcome.Impossible
+        val messageId = Uuid.random().toString()
+        val id = store(conversationId, text, messageId, DeliveryStatus.Sending)
+        return record(id) { server.sendToGroup(conversationId, messageId, text) }
+    }
+
+    /**
      * A reply typed into [conversationId]'s notification. Goes the way a tap on that row of the
      * chat list would open it: the role the peer was last reached in, recorded on its contact
      * (defect #19), or the live client list for a peer never reached yet.
@@ -186,9 +201,17 @@ class MessageSender(
      * of is refused too -- there is then nobody to check.
      */
     private suspend fun carriesTopics(topicId: String): Boolean {
+        val info = directory.find(topicId) ?: return false
+        if (info.kind == ConversationKind.Group) {
+            // M4: a group message is handed to the host, which has to be able to relay it, so
+            // the host's `groups` is what matters -- not some member's `conversations`. Reaching
+            // here at all means we are a member: a host's own sends go through [sendToGroup].
+            val host = info.ownerId ?: return false
+            return peers.contactFor(host)?.supports(PeerProtocol.GROUPS) == true
+        }
         // The topic's other member, not whatever address we are connected to: the answer is the
         // same in both roles, and it does not depend on a live link.
-        val member = directory.find(topicId)?.members?.firstOrNull() ?: return false
+        val member = info.members.firstOrNull() ?: return false
         return peers.contactFor(member)?.supports(PeerProtocol.CONVERSATIONS) == true
     }
 

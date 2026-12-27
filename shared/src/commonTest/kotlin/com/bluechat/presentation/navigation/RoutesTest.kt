@@ -62,6 +62,32 @@ class RoutesTest {
         assertNull(Routes.selectedConversationId(Routes.CHAT, "unknown", all))
     }
 
+    // ---- M4: where a group opens ----
+
+    @Test
+    fun `a group we belong to opens the host's chat - carrying the group - M4`() {
+        // Mechanically a topic whose person is the host: same screen, same link, same outbox.
+        val group = conversation("group-1", isGroup = true, transportId = "AA:HOST").copy(hostId = "host")
+
+        assertEquals("chat/AA:HOST?topic=group-1", Routes.forConversation(group, serverSide = false))
+    }
+
+    @Test
+    fun `a group we host opens on its own id - there is no one person behind it`() {
+        // A host dials nobody, so its row carries no address and the screen is the group's.
+        val group = conversation("group-1", isGroup = true, transportId = null).copy(hostId = "us")
+
+        assertEquals("chat/group-1", Routes.forConversation(group, serverSide = true))
+    }
+
+    @Test
+    fun `the old broadcast thread still opens its own screen`() {
+        // No membership and no host, so there is nothing for the group screen to resolve.
+        val broadcast = conversation(Conversation.BROADCAST_ID, isGroup = true)
+
+        assertEquals(Routes.BROADCAST, Routes.forConversation(broadcast, serverSide = true))
+    }
+
     private fun conversation(id: String, isGroup: Boolean = false, transportId: String? = null) = Conversation(
         conversationId = id,
         title = id,

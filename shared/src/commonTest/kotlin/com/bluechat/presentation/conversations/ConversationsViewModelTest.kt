@@ -555,6 +555,14 @@ class FakePeripheralServer : BlePeripheralServer {
     /** (peerId, messageId) of every read receipt sent. */
     val sentReadReceipts = mutableListOf<Pair<String, String>>()
 
+    /** M4: what was sent to a group here, as (conversationId, body). */
+    val groupSends = mutableListOf<Pair<String, String>>()
+
+    override suspend fun sendToGroup(conversationId: String, messageId: String, body: String): Int {
+        groupSends += conversationId to body
+        return 1
+    }
+
     override suspend fun sendReadReceipt(peerId: String, messageId: String) {
         sentReadReceipts += peerId to messageId
     }
