@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -231,6 +232,11 @@ internal class PeripheralServerCore<C : Any>(
                 RememberedLink(admitted.senderId, client.gate.verified, client.profileName, client.gate.exportSession()),
             )
             client.peerAdmitted.complete(Unit)
+            // The link and the identity meet here, and this is the only place they do. Settle
+            // it now, so the rest of the app can pick a peer out of the client list by who
+            // they are instead of guessing from the address they arrived on.
+            dropStaleLinksFor(admitted.senderId, keep = id)
+            publish()
         }
         admitted.toPeerMessage(id)?.let(_incomingMessages::tryEmit)
     }
@@ -273,8 +279,25 @@ internal class PeripheralServerCore<C : Any>(
 
     // --- Sending. ---------------------------------------------------------------------------
 
-    /** @throws IllegalStateException if [id] is not connected, or leaves part-way. */
-    suspend fun sendTo(id: String, messageId: String, body: String, conversationId: String? = null) {
+    /**
+     * Sends to the peer [peerId], over whichever link it is reachable on now.
+     *
+     * Addressed by identity, not by address: an address can be one the peer has already left,
+     * and a send to a dead address is the mistake behind #26 and #27. Resolved at the moment
+     * of sending, because a link that was right when the screen opened may not be.
+     *
+     * @throws IllegalStateException if [peerId] is not connected, or leaves part-way.
+     */
+    suspend fun sendTo(peerId: String, messageId: String, body: String, conversationId: String? = null) {
+        val id = awaitLinkFor(peerId) ?: if (anyUnidentified()) {
+            // A phone is connected and silent. Say so, for the same reason the timeout below
+            // does: the chat only shows "Failed", and this is the one explanation the user
+            // cannot guess (M3).
+            reportError(HANDSHAKE_TIMEOUT_MESSAGE)
+            error(HANDSHAKE_TIMEOUT_MESSAGE)
+        } else {
+            error("$peerId is not connected")
+        }
         if (!awaitHandshake(id)) {
             // The chat screen only marks the message Failed; this says why. Retracted when the
             // client gets our profile (sendProfileTo) or leaves.
@@ -294,8 +317,9 @@ internal class PeripheralServerCore<C : Any>(
         return ids.count { awaitHandshake(it) && send(it, envelope, Mode.BestEffort) }
     }
 
-    /** Best effort: does nothing if [id] is no longer connected. */
-    suspend fun sendReadReceipt(id: String, messageId: String) {
+    /** Best effort: does nothing if [peerId] is no longer connected. Addressed as [sendTo]. */
+    suspend fun sendReadReceipt(peerId: String, messageId: String) {
+        val id = withContext(confined) { linkFor(peerId) } ?: return
         if (!awaitHandshake(id)) return
         send(id, Envelope.ReadReceipt(senderId = identity.peerId, messageId = messageId), Mode.BestEffort)
     }
@@ -398,7 +422,56 @@ internal class PeripheralServerCore<C : Any>(
     }
 
     private fun publish() {
-        _connectedClients.value = clients.map { (id, client) -> ConnectedClient(identifier = id, name = client.name) }
+        _connectedClients.value = clients.map { (id, client) ->
+            // The peer id travels with the link. It used to stop here, and every screen then
+            // had to work back from the address to the person through the contacts table --
+            // which lags the link by a database write, and is wrong outright once the address
+            // has rotated (defects #26, #27).
+            ConnectedClient(identifier = id, name = client.name, peerId = client.gate.peerId)
+        }
+    }
+
+    /** The link [peerId] is reachable on now, or `null` if no admitted client claims it. */
+    private fun linkFor(peerId: String): String? =
+        clients.entries.firstOrNull { it.value.gate.peerId == peerId }?.key
+
+    /**
+     * [linkFor], but willing to wait out a handshake.
+     *
+     * A client only becomes addressable when its profile is admitted, so a peer whose link is
+     * still shaking hands cannot be named yet -- and failing instantly would turn the ordinary
+     * "it just reconnected" case into a dead end. If any connected client is still unidentified
+     * it may be the one we want, so wait as long as a handshake is allowed to take.
+     */
+    private suspend fun awaitLinkFor(peerId: String): String? {
+        withContext(confined) { linkFor(peerId) }?.let { return it }
+        if (withContext(confined) { clients.values.none { it.gate.peerId == null } }) return null
+        return withTimeoutOrNull(HANDSHAKE_TIMEOUT_MILLIS) {
+            connectedClients.mapNotNull { list -> list.firstOrNull { it.peerId == peerId }?.identifier }.first()
+        }
+    }
+
+    /** Whether some client is connected but has not said who it is; see [awaitLinkFor]. */
+    private suspend fun anyUnidentified(): Boolean =
+        withContext(confined) { clients.values.any { it.gate.peerId == null } }
+
+    /**
+     * Forgets every link but [keep] that claims [peerId].
+     *
+     * A client that rotated its address arrives as a *new* entry, so another link claiming the
+     * same peer is the one it just left. Without this the peer sits in the list twice and
+     * [linkFor] can hand a send to the corpse. Android reports the old link gone promptly; iOS
+     * learns only when notifications stop, so the overlap can last -- and the more clients a
+     * server holds, the likelier it is that one of them is mid-rotation.
+     */
+    private fun dropStaleLinksFor(peerId: String, keep: String) {
+        val stale = clients.filterKeys { it != keep }.filterValues { it.gate.peerId == peerId }.keys.toList()
+        for (id in stale) {
+            bleLog("Server", "$peerId is back on $keep; dropping its old link $id")
+            linkMemory?.forget(id)
+            codec.forget(id)
+            clients.remove(id)
+        }
     }
 
     private fun onConfined(block: () -> Unit) {

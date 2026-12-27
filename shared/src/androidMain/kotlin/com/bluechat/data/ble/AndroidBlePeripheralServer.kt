@@ -562,11 +562,11 @@ class AndroidBlePeripheralServer(
 
     override suspend fun sendToAll(messageId: String, body: String) = core.sendToAll(messageId, body)
 
-    override suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String?) =
-        core.sendTo(transportId, messageId, body, conversationId)
+    override suspend fun sendTo(peerId: String, messageId: String, body: String, conversationId: String?) =
+        core.sendTo(peerId, messageId, body, conversationId)
 
-    override suspend fun sendReadReceipt(transportId: String, messageId: String) =
-        core.sendReadReceipt(transportId, messageId)
+    override suspend fun sendReadReceipt(peerId: String, messageId: String) =
+        core.sendReadReceipt(peerId, messageId)
 
     /**
      * Sends one frame and waits for the stack to acknowledge it through [onNotificationSent],

@@ -520,8 +520,14 @@ class FakePeripheralServer : BlePeripheralServer {
         _incomingMessages.emit(message)
     }
 
+    /** Clients reached at an address, identified by themselves; see [ConnectedClient]. */
     fun setClients(vararg identifiers: String) {
-        _connectedClients.value = identifiers.map { ConnectedClient(it, null) }
+        _connectedClients.value = identifiers.map { ConnectedClient(it, null, peerId = it) }
+    }
+
+    /** Clients whose address and identity differ, as they do once an address has rotated. */
+    fun setClientsAt(vararg clients: Pair<String, String?>) {
+        _connectedClients.value = clients.map { (address, peer) -> ConnectedClient(address, null, peerId = peer) }
     }
 
     override val lastError = MutableStateFlow<String?>(null)
@@ -532,10 +538,11 @@ class FakePeripheralServer : BlePeripheralServer {
         private set
     override fun startAdvertising() { startCount++ }
     override fun stopAdvertising() { stopCount++ }
-    /** Transport id, body and conversation id of every message sent to one client. */
+    /** Peer id, body and conversation id of every message sent to one client. */
     val sentTo = mutableListOf<Triple<String, String, String?>>()
-    override suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String?) {
-        sentTo += Triple(transportId, body, conversationId)
+    override suspend fun sendTo(peerId: String, messageId: String, body: String, conversationId: String?) {
+        check(_connectedClients.value.any { it.peerId == peerId }) { "$peerId is not connected" }
+        sentTo += Triple(peerId, body, conversationId)
     }
     /** Bodies handed to [sendToAll], and how many clients the next one reaches. */
     val sentToAll = mutableListOf<String>()
@@ -545,11 +552,11 @@ class FakePeripheralServer : BlePeripheralServer {
         return sendToAllReaches
     }
 
-    /** (transportId, messageId) of every read receipt sent. */
+    /** (peerId, messageId) of every read receipt sent. */
     val sentReadReceipts = mutableListOf<Pair<String, String>>()
 
-    override suspend fun sendReadReceipt(transportId: String, messageId: String) {
-        sentReadReceipts += transportId to messageId
+    override suspend fun sendReadReceipt(peerId: String, messageId: String) {
+        sentReadReceipts += peerId to messageId
     }
     override fun release() {}
 }

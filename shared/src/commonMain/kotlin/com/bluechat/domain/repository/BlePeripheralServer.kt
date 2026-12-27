@@ -29,19 +29,23 @@ interface BlePeripheralServer {
     suspend fun sendToAll(messageId: String, body: String): Int
 
     /**
-     * Sends to one client, addressed by its transport id.
+     * Sends to one client, addressed by **who it is**, not by the address it is reached at.
      *
-     * @throws IllegalStateException if that client is not connected, so the caller can mark
+     * The server holds the mapping, because it is the only part of the app that learns a
+     * link's identity at the moment the link comes up. A caller passing an address instead
+     * could name one the peer had already left -- the mistake behind defects #26 and #27.
+     *
+     * @throws IllegalStateException if that peer is not connected, so the caller can mark
      *   the message Failed. It used to return quietly, and the message showed as Sent although
      *   nothing went out. (Read receipts, by contrast, stay best effort.)
      */
-    suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String? = null)
+    suspend fun sendTo(peerId: String, messageId: String, body: String, conversationId: String? = null)
 
     /**
      * Tells one client we have read its message [messageId] (C3). Best effort: does nothing
-     * if that client is no longer connected.
+     * if that peer is no longer connected. Addressed by identity, as [sendTo].
      */
-    suspend fun sendReadReceipt(transportId: String, messageId: String)
+    suspend fun sendReadReceipt(peerId: String, messageId: String)
 
     fun release()
 }

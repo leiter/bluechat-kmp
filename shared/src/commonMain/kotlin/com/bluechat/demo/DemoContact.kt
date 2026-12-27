@@ -84,10 +84,12 @@ internal class DemoContact(
 
     private suspend fun answerAsServer(message: PeerMessage.Text) {
         delay(replyDelay(message.body, READ_DELAY_MILLIS))
-        server.sendReadReceipt(message.transportId, message.messageId)
+        // By identity: the server addresses a client by who it is, not by the link the
+        // message happened to arrive on.
+        server.sendReadReceipt(message.peerId, message.messageId)
         delay(TYPING_MILLIS)
         // The other side may have left meanwhile; a demo reply is not worth an error.
-        runCatching { server.sendTo(message.transportId, newId(), replyTo(message.body)) }
+        runCatching { server.sendTo(message.peerId, newId(), replyTo(message.body)) }
     }
 
     private suspend fun answerAsClient(message: PeerMessage.Text) {

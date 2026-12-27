@@ -98,12 +98,18 @@ class MessageSender(
         }
     }
 
-    /** Through our server, to the client [clientId]. There is no outbox on this side. */
-    suspend fun sendAsServer(conversationId: String, clientId: String, text: String, topicId: String? = null): Outcome {
+    /**
+     * Through our server, to the peer [peerId]. There is no outbox on this side.
+     *
+     * The peer is named by identity; the server resolves which link that is at the moment of
+     * sending. Handing it an address instead let a message go to whoever happened to be on
+     * the other end of it (#26, #27).
+     */
+    suspend fun sendAsServer(conversationId: String, peerId: String, text: String, topicId: String? = null): Outcome {
         if (topicId != null && !carriesTopics(topicId)) return Outcome.Impossible
         val messageId = Uuid.random().toString()
         val id = store(conversationId, text, messageId, DeliveryStatus.Sending)
-        return record(id) { server.sendTo(clientId, messageId, text, topicId) }
+        return record(id) { server.sendTo(peerId, messageId, text, topicId) }
     }
 
     /** To every client of our server, in the group thread. */
@@ -127,10 +133,19 @@ class MessageSender(
         if (conversation.isGroup) return broadcast(conversationId, text)
         val address = conversation.peerTransportId ?: return Outcome.Impossible
         val topicId = conversationId.takeIf { conversation.kind == ConversationKind.Topic }
+        val peerId = conversation.peerId
         val serverSide = conversation.peerReachedAsServer
-            ?: server.connectedClients.value.any { it.identifier == address }
-        return if (serverSide) sendAsServer(conversationId, address, text, topicId)
-        else sendAsClient(conversationId, text, topicId, peerAddress = address)
+            // Identity, not address: the client list is keyed on who each client is, and the
+            // address on a conversation row can be one its peer has already left.
+            ?: (peerId != null && server.connectedClients.value.any { it.peerId == peerId })
+        return when {
+            !serverSide -> sendAsClient(conversationId, text, topicId, peerAddress = address)
+            // A client of ours is addressed by identity, so one we cannot name we cannot
+            // reply to. In practice a conversation only exists once its peer has announced
+            // itself, so this is the unreachable arm of the three.
+            peerId == null -> Outcome.Impossible
+            else -> sendAsServer(conversationId, peerId, text, topicId)
+        }
     }
 
     /**

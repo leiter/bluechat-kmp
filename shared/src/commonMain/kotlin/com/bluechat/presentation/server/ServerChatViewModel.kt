@@ -5,6 +5,7 @@ import com.bluechat.domain.model.ConnectionState
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import com.bluechat.domain.repository.ConversationDirectory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +19,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.onEach
@@ -46,23 +49,61 @@ class ServerChatViewModel(
 
     private val _uiState = MutableStateFlow(ChatUiState())
 
-    /** The direct chat's key, or the topic's id (M2). */
-    private val conversationKey: Flow<String> =
-        if (topicId != null) flowOf(topicId) else peerDirectory.observeConversationKey(transportId)
+    /**
+     * Who this screen is about, learned once and then kept.
+     *
+     * The route hands us an address, which is all the server screen knows about a client it
+     * has never met. An address is not a peer: the client's rotates every radio cycle, and
+     * when it did, this screen lost its conversation, its title and its connection state, and
+     * filed what was typed under a dead address (defect #27).
+     *
+     * Two sources, in that order of authority. The connected client list carries each link's
+     * identity now that the server publishes it, and it is current the instant the link is
+     * admitted. The contacts table is the fallback for a client that is not connected at all,
+     * and lags the link by a database write. Once either has answered, the answer sticks --
+     * neither can find a peer by an address it has already left, so letting the id go would
+     * put us straight back where we started.
+     */
+    private val peerId: StateFlow<String> = combine(
+        server.connectedClients,
+        peerDirectory.observeContact(transportId),
+    ) { clients, contact ->
+        clients.firstOrNull { it.identifier == transportId }?.peerId ?: contact?.contactId
+    }
+        .runningFold(transportId) { known, found -> found ?: known }
+        .distinctUntilChanged()
+        // Hot, and started with the screen: `first()` on a cold `runningFold` hands back its
+        // seed -- the route's address -- so every send and every receipt went out addressed
+        // to the link again instead of the peer.
+        .stateIn(viewModelScope, SharingStarted.Eagerly, transportId)
+
+    /** The direct chat's key, or the topic's id (M2). A direct chat is keyed on its peer. */
+    private val conversationKey: Flow<String> = if (topicId != null) flowOf(topicId) else peerId
 
     /** A topic is called by its own name; the direct chat, after the client. */
-    private val title: Flow<String?> = peerDirectory.observeDisplayName(transportId)
+    private val title: Flow<String?> = peerId.flatMapLatest(peerDirectory::observeDisplayName)
         .combine(flow { emit(topicId?.let { conversationDirectory?.find(it)?.title }) }) { peer, topic ->
             topic ?: peer
         }
+
+    /**
+     * Whether this screen's peer is one of the clients connected right now.
+     *
+     * By identity. Comparing the route's address to [ConnectedClient.identifier] said
+     * "Not connected" about a client that was connected and listed, under a new address
+     * (defect #27), and says nothing at all about *which* client a link belongs to.
+     */
+    private val isConnected: Flow<Boolean> = combine(server.connectedClients, peerId) { clients, id ->
+        clients.any { it.peerId == id }
+    }
 
     val state = combine(
         _uiState,
         conversationKey.flatMapLatest(chatRepository::getMessagesForConversation),
         title,
-        server.connectedClients,
-        peerDirectory.observePeerIdentity(transportId),
-    ) { ui, messages, peerName, clients, peerIdentity ->
+        isConnected,
+        peerId.flatMapLatest(peerDirectory::observePeerIdentity),
+    ) { ui, messages, peerName, connected, peerIdentity ->
         ui.copy(
             messages = messages,
             deviceName = peerName,
@@ -78,11 +119,7 @@ class ServerChatViewModel(
             // separate `isConnected` that nothing displayed, so the screen claimed "Connected"
             // for a client that had walked away, and its tests passed on the unread field
             // (device session 2026-12-26).
-            connectionState = if (clients.any { it.identifier == transportId }) {
-                ConnectionState.Connected
-            } else {
-                ConnectionState.Disconnected
-            },
+            connectionState = if (connected) ConnectionState.Connected else ConnectionState.Disconnected,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
 
@@ -91,8 +128,27 @@ class ServerChatViewModel(
 
     fun sendMessage(text: String) {
         if (text.isBlank()) return
-        viewModelScope.launch { sender.sendAsServer(conversationKey.first(), transportId, text, topicId) }
+        // Named by identity, resolved by the server to whichever link the peer is on now.
+        viewModelScope.launch {
+            val peer = peerNow()
+            sender.sendAsServer(topicId ?: peer, peer, text, topicId)
+        }
     }
+
+    /**
+     * This screen's peer, read now rather than awaited.
+     *
+     * [peerId] is what the UI watches, but a flow is the wrong tool for a send: a message
+     * typed the instant the screen opens would be addressed from whatever the flow had
+     * emitted so far, which is the route's address. Both sources here answer immediately --
+     * the client list is a [StateFlow], the contact a one-shot read -- and [peerId] is the
+     * fallback, because after an address has rotated it is the only one that still knows who
+     * this conversation is with.
+     */
+    private suspend fun peerNow(): String =
+        server.connectedClients.value.firstOrNull { it.identifier == transportId }?.peerId
+            ?: peerDirectory.contactFor(transportId)?.contactId
+            ?: peerId.value
 
     private var visibilityJob: Job? = null
 
@@ -128,10 +184,11 @@ class ServerChatViewModel(
      * message at Sent instead of Read.
      */
     private suspend fun acknowledgeUnread() {
-        val conversationId = conversationKey.first()
+        val peer = peerNow()
+        val conversationId = topicId ?: peer
         for (message in chatRepository.getUnreadMessages(conversationId)) {
             if (message.messageUuid.isNotBlank()) {
-                runCatching { server.sendReadReceipt(transportId, message.messageUuid) }
+                runCatching { server.sendReadReceipt(peer, message.messageUuid) }
             }
             chatRepository.markMessageAsRead(message.id, Clock.System.now().toEpochMilliseconds())
         }

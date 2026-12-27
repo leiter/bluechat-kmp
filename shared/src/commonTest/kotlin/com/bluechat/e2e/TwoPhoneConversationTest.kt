@@ -168,7 +168,7 @@ class TwoPhoneConversationTest {
         p.alice.client.send("t1", "where to?", conversationId = topic.conversationId)
         advanceUntilIdle()
         // Bob answers in the topic, through his server, as a merged chat screen will (M2 step 3).
-        p.bob.server.sendTo(p.alice.address, "t2", "the sea", conversationId = topic.conversationId)
+        p.bob.server.sendTo(p.alice.peerId, "t2", "the sea", conversationId = topic.conversationId)
         advanceUntilIdle()
 
         // Bob learned the topic from its first message, with Alice as owner and member.

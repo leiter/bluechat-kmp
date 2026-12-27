@@ -144,9 +144,43 @@ class ServerChatViewModelTest {
         viewModel.onVisibilityChanged(true)
         dispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(listOf(clientAddress to "m1", clientAddress to "m2"), server.sentReadReceipts)
+        // Addressed to the peer, not the link: the receipt has to reach them wherever they
+        // are reached now, and the address this screen was opened with may be stale (#27).
+        assertEquals(listOf(peerId to "m1", peerId to "m2"), server.sentReadReceipts)
         assertTrue(chat.getUnreadMessages(peerId).isEmpty())
         assertEquals(peerId, visibility.visible.value)
+    }
+
+    @Test
+    fun `the chat follows its client to a rotated address - defect 27`() = runTest {
+        // The screen was opened at clientAddress; the client dropped and came back on a new
+        // one. It is the same person, and the server's list says so. Keyed on the address,
+        // this screen said "Not connected" about a client sitting in that very list, lost its
+        // title, and filed what was typed under the dead address (device session 2026-12-27).
+        server.setClientsAt("BB:02" to peerId)
+        val viewModel = createViewModel()
+
+        viewModel.state.test {
+            awaitItem()
+            dispatcher.scheduler.advanceUntilIdle()
+            assertEquals(ConnectionState.Connected, expectMostRecentItem().connectionState)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a message is addressed to the peer - not to the address the screen was opened with`() = runTest {
+        server.setClientsAt("BB:02" to peerId)
+        val viewModel = createViewModel()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.sendMessage("over here")
+        dispatcher.scheduler.advanceUntilIdle()
+
+        // The peer id, which the server resolves to whichever link it is on now. Addressed by
+        // clientAddress the send would have failed, and the message been filed under a dead
+        // address as a conversation of its own.
+        assertEquals(listOf(Triple(peerId, "over here", null as String?)), server.sentTo)
     }
 
     @Test
@@ -167,14 +201,14 @@ class ServerChatViewModelTest {
 
         chat.addMessage(inbound("live").copy(id = 1))
         dispatcher.scheduler.advanceUntilIdle()
-        assertEquals(listOf(clientAddress to "live"), server.sentReadReceipts)
+        assertEquals(listOf(peerId to "live"), server.sentReadReceipts)
 
         viewModel.onVisibilityChanged(false)
         dispatcher.scheduler.advanceUntilIdle()
         chat.addMessage(inbound("later").copy(id = 2))
         dispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(listOf(clientAddress to "live"), server.sentReadReceipts)
+        assertEquals(listOf(peerId to "live"), server.sentReadReceipts)
         assertNotNull(chat.getUnreadMessages(peerId).singleOrNull { it.messageUuid == "later" })
         assertNull(visibility.visible.value)
     }

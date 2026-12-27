@@ -96,10 +96,17 @@ class PeripheralServerCoreTest {
         override fun recall(): Map<String, RememberedLink> = links.toMap()
     }
 
+    /** Clients a test makes for itself, so the transport can open what was sealed to them. */
+    private val others = mutableListOf<TestClient>()
+
+    /** A second address for an existing peer, as a rotation gives it. */
+    private fun TestClient.movedTo(address: String) =
+        TestClient(Handle(address), identity).also { others += it }
+
     /** A server process: a core of its own, over [memory] if it has one. */
     private fun TestScope.newCore(scope: CoroutineScope, memory: LinkMemory?): Setup {
         val transport = RecordingTransport().also { t ->
-            t.open = { id, sealed -> listOf(aliceApp, bobApp).firstOrNull { it.id == id }?.open(sealed) }
+            t.open = { id, sealed -> (listOf(aliceApp, bobApp) + others).firstOrNull { it.id == id }?.open(sealed) }
         }
         val errors = mutableListOf<String>()
         var setup: Setup? = null
@@ -154,8 +161,8 @@ class PeripheralServerCoreTest {
     private val clientCodec = ProtocolCodec(nextMessageId = { clientMessageIds++ })
 
     /** A client app: its own key, and one gate per link, as `KableCentralController` has. */
-    private inner class TestClient(val handle: Handle) {
-        val identity = KeyPairIdentity.generate()
+    /** [identity] is a parameter so one peer can be given a second address, as rotation does. */
+    private inner class TestClient(val handle: Handle, val identity: KeyPairIdentity = KeyPairIdentity.generate()) {
         var gate = LinkGate(identity)
         val id get() = handle.id
 
@@ -206,7 +213,7 @@ class PeripheralServerCoreTest {
         with(aliceApp) { join(s, "Alice") }
         s.transport.sent.removeAll { it.first == "alice" }
 
-        s.core.sendTo("alice", messageId = "m1", body = "x".repeat(2_000))
+        s.core.sendTo(aliceApp.identity.peerId, messageId = "m1", body = "x".repeat(2_000))
         advanceUntilIdle()
 
         val frames = s.transport.sent.filter { it.first == "alice" }
@@ -299,7 +306,7 @@ class PeripheralServerCoreTest {
         advanceUntilIdle()
 
         assertEquals(listOf("on the new link"), s.received.filterIsInstance<PeerMessage.Text>().map { it.body })
-        s.core.sendTo("alice", "m-1", "and back")
+        s.core.sendTo(aliceApp.identity.peerId, "m-1", "and back")
         assertEquals("and back", assertIs<Envelope.Text>(s.transport.messagesFor("alice").single()).body)
     }
 
@@ -329,8 +336,8 @@ class PeripheralServerCoreTest {
     fun `after the handshake only sealed envelopes go to a client - and only sealed ones are heard`() = runCore { s ->
         with(aliceApp) { join(s) }
         s.received.clear()
-        s.core.sendTo("alice", "r1", "a secret")
-        s.core.sendReadReceipt("alice", "m-1")
+        s.core.sendTo(aliceApp.identity.peerId, "r1", "a secret")
+        s.core.sendReadReceipt(aliceApp.identity.peerId, "m-1")
         advanceUntilIdle()
 
         val wire = s.transport.rawFor("alice")
@@ -376,7 +383,7 @@ class PeripheralServerCoreTest {
         assertEquals(serverIdentity.peerId, ours.senderId)
         assertEquals(null, ours.signature, "an old build sent no nonce to sign")
 
-        s.core.sendTo("old", "m-1", "it can still be answered")
+        s.core.sendTo(oldId, "m-1", "it can still be answered")
         assertEquals("it can still be answered", assertIs<Envelope.Text>(s.transport.messagesFor("old").single()).body)
     }
 
@@ -386,7 +393,7 @@ class PeripheralServerCoreTest {
         s.core.clientSubscribed("alice", alice)
         advanceUntilIdle()
 
-        assertFailsWith<IllegalStateException> { s.core.sendTo("alice", "m-1", "hello?") }
+        assertFailsWith<IllegalStateException> { s.core.sendTo(aliceApp.identity.peerId, "m-1", "hello?") }
         assertTrue(s.transport.messagesFor("alice").isEmpty())
     }
 
@@ -433,7 +440,7 @@ class PeripheralServerCoreTest {
         with(aliceApp) { join(s) }
         s.transport.frameSize = 23
 
-        s.core.sendTo("alice", "m-1", "a body that needs more than one frame")
+        s.core.sendTo(aliceApp.identity.peerId, "m-1", "a body that needs more than one frame")
 
         assertTrue(s.transport.sent.size > 1)
         assertTrue(s.transport.sent.all { it.second.size <= 23 })
@@ -444,8 +451,58 @@ class PeripheralServerCoreTest {
     }
 
     @Test
+    fun `a client is published with the identity its handshake proved`() = runCore { s ->
+        with(aliceApp) { join(s, "Alice") }
+
+        val client = s.core.connectedClients.value.single()
+        assertEquals("alice", client.identifier)
+        assertEquals(aliceApp.identity.peerId, client.peerId, "the link's identity reaches the app")
+    }
+
+    @Test
+    fun `a client is published without an identity until its handshake proves one`() = runCore { s ->
+        s.core.clientConnected("alice", alice)
+        s.core.clientSubscribed("alice", alice)
+        advanceUntilIdle()
+
+        // A link to somebody we cannot name yet is a real state, not an error: it is what
+        // every connection looks like for its first few hundred milliseconds.
+        assertEquals(null, s.core.connectedClients.value.single().peerId)
+    }
+
+    @Test
+    fun `a peer that comes back at a new address leaves no old link behind - defect 27`() = runCore { s ->
+        with(aliceApp) { join(s, "Alice") }
+        // The same person, a rotated address: a new entry, because the server knows nothing
+        // of the old one until the platform reports it gone -- and on iOS that can take a while.
+        val moved = aliceApp.movedTo("alice-rotated")
+        with(moved) { join(s, "Alice") }
+
+        val clients = s.core.connectedClients.value
+        assertEquals(1, clients.size, "the peer is listed once, at the address it is reachable on")
+        assertEquals("alice-rotated", clients.single().identifier)
+        assertEquals(aliceApp.identity.peerId, clients.single().peerId)
+    }
+
+    @Test
+    fun `sendTo follows a peer to its new address - defect 27`() = runCore { s ->
+        with(aliceApp) { join(s, "Alice") }
+        val moved = aliceApp.movedTo("alice-rotated")
+        with(moved) { join(s, "Alice") }
+        s.transport.sent.clear()
+
+        s.core.sendTo(aliceApp.identity.peerId, "m-1", "over here")
+        advanceUntilIdle()
+
+        // Named by identity, so it goes where that peer is now. Addressed by the old link it
+        // would have gone nowhere, which is what the orphaned server chat did (#27).
+        assertTrue(s.transport.sent.none { it.first == "alice" }, "nothing went to the dead link")
+        assertEquals("over here", assertIs<Envelope.Text>(s.transport.messagesFor("alice-rotated").single()).body)
+    }
+
+    @Test
     fun `sendTo an unknown client throws`() = runCore { s ->
-        assertFailsWith<IllegalStateException> { s.core.sendTo("nobody", "m-1", "hello") }
+        assertFailsWith<IllegalStateException> { s.core.sendTo("nobody-at-all", "m-1", "hello") }
     }
 
     @Test
@@ -454,7 +511,7 @@ class PeripheralServerCoreTest {
         val gate = CompletableDeferred<Unit>()
         s.transport.gate = gate
 
-        val sending = async { runCatching { s.core.sendTo("alice", "m-1", "a long message cut off half way") } }
+        val sending = async { runCatching { s.core.sendTo(aliceApp.identity.peerId, "m-1", "a long message cut off half way") } }
         advanceUntilIdle()
         s.core.clientGone("alice")
         advanceUntilIdle()
@@ -469,8 +526,8 @@ class PeripheralServerCoreTest {
     fun `two messages sent at once do not interleave their frames`() = runCore { s ->
         with(aliceApp) { join(s) }
 
-        launch { s.core.sendTo("alice", "m-1", "first message, several frames long") }
-        launch { s.core.sendTo("alice", "m-2", "second message, also several frames") }
+        launch { s.core.sendTo(aliceApp.identity.peerId, "m-1", "first message, several frames long") }
+        launch { s.core.sendTo(aliceApp.identity.peerId, "m-2", "second message, also several frames") }
         advanceUntilIdle()
 
         // Frames carry their message id at bytes 2..5; ids must come in two unbroken runs.
@@ -514,7 +571,7 @@ class PeripheralServerCoreTest {
 
     @Test
     fun `a read receipt to an absent client is silently skipped`() = runCore { s ->
-        s.core.sendReadReceipt("nobody", "m-1")
+        s.core.sendReadReceipt("nobody-at-all", "m-1")
         assertTrue(s.transport.sent.isEmpty())
         assertTrue(s.errors.isEmpty())
     }
@@ -524,7 +581,7 @@ class PeripheralServerCoreTest {
         with(aliceApp) { join(s) }
         s.transport.failWith = IllegalStateException("radio off")
 
-        s.core.sendReadReceipt("alice", "m-1")
+        s.core.sendReadReceipt(aliceApp.identity.peerId, "m-1")
         s.core.clientSubscribed("bob", bob) // our Hello to it fails the same way
         advanceUntilIdle()
 
@@ -566,7 +623,7 @@ class PeripheralServerCoreTest {
         assertEquals(listOf("Alice"), s.core.connectedClients.value.map { it.name })
 
         // And it can be answered at once: there is no handshake left to wait for.
-        s.core.sendTo("alice", "r1", "back")
+        s.core.sendTo(aliceApp.identity.peerId, "r1", "back")
         assertEquals(listOf("back"), s.transport.messagesFor("alice").filterIsInstance<Envelope.Text>().map { it.body })
         assertTrue(s.transport.decodedFor("alice").none { it is Envelope.Hello || it is Envelope.Profile })
     }
@@ -657,7 +714,7 @@ class PeripheralServerCoreTest {
         s.core.clientSubscribed("alice", alice) // but it never sends its Hello
         advanceUntilIdle()
 
-        val failure = async { runCatching { s.core.sendTo("alice", "m1", "hello?") } }
+        val failure = async { runCatching { s.core.sendTo(aliceApp.identity.peerId, "m1", "hello?") } }
         advanceUntilIdle()
         assertEquals(PeripheralServerCore.HANDSHAKE_TIMEOUT_MESSAGE, failure.await().exceptionOrNull()?.message)
         assertEquals(PeripheralServerCore.HANDSHAKE_TIMEOUT_MESSAGE, s.shown)
