@@ -130,6 +130,12 @@ class MessageSender(
      */
     suspend fun sendToGroup(conversationId: String, text: String): Outcome {
         if (text.isBlank()) return Outcome.Impossible
+        // Only a group of ours fans out. Asked here rather than inferred from the screen the
+        // send came from: for a group we do not host there is no audience and nothing is
+        // spooled, so the message would be stored and marked Sent having gone nowhere.
+        if (directory.groupsWeHost().none { it.conversationId == conversationId }) {
+            return Outcome.Impossible
+        }
         val messageId = Uuid.random().toString()
         val id = store(conversationId, text, messageId, DeliveryStatus.Sending)
         return record(id) { server.sendToGroup(conversationId, messageId, text) }

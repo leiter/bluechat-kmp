@@ -81,7 +81,7 @@ fun ChatScreen(
 
             state.errorMessage?.let { StatusBanner(message = it, tone = BannerTone.Error) }
 
-            if (onConnect != null && state.connectionState == ConnectionState.Disconnected) {
+            if (onConnect != null && state.canConnect && state.connectionState == ConnectionState.Disconnected) {
                 OfflineNotice(
                     pendingMessageCount = state.pendingMessageCount,
                     isConnecting = state.isConnecting,

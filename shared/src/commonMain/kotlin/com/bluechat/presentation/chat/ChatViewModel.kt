@@ -11,7 +11,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
-import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.domain.notification.ConversationVisibility
@@ -147,7 +146,12 @@ class ChatViewModel(
      * about a client that was connected and listed under a rotated one (defect #27).
      */
     /** The connection as this screen sees it, and whether this screen is the one holding it. */
-    private data class Link(val state: ConnectionState, val ours: Boolean)
+    /**
+     * @param ours whether the link is ours to drop.
+     * @param hasPeer whether there is one person behind this screen to dial at all. False only
+     *   for a group we host, which is keyed on the group rather than on anybody.
+     */
+    private data class Link(val state: ConnectionState, val ours: Boolean, val hasPeer: Boolean = true)
 
     /**
      * For a group we host: whether any of its members is connected, which is as much as
@@ -178,9 +182,14 @@ class ChatViewModel(
         }
     }
 
-    /** A group of ours answers for itself; everything else is one peer. Never ours to drop. */
+    /**
+     * A group of ours answers for itself; everything else is one peer.
+     *
+     * Never ours to drop, and never ours to dial either: [Link.hasPeer] is false for a group
+     * we host, which is what keeps a Connect button off a screen with nobody to connect to.
+     */
     private val reachable: Flow<Link> = combine(groupReach, peerReach) { group, peer ->
-        group?.let { Link(it, ours = false) } ?: peer
+        group?.let { Link(it, ours = false, hasPeer = false) } ?: peer
     }
 
     private val messages = conversationKey.flatMapLatest(chatRepository::getMessagesForConversation)
@@ -198,6 +207,7 @@ class ChatViewModel(
                 deviceName = peerName,
                 connectionState = link.state,
                 canDisconnect = link.ours,
+                canConnect = link.hasPeer,
                 // A producer's error outranks ours; ours shows when there is none. `connect`
                 // sets one when the attempt threw, and clears it when the next one starts.
                 errorMessage = error ?: ui.errorMessage,
@@ -287,8 +297,8 @@ class ChatViewModel(
      * ([Routes.forConversation]).
      */
     private suspend fun hostedGroup(): String? = conversationDirectory
-        ?.find(transportId)
-        ?.takeIf { it.kind == ConversationKind.Group }
+        ?.groupsWeHost()
+        ?.firstOrNull { it.conversationId == transportId }
         ?.conversationId
 
     /**

@@ -2,6 +2,8 @@ package com.bluechat.e2e
 
 import com.bluechat.data.ble.simulated.SimulatedAir
 import com.bluechat.data.identity.AuthorSignature
+import com.bluechat.domain.messaging.MessageSender
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.testing.SimulatedDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -209,6 +211,120 @@ class GroupRelayE2eTest {
         advanceUntilIdle()
 
         assertEquals(1, host.groupRelayDao.held.size, "held for the members")
+    }
+
+    @Test
+    fun `a member is told by the host which group it is in - M4 step 5`() = runTest {
+        // Seeded on the **host alone**: this is what making a group in the app actually leaves
+        // behind, and until the host says so the members have never heard of it.
+        val air = SimulatedAir(frameSize = 20)
+        val host = SimulatedDevice(air, "Host", deviceScope())
+        val alice = SimulatedDevice(air, "Alice", deviceScope())
+        val bob = SimulatedDevice(air, "Bob", deviceScope())
+        host.server.startAdvertising()
+        advanceUntilIdle()
+        host.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(alice.peerId, bob.peerId))
+
+        alice.client.connect(host.address)
+        advanceUntilIdle()
+
+        val learned = alice.conversationDirectory.find(GROUP)
+        assertEquals(ConversationKind.Group, learned?.kind, "a group, not a topic with the host")
+        assertEquals(host.peerId, learned?.ownerId)
+        assertEquals(
+            setOf(host.peerId, bob.peerId),
+            learned?.members?.toSet(),
+            "the host counts as a member - its own messages must be accepted too",
+        )
+    }
+
+    @Test
+    fun `a group made on the host alone still relays between its members`() = runTest {
+        // The whole of §4.4 end to end from the one thing the UI leaves behind. Without the
+        // invite Bob files Alice's message as a topic with the host, or drops it as coming
+        // from a non-member.
+        val air = SimulatedAir(frameSize = 20)
+        val host = SimulatedDevice(air, "Host", deviceScope())
+        val alice = SimulatedDevice(air, "Alice", deviceScope())
+        val bob = SimulatedDevice(air, "Bob", deviceScope())
+        host.server.startAdvertising()
+        advanceUntilIdle()
+        host.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(alice.peerId, bob.peerId))
+        alice.client.connect(host.address)
+        advanceUntilIdle()
+        bob.client.connect(host.address)
+        advanceUntilIdle()
+
+        alice.sender.sendToPeer(
+            conversationId = GROUP,
+            peerId = host.peerId,
+            text = "nobody told me twice",
+            topicId = GROUP,
+            peerAddress = host.address,
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("nobody told me twice"), bob.messagesIn(GROUP).map { it.message })
+        assertEquals(listOf(alice.peerId), bob.messagesIn(GROUP).map { it.senderId })
+    }
+
+    @Test
+    fun `an invite cannot name somebody else as the host`() = runTest {
+        // The gate proves whose link an envelope came on, so a peer can only ever enrol us in
+        // a group of its own; a second peer cannot then take that group over.
+        val g = group()
+
+        g.bob.conversationDirectory.rememberGroup(
+            conversationId = GROUP,
+            hostId = g.alice.peerId,
+            title = "Alice's now",
+            members = listOf(g.alice.peerId),
+        )
+
+        assertEquals(
+            g.host.peerId,
+            g.bob.conversationDirectory.find(GROUP)?.ownerId,
+            "the host of a group we already know never changes",
+        )
+    }
+
+    @Test
+    fun `a member learning of a group gets its backlog on that same connection`() = runTest {
+        // The two halves run off different profiles -- a member asks when the host's arrives,
+        // the host invites when the member's does -- so on the connection where a group is
+        // first learned, the asking has already happened. Found on the devices: the tablet
+        // learned the group and got nothing of what had been said in it.
+        val air = SimulatedAir(frameSize = 20)
+        val host = SimulatedDevice(air, "Host", deviceScope())
+        val alice = SimulatedDevice(air, "Alice", deviceScope())
+        host.server.startAdvertising()
+        advanceUntilIdle()
+        host.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(alice.peerId))
+        host.sender.sendToGroup(GROUP, "said before you ever heard of this group")
+        advanceUntilIdle()
+
+        // Alice's very first connection: she learns of the group and must not have to come
+        // back a second time to be told what is in it.
+        alice.client.connect(host.address)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("said before you ever heard of this group"),
+            alice.messagesIn(GROUP).map { it.message },
+        )
+    }
+
+    @Test
+    fun `a member cannot fan out a group it does not host`() = runTest {
+        // Only the host has an audience and a spool. Were this allowed through, the message
+        // would be stored and marked Sent having reached nobody and been kept nowhere.
+        val g = group()
+
+        val outcome = g.alice.sender.sendToGroup(GROUP, "pretending to be the host")
+
+        assertEquals(MessageSender.Outcome.Impossible, outcome)
+        assertTrue(g.bob.messagesIn(GROUP).isEmpty(), "and nobody received it")
+        assertTrue(g.alice.messagesIn(GROUP).isEmpty(), "nor was it filed as sent")
     }
 
     private companion object {

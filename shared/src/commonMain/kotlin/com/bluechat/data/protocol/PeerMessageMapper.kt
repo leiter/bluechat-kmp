@@ -15,6 +15,13 @@ internal fun Envelope.toPeerMessage(transportId: String): PeerMessage? = when (t
 
     // Answered by the server core, which holds the group's backlog; the app never sees one.
     is Envelope.Sync -> null
+    is Envelope.GroupInvite -> PeerMessage.GroupInvite(
+        transportId = transportId,
+        peerId = senderId,
+        conversationId = conversationId,
+        title = title,
+        members = members,
+    )
 
     // M4 step 4: how many members have read one of our group messages. Mapped once the app
     // does something with it; nothing reads it yet.

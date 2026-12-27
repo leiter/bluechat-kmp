@@ -30,17 +30,20 @@ interface ConversationDao {
     @Query(
         """
         SELECT
-            m.conversationId AS conversationId,
-            MAX(m.timestamp) AS lastMessageAt,
+            ids.conversationId AS conversationId,
+            -- An empty topic or group is ordered by when it was made, having no message to be
+            -- ordered by. COALESCE throughout: every aggregate below is over *no* rows for one
+            -- of those, and a null would not fit the non-null column it is read into.
+            COALESCE(MAX(m.timestamp), v.createdAt, 0) AS lastMessageAt,
             (
                 SELECT message FROM chat_messages
-                WHERE conversationId = m.conversationId ORDER BY timestamp DESC, id DESC LIMIT 1
+                WHERE conversationId = ids.conversationId ORDER BY timestamp DESC, id DESC LIMIT 1
             ) AS preview,
-            (
+            COALESCE((
                 SELECT isFromLocalUser FROM chat_messages
-                WHERE conversationId = m.conversationId ORDER BY timestamp DESC, id DESC LIMIT 1
-            ) AS previewIsFromLocalUser,
-            SUM(CASE WHEN m.isFromLocalUser = 0 AND m.readAt IS NULL THEN 1 ELSE 0 END) AS unreadCount,
+                WHERE conversationId = ids.conversationId ORDER BY timestamp DESC, id DESC LIMIT 1
+            ), 0) AS previewIsFromLocalUser,
+            COALESCE(SUM(CASE WHEN m.isFromLocalUser = 0 AND m.readAt IS NULL THEN 1 ELSE 0 END), 0) AS unreadCount,
             c.contactId AS contactId,
             c.announcedName AS announcedName,
             c.nickname AS nickname,
@@ -53,23 +56,34 @@ interface ConversationDao {
             v.kind AS kind,
             v.title AS title,
             v.ownerId AS ownerId
-        FROM chat_messages m
-        LEFT JOIN conversations v ON v.conversationId = m.conversationId
+        -- M4 §4.5: a topic or group exists because it was *made*, not because somebody has
+        -- spoken in it, so the list is every conversation that has a message plus every one
+        -- with a row of its own. Without this a group you just created is invisible until the
+        -- first message arrives -- and so is any way of opening it to send one.
+        -- A direct chat is deliberately not included: its row is created lazily by a flag, and
+        -- muting someone you have never exchanged a word with should not conjure a thread.
+        FROM (
+            SELECT DISTINCT conversationId FROM chat_messages
+            UNION
+            SELECT conversationId FROM conversations WHERE kind IN ('Topic', 'Group')
+        ) ids
+        LEFT JOIN chat_messages m ON m.conversationId = ids.conversationId
+        LEFT JOIN conversations v ON v.conversationId = ids.conversationId
         -- A direct chat's id is the contact's id. A topic's contact is its one other member
         -- (M2), looked up in a subquery so a member list can never multiply the rows summed
         -- above. A group has no single contact.
         LEFT JOIN contacts c ON c.contactId = CASE
             WHEN v.kind = 'Topic' THEN (
                 SELECT contactId FROM conversation_members
-                WHERE conversationId = m.conversationId LIMIT 1
+                WHERE conversationId = ids.conversationId LIMIT 1
             )
             -- M4: a group is reached through its host, so that is the contact whose address
             -- matters. For a group of our own the host is us, we are in nobody's contacts, and
             -- the join finds nothing -- which is right: a host dials no one.
             WHEN v.kind = 'Group' THEN v.ownerId
-            ELSE m.conversationId
+            ELSE ids.conversationId
         END
-        GROUP BY m.conversationId
+        GROUP BY ids.conversationId
         ORDER BY isPinned DESC, lastMessageAt DESC
         """
     )
@@ -171,6 +185,25 @@ interface ConversationDao {
         """
     )
     suspend fun groupsToCatchUpOn(localPeerId: String): List<GroupCatchUpRow>
+
+    /** M4 §4.5: every group this phone hosts, to tell its members about. */
+    @Query("SELECT * FROM conversations WHERE kind = 'Group' AND ownerId = :localPeerId")
+    suspend fun groupsWeHost(localPeerId: String): List<ConversationEntity>
+
+    /**
+     * M4 §4.5: records a group a host has told us we are in, or widens one we already know.
+     *
+     * The conversation row is inserted only if it is new (the host of a known group therefore
+     * never changes, so a second peer cannot take one over), while the members are always
+     * added, because a host may enrol somebody after we joined. Nobody is ever removed here: a
+     * member leaving is M6's business, and dropping one on the strength of a single message
+     * would lose us everything they had already said.
+     */
+    @Transaction
+    suspend fun rememberGroup(conversation: ConversationEntity, members: List<String>) {
+        insertConversation(conversation)
+        insertMembers(members.map { ConversationMemberEntity(conversation.conversationId, it) })
+    }
 
     /** A topic or group with its members, both or neither. Keeps an existing one as it is. */
     @Transaction

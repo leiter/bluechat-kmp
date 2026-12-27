@@ -2089,3 +2089,79 @@ so SQLite replayed the old write-ahead log over the edited file on open and the 
 while `seedgroup.sh` printed its confirmation from the *local* copy, so it confirmed nothing.
 Both now delete the device's WAL and read the count back off the device. A seeding script that
 does not read back from the device is not evidence.
+
+## Device session 2026-12-27 (sixth) — M4 §4.5, making a group in the app
+
+The 7a hosting, the tablet as a member. This is the first session where the group was **made in
+the app** rather than seeded into the databases.
+
+### #34 — a group reached nobody, because members were never told it existed
+
+**Where:** everywhere. Found by trying to use what had just been built.
+
+**Symptom:** a group created on the host, with two members named, that neither member had ever
+heard of. A member receiving a message for an unknown conversation files it as a **topic** with
+whoever sent it (`conversationFor`), so the host's own messages would land in the wrong kind of
+conversation and every *other* member's relayed message would be dropped as coming from a
+non-member. Everything built in §4.4 -- signatures, relay, spool, watermark -- was unreachable.
+
+**Fix:** `Envelope.GroupInvite`, sent by the host to each member on **every** connection, not
+once at creation: a group is made from a list of contacts, most of whom are not nearby at that
+moment, and an invite sent only then would reach nobody. Trusted only as far as the link, so an
+invite can enrol you only in a group of the sender's own, and `rememberGroup` never changes the
+host of a group it already knows.
+
+### #35 — a member learned a group and got nothing that had been said in it
+
+**Where:** `IncomingMessageCoordinator`. Found on the devices, immediately after fixing #34:
+the tablet learned "Hiking" and received none of its messages.
+
+**Root cause:** the two halves hang off different profiles. A member asks for catch-up when the
+**host's** profile arrives; the host sends invites when the **member's** does. So on the
+connection where a group is first learned, the asking has already happened, and skipped a group
+that was not yet known. Its backlog waited for the next connection.
+
+**Fix:** an invite catches up on the spot -- but only for a group it has **just** learned. The
+first attempt caught up unconditionally and delivered every message twice: both requests go out
+before either answer is filed, so the watermark stops neither. Two existing tests caught that
+within a minute of writing it.
+
+**Worth noting:** nothing de-duplicates a message by `messageUuid` on arrival. Here the cause
+was removed instead, but the same duplicate would follow from D2's tap-to-retry, which the
+write-deadline note already anticipated.
+
+### #36 — a group we host offered a Connect button
+
+**Where:** `ChatScreen` / `ChatViewModel`. Seen on the host's screen.
+
+**Root cause:** the offline notice shows whenever the state is Disconnected. A hosted group's
+screen is keyed on the group, not on a person, so Connect could only try the group's id as a
+Bluetooth address -- the "a chat route argument is a conversation id, not an address" trap.
+
+**Fix:** `ChatUiState.canConnect`, false for a group we host. The same pass made
+`hostedGroup()` ask the directory whether we *host* the group rather than trusting the route to
+have sent only hosted ones here, and `MessageSender.sendToGroup` refuse a group we do not host
+-- without that check it stored the message and marked it Sent having reached nobody.
+
+### Verified on hardware
+
+| Check | Result |
+|---|---|
+| "New group" lists only contacts whose build announces `groups` | PASS — Pixel2 and Tablet |
+| Creating writes a hosted group with both members | PASS — owner is this phone, members correct |
+| An empty group appears in the chat list | PASS — "Hiking · No messages yet", the new query |
+| It opens its own chat screen rather than the legacy broadcast one | PASS |
+| Sending with **nobody connected** is stored, held, and marked Sent | PASS — one row, one spooled |
+| A member connecting is told which group it is in | PASS — tablet learned "Hiking", host and other member listed, not itself |
+| …and receives that group's backlog on the **same** connection | PASS — after #35; exactly one copy |
+| No Koin failure from the new screen | PASS |
+
+**Still only in software:** the relay fan-out between two members with a group made in the app,
+and iOS throughout.
+
+### Method note: a silent no-op edit
+
+Two documentation updates this session claimed a test count that was never written, because the
+string being replaced did not match and the replacement reported nothing. `CLAUDE.md` had read
+378 for three commits while the commits said otherwise. Replacements in these files now assert
+that they matched.

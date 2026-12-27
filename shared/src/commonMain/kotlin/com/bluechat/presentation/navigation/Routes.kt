@@ -27,6 +27,7 @@ object Routes {
     const val CHAT = "chat/{deviceId}?topic={topic}"
     const val SERVER = "server"
     const val BROADCAST = "server/broadcast"
+    const val NEW_GROUP = "conversations/new-group"
     const val CONTACTS = "contacts"
     const val SETTINGS = "settings"
     const val BACKUP = "settings/backup"

@@ -8,6 +8,7 @@ import com.bluechat.data.ble.FixedBluetoothRadio
 import kotlinx.coroutines.launch
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.Contact
+import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.ContactRepository
 import kotlinx.coroutines.Dispatchers
@@ -518,6 +519,8 @@ class FakeContactRepository : ContactRepository {
         transportId: String = contactId,
         isFavourite: Boolean = false,
         isBlocked: Boolean = false,
+        /** M1: what this peer's build can receive; null until it has sent a profile. */
+        protocol: PeerProtocol? = null,
     ) {
         _contacts.value = _contacts.value + Contact(
             contactId = contactId,
@@ -528,6 +531,7 @@ class FakeContactRepository : ContactRepository {
             lastSeenAt = 0L,
             isFavourite = isFavourite,
             isBlocked = isBlocked,
+            protocol = protocol,
         )
     }
 

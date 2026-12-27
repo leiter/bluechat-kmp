@@ -57,6 +57,12 @@ interface BlePeripheralServer {
      */
     suspend fun sendToGroup(conversationId: String, messageId: String, body: String): Int
 
+    /**
+     * M4 §4.5: tells [peerId] it is in a group we host. Best effort, as everything addressed
+     * to one client is: a peer that misses it is told again next time it connects.
+     */
+    suspend fun sendGroupInvite(peerId: String, conversationId: String, title: String?, members: List<String>)
+
     suspend fun sendReadReceipt(peerId: String, messageId: String)
 
     fun release()

@@ -419,6 +419,27 @@ internal class PeripheralServerCore<C : Any>(
         return links.count { awaitHandshake(it) && send(it, envelope, Mode.BestEffort) }
     }
 
+    /** Tells one client it is in a group of ours (M4 §4.5). Addressed as [sendTo]. */
+    suspend fun sendGroupInvite(
+        peerId: String,
+        conversationId: String,
+        title: String?,
+        members: List<String>,
+    ) {
+        val id = withContext(confined) { linkFor(peerId) } ?: return
+        if (!awaitHandshake(id)) return
+        send(
+            id,
+            Envelope.GroupInvite(
+                senderId = identity.peerId,
+                conversationId = conversationId,
+                title = title,
+                members = members,
+            ),
+            Mode.BestEffort,
+        )
+    }
+
     /** Best effort: does nothing if [peerId] is no longer connected. Addressed as [sendTo]. */
     suspend fun sendReadReceipt(peerId: String, messageId: String) {
         val id = withContext(confined) { linkFor(peerId) } ?: return

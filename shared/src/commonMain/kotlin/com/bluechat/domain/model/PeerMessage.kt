@@ -40,6 +40,21 @@ sealed interface PeerMessage {
         val messageId: String,
     ) : PeerMessage
 
+    /**
+     * M4 §4.5: the peer hosts a group and says we are in it.
+     *
+     * [peerId] is the host, which the gate has already proved is the peer on this link, so an
+     * invite can only ever enrol us in a group of the sender's own.
+     */
+    data class GroupInvite(
+        override val transportId: String,
+        override val peerId: String,
+        val conversationId: String,
+        val title: String?,
+        /** The other members, not counting us and not counting the host. */
+        val members: List<String>,
+    ) : PeerMessage
+
     /** Transient typing signal. Never persisted. */
     data class Typing(
         override val transportId: String,

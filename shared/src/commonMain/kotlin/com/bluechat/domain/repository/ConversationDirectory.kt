@@ -34,10 +34,33 @@ interface ConversationDirectory {
     suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo?
 
     /**
+     * M4: makes a group this phone **hosts**, with [members] as its other members.
+     *
+     * Members whose build cannot receive a group are left out, the same rule as a topic's
+     * (D9): to them a group message would be a message in a conversation they have never heard
+     * of. Returns `null` if that leaves nobody -- a group of one has no one to relay to, and
+     * the host's own relay would treat it as somebody else's.
+     */
+    suspend fun createGroup(title: String?, members: List<String>, localPeerId: String): ConversationInfo?
+
+    /**
      * Records a topic a peer opened with us, learned from its first message. [peerId] created
      * it and is its only other member. Does nothing if [conversationId] is already known.
      */
     suspend fun rememberTopic(conversationId: String, peerId: String)
+
+    /**
+     * M4 §4.5: records a group [hostId] hosts and has told us we are in.
+     *
+     * [members] is everyone else bar the host, which is added to them: together they are
+     * exactly who a group message may be accepted from. Updates the membership of a group we
+     * already know, since a host may add people; the host of a known group is never changed,
+     * so a second peer cannot take one over.
+     */
+    suspend fun rememberGroup(conversationId: String, hostId: String, title: String?, members: List<String>)
+
+    /** M4 §4.5: the groups this phone hosts, to tell their members about. */
+    suspend fun groupsWeHost(): List<ConversationInfo>
 
     /**
      * M4 (D3): records that we now hold a group message written at [sentAt], so the next

@@ -322,6 +322,40 @@ class InMemoryConversationDirectory(
         known[conversationId] = ConversationInfo(conversationId, ConversationKind.Topic, null, peerId, listOf(peerId))
     }
 
+    override suspend fun createGroup(
+        title: String?,
+        members: List<String>,
+        localPeerId: String,
+    ): ConversationInfo? {
+        if (members.isEmpty()) return null
+        val id = "group-${known.size + 1}"
+        seedGroup(id, hostId = localPeerId, members = members, title = title)
+        return known[id]
+    }
+
+    override suspend fun rememberGroup(
+        conversationId: String,
+        hostId: String,
+        title: String?,
+        members: List<String>,
+    ) {
+        val existing = known[conversationId]
+        // The host of a group we already know never changes, and nobody is dropped.
+        val everyone = ((existing?.members ?: emptyList()) + members + hostId)
+            .distinct()
+            .filterNot { it == localPeerId }
+        known[conversationId] = ConversationInfo(
+            conversationId,
+            ConversationKind.Group,
+            existing?.title ?: title,
+            existing?.ownerId ?: hostId,
+            everyone,
+        )
+    }
+
+    override suspend fun groupsWeHost(): List<ConversationInfo> =
+        known.values.filter { it.kind == ConversationKind.Group && it.ownerId == localPeerId }
+
     override suspend fun rememberTopic(conversationId: String, peerId: String) {
         known.getOrPut(conversationId) {
             ConversationInfo(conversationId, ConversationKind.Topic, null, peerId, listOf(peerId))
@@ -329,8 +363,13 @@ class InMemoryConversationDirectory(
     }
 
     /** A group hosted by [hostId] that this phone is a member of (M4). */
-    fun seedGroup(conversationId: String, hostId: String, members: List<String>) {
-        known[conversationId] = ConversationInfo(conversationId, ConversationKind.Group, "Team", hostId, members)
+    fun seedGroup(
+        conversationId: String,
+        hostId: String,
+        members: List<String>,
+        title: String? = "Team",
+    ) {
+        known[conversationId] = ConversationInfo(conversationId, ConversationKind.Group, title, hostId, members)
     }
 
     /** How far each conversation has caught up, as [advanceCatchUp] has moved it. */

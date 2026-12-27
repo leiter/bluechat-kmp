@@ -502,7 +502,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
   crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
   by the first run of the unit tests on the iOS simulator; the app may have hit it too.
 - **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-26).**
-  `shared/src/commonTest` has **378 tests in 38 files**, all passing, run with
+  `shared/src/commonTest` has **427 tests in 40 files**, all passing, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server

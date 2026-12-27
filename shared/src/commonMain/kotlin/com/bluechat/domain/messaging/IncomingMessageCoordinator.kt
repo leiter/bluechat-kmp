@@ -122,6 +122,33 @@ class IncomingMessageCoordinator(
                 )
                 peerDirectory.recordProtocol(message.peerId, message.protocol)
                 if (role == Role.CLIENT) catchUpOnGroupsHostedBy(message.peerId)
+                // The other half (M4 §4.5): as a host, tell this peer about the groups it is
+                // in. Every time it connects, not only when the group is made -- a group is
+                // usually made while most of its members are nowhere near.
+                if (role == Role.SERVER) inviteToGroupsWeHost(message.peerId)
+            }
+
+            is PeerMessage.GroupInvite -> {
+                // Only from the host itself: the gate proved whose link this is, and the
+                // invite names no other host. A peer can enrol us only in a group of its own.
+                // Whether this is news has to be settled before recording it.
+                val isNew = conversationDirectory.find(message.conversationId) == null
+                conversationDirectory.rememberGroup(
+                    conversationId = message.conversationId,
+                    hostId = message.peerId,
+                    title = message.title,
+                    members = message.members,
+                )
+                // A group we have just heard of is caught up on *here*, because the two halves
+                // run off different profiles -- we ask when the host's arrives, the host
+                // invites when ours does -- so by now the asking has happened and skipped a
+                // group it did not yet know (found on the devices: the tablet learned the
+                // group and received nothing that had been said in it).
+                //
+                // Only when it is new. A group we already knew was covered by that earlier
+                // ask, and asking twice has both requests go out before either answer is
+                // filed, so the watermark stops neither and every message arrives twice.
+                if (isNew && role == Role.CLIENT) catchUpOn(message.conversationId)
             }
 
             is PeerMessage.ReadReceipt -> {
@@ -233,6 +260,30 @@ class IncomingMessageCoordinator(
     }
 
     /**
+     * Tells a peer which of our groups it is in, now that it is here to be told (M4 §4.5).
+     *
+     * Sent on every connection rather than once at creation. A group is made from a list of
+     * contacts, most of whom are not connected at that moment, and an invite that went out
+     * only then would reach nobody -- leaving a group whose members never learn they are in
+     * it, which is the same as no group at all.
+     *
+     * Repeats are harmless: `rememberGroup` keeps the group it already has and only widens the
+     * membership.
+     */
+    private suspend fun inviteToGroupsWeHost(peerId: String) {
+        for (group in conversationDirectory.groupsWeHost()) {
+            if (peerId !in group.members) continue
+            server.sendGroupInvite(
+                peerId = peerId,
+                conversationId = group.conversationId,
+                title = group.title,
+                // Everyone but the one being told; the host adds itself at the other end.
+                members = group.members.filterNot { it == peerId },
+            )
+        }
+    }
+
+    /**
      * Asks a host, now that a link to it is up, for everything we missed in the groups it hosts
      * (M4 §4.4 step 3, D3).
      *
@@ -250,6 +301,15 @@ class IncomingMessageCoordinator(
         for (group in groups.filter { it.hostId == hostId }) {
             runCatching { bleController.sendGroupSync(group.conversationId, group.since) }
         }
+    }
+
+    /** Asks for one group's backlog, from wherever its watermark stands. */
+    private suspend fun catchUpOn(conversationId: String) {
+        val group = runCatching { conversationDirectory.groupsToCatchUpOn() }
+            .getOrElse { return }
+            .firstOrNull { it.conversationId == conversationId }
+            ?: return
+        runCatching { bleController.sendGroupSync(group.conversationId, group.since) }
     }
 
     private suspend fun store(conversationId: String, text: String, messageId: String, senderId: String) {

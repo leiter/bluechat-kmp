@@ -28,6 +28,7 @@ import com.bluechat.domain.repository.PeerDirectory
 import com.bluechat.domain.session.BleSessionMonitor
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.contacts.ContactsViewModel
+import com.bluechat.presentation.group.NewGroupViewModel
 import com.bluechat.presentation.conversations.ConversationsViewModel
 import com.bluechat.presentation.device.DeviceViewModel
 import com.bluechat.presentation.navigation.ConversationDeepLinks
@@ -91,6 +92,7 @@ val sharedModule = module {
     singleOf(::BleSessionMonitor)
 
     viewModelOf(::ContactsViewModel)
+    viewModelOf(::NewGroupViewModel)
     viewModelOf(::ConversationsViewModel)
     viewModelOf(::DeviceViewModel)
     // The second parameter, the topic (M2), is null for a direct chat: read it by position,

@@ -26,4 +26,14 @@ data class ChatUiState(
      * connected to -- somebody else's conversation entirely (M4).
      */
     val canDisconnect: Boolean = false,
+    /**
+     * Whether there is a peer here to dial, which is the only case the offline notice offers
+     * Connect in.
+     *
+     * False for a group we host (M4): a host dials nobody, and the screen is keyed on the
+     * group rather than on a person, so Connect could only try the group's id as an address
+     * and fail with "Device is no longer in range". A member's group chat *is* a person -- the
+     * host -- so it keeps the button.
+     */
+    val canConnect: Boolean = true,
 )

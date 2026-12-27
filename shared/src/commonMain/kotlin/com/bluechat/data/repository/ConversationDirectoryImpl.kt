@@ -45,6 +45,29 @@ class ConversationDirectoryImpl(
         return ConversationInfo(id, ConversationKind.Topic, title, localPeerId, listOf(peerId))
     }
 
+    override suspend fun createGroup(
+        title: String?,
+        members: List<String>,
+        localPeerId: String,
+    ): ConversationInfo? {
+        // Never send a peer what its build cannot receive (D9).
+        val able = members.distinct()
+            .filter { peers.contactFor(it)?.supports(PeerProtocol.GROUPS) == true }
+        if (able.isEmpty()) return null
+        val id = Uuid.random().toString()
+        dao.create(
+            ConversationEntity(
+                conversationId = id,
+                kind = ConversationKind.Group.name,
+                title = title?.trim()?.takeIf { it.isNotEmpty() },
+                ownerId = localPeerId,
+                createdAt = Clock.System.now().toEpochMilliseconds(),
+            ),
+            members = able,
+        )
+        return ConversationInfo(id, ConversationKind.Group, title, localPeerId, able)
+    }
+
     override suspend fun rememberTopic(conversationId: String, peerId: String) {
         dao.create(topic(conversationId, title = null, ownerId = peerId), members = listOf(peerId))
     }
@@ -56,6 +79,38 @@ class ConversationDirectoryImpl(
         ownerId = ownerId,
         createdAt = Clock.System.now().toEpochMilliseconds(),
     )
+
+    override suspend fun rememberGroup(
+        conversationId: String,
+        hostId: String,
+        title: String?,
+        members: List<String>,
+    ) {
+        // The host counts as a member: it is who the group is reached through, and its own
+        // messages must be accepted like anybody else's.
+        val everyone = (members + hostId).distinct().filterNot { it == identity.peerId }
+        dao.rememberGroup(
+            ConversationEntity(
+                conversationId = conversationId,
+                kind = ConversationKind.Group.name,
+                title = title?.trim()?.takeIf { it.isNotEmpty() },
+                ownerId = hostId,
+                createdAt = Clock.System.now().toEpochMilliseconds(),
+            ),
+            members = everyone,
+        )
+    }
+
+    override suspend fun groupsWeHost(): List<ConversationInfo> =
+        dao.groupsWeHost(identity.peerId).map {
+            ConversationInfo(
+                conversationId = it.conversationId,
+                kind = ConversationKind.Group,
+                title = it.title,
+                ownerId = it.ownerId,
+                members = dao.membersOf(it.conversationId),
+            )
+        }
 
     override suspend fun advanceCatchUp(conversationId: String, sentAt: Long) =
         dao.advanceSyncedUpTo(conversationId, sentAt)

@@ -31,6 +31,8 @@ import com.bluechat.domain.repository.ThemePreference
 import com.bluechat.presentation.chat.ChatScreen
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.contacts.ContactsScreen
+import com.bluechat.presentation.group.NewGroupScreen
+import com.bluechat.presentation.group.NewGroupViewModel
 import com.bluechat.presentation.contacts.ContactsViewModel
 import com.bluechat.presentation.conversations.ConversationsScreen
 import com.bluechat.presentation.conversations.ConversationsUiState
@@ -179,6 +181,7 @@ private fun ConversationsPane(
         state = state,
         onConversationClicked = onOpen,
         onNewChat = { onShow(Routes.DEVICES) },
+        onNewGroup = { onShow(Routes.NEW_GROUP) },
         onTogglePinned = viewModel::togglePinned,
         onToggleMuted = viewModel::toggleMuted,
         onSetArchived = viewModel::setArchived,
@@ -249,6 +252,31 @@ private fun AppNavHost(
                 onTextChanged = viewModel::onTextChanged,
                 onConnect = viewModel::connect,
                 // Disconnected there is nothing to drop, so leaving is only leaving.
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(Routes.NEW_GROUP) {
+            val viewModel = koinViewModel<NewGroupViewModel>()
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            // Made, so open it: the group is empty, and a group you cannot see is the whole
+            // reason it could not be created from the app before. popUpTo keeps the picker out
+            // of the back stack, so Back from the group returns to the list, not to a form
+            // whose group already exists.
+            LaunchedEffect(state.created) {
+                state.created?.let { id ->
+                    navController.navigate(Routes.chat(id)) {
+                        popUpTo(Routes.CONVERSATIONS)
+                    }
+                }
+            }
+
+            NewGroupScreen(
+                state = state,
+                onTitleChanged = viewModel::onTitleChanged,
+                onToggle = viewModel::onToggle,
+                onCreate = viewModel::create,
                 onBack = { navController.popBackStack() },
             )
         }

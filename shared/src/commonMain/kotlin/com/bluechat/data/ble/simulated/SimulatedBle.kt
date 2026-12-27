@@ -182,6 +182,13 @@ class SimulatedPeripheralServer(
     override suspend fun sendToGroup(conversationId: String, messageId: String, body: String): Int =
         core.sendToGroup(conversationId, messageId, body)
 
+    override suspend fun sendGroupInvite(
+        peerId: String,
+        conversationId: String,
+        title: String?,
+        members: List<String>,
+    ) = core.sendGroupInvite(peerId, conversationId, title, members)
+
     override suspend fun sendReadReceipt(peerId: String, messageId: String) =
         core.sendReadReceipt(peerId, messageId)
 

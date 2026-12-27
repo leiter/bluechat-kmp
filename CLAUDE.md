@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 378 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 427 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -216,6 +216,27 @@ real, interactions) are still proposals; do not describe them as existing.
   host's own group message counts as **sent once it is held**: a member that is away is what the
   backlog is for, not a failure. Only the pre-M4 `broadcast` thread still has its own screen --
   it has no membership and no host to resolve.
+- **A group reaches nobody until its host says so** (M4 §4.5). Making a group writes a row on
+  the **host only**, so `Envelope.GroupInvite` tells each member it is in one -- on **every**
+  connection, not once at creation, since a group is made from contacts who are mostly not
+  nearby. Without it a member files a message naming an unknown conversation as a *topic* with
+  whoever sent it (`conversationFor`), so the host's messages land in the wrong kind of
+  conversation and every other member's relayed message is dropped as coming from a non-member.
+  An invite is trusted only as far as the link: the gate proved who sent it, and it can name no
+  other host; `rememberGroup` keeps the host of a group it already knows, so a second peer
+  cannot take one over, and only ever widens the membership. The host counts as a member on the
+  receiving side -- its own messages must be accepted like anybody else's.
+  The invite also **catches up on the spot, but only for a group it has just learned**. The two
+  halves hang off different profiles (we ask when the host's arrives, the host invites when
+  ours does), so on the connection where a group is first learned the asking has already
+  happened and skipped it. Asking again for a group already known would put both requests in
+  flight before either answer is filed, which no watermark can stop, and every message arrives
+  twice -- as it did.
+- **The chat list shows conversations that have no messages** (M4 §4.5). `observeSummaries` is
+  no longer `FROM chat_messages`: it unions in every `Topic` and `Group` row, because those
+  exist by being *made*. A direct chat is deliberately left out -- its row is created lazily by
+  a flag, and muting someone you have never spoken to should not conjure a thread. Every
+  aggregate is `COALESCE`d, since for an empty conversation each is over no rows at all.
 - **Navigation:** string routes (`presentation/navigation/Routes.kt`), wired in
   `composeApp/.../App.kt`. The start destination is `conversations`; on wide screens the list
   is a pane beside the NavHost instead. A topic opens its person's chat screen with

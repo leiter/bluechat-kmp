@@ -115,14 +115,32 @@ sealed interface Envelope {
     ) : Envelope
 
     /**
-     * Acknowledges that a message was read. Carries the id the sender assigned in [Text], so
-     * the two sides agree on what is being acknowledged without relying on ordering.
+     * M4 §4.5: the host telling somebody they are in a group it hosts.
      *
-     * Ported from Phase 9's `BleMessageProtocol.TYPE_READ_RECEIPT`, which sent a bare uuid
-     * behind a one-byte tag. The behaviour is the same; it now rides the framed protocol, so
-     * it is no longer limited to what fits in a single unnegotiated 20-byte write.
+     * Without this a group reaches nobody. A member that has never heard of a group files a
+     * message naming it as a *topic* with whoever sent it, so the host's own messages land in
+     * the wrong kind of conversation and every other member's relayed message is dropped as
+     * coming from a non-member -- membership being the only thing between a group and a
+     * stranger (see `IncomingMessageCoordinator.conversationFor`).
+     *
+     * Trusted only as far as the link: the gate has already proved [senderId] is the peer on
+     * the other end, and an invite says no more than "I host this group and you are in it",
+     * which is that peer's own business to declare. It cannot name a different host.
      */
     @Serializable
+    @SerialName("group-invite")
+    data class GroupInvite(
+        override val senderId: String,
+        val conversationId: String,
+        val title: String?,
+        /**
+         * The group's other members, **not counting the recipient**, and not counting the host,
+         * which is [senderId]. The recipient stores the two together: that list is exactly who
+         * it may accept a group message from.
+         */
+        val members: List<String>,
+    ) : Envelope
+
     /**
      * M4 §4.4 (D3): "tell me what I missed in this group". A member sends one per group it is
      * in when a link to that group's host comes up, and the host answers with every message it
@@ -131,6 +149,7 @@ sealed interface Envelope {
      * Only the host answers, and only to a member of that group -- a group's history is not
      * public, and an unsigned request names no more than who is asking.
      */
+    @Serializable
     @SerialName("sync")
     data class Sync(
         override val senderId: String,
@@ -143,6 +162,14 @@ sealed interface Envelope {
         val since: Long,
     ) : Envelope
 
+    /**
+     * Acknowledges that a message was read. Carries the id the sender assigned in [Text], so
+     * the two sides agree on what is being acknowledged without relying on ordering.
+     *
+     * Ported from Phase 9's `BleMessageProtocol.TYPE_READ_RECEIPT`, which sent a bare uuid
+     * behind a one-byte tag. The behaviour is the same; it now rides the framed protocol, so
+     * it is no longer limited to what fits in a single unnegotiated 20-byte write.
+     */
     @Serializable
     @SerialName("read")
     data class ReadReceipt(
