@@ -80,6 +80,36 @@ class ConversationDirectoryImpl(
         createdAt = Clock.System.now().toEpochMilliseconds(),
     )
 
+    override suspend fun nameTopic(conversationId: String, ownerId: String, title: String?): Boolean {
+        val clean = title?.trim()?.takeIf { it.isNotEmpty() }
+        // A topic we have never heard of: file it as theirs, with us as its other member, so
+        // a name can arrive before the first message does. `create` keeps an existing row, so
+        // this cannot overwrite one.
+        dao.create(
+            ConversationEntity(
+                conversationId = conversationId,
+                kind = ConversationKind.Topic.name,
+                title = clean,
+                ownerId = ownerId,
+                createdAt = Clock.System.now().toEpochMilliseconds(),
+            ),
+            members = listOf(ownerId),
+        )
+        // And for one we already knew, the title -- but only if it is really theirs to give.
+        return dao.nameTopicOwnedBy(conversationId, ownerId, clean) > 0
+    }
+
+    override suspend fun topicsWeOwnWith(peerId: String): List<ConversationInfo> =
+        dao.topicsWeOwnWith(identity.peerId, peerId).map {
+            ConversationInfo(
+                conversationId = it.conversationId,
+                kind = ConversationKind.Topic,
+                title = it.title,
+                ownerId = it.ownerId,
+                members = listOf(peerId),
+            )
+        }
+
     override suspend fun rememberGroup(
         conversationId: String,
         hostId: String,

@@ -96,6 +96,14 @@ interface BleController {
      * Best effort, like a read receipt: a group catches up on the next connection anyway, so a
      * link that has gone is not worth reporting here.
      */
+    /**
+     * M4 §4.3: tells the peer we are connected to what a topic of ours is called.
+     *
+     * The client half as well as the server's, because a topic can be owned by either side --
+     * unlike a group, whose host is always the phone in Server Mode.
+     */
+    suspend fun sendConversationUpdate(conversationId: String, title: String?)
+
     suspend fun sendGroupSync(conversationId: String, since: Long)
 
     fun release()

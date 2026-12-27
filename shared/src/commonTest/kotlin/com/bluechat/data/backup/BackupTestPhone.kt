@@ -135,6 +135,11 @@ class RecordingConversationDao : ConversationDao {
     override suspend fun advanceSyncedUpTo(conversationId: String, sentAt: Long) = Unit
 
     override suspend fun groupsToCatchUpOn(localPeerId: String): List<GroupCatchUpRow> = emptyList()
+    override suspend fun topicsWeOwnWith(localPeerId: String, peerId: String): List<ConversationEntity> =
+        emptyList()
+
+    override suspend fun nameTopicOwnedBy(conversationId: String, ownerId: String, title: String?): Int = 0
+
     override suspend fun groupsWeHost(localPeerId: String): List<ConversationEntity> = emptyList()
 
     override suspend fun membersOf(conversationId: String): List<String> = unsupported()

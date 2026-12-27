@@ -362,6 +362,25 @@ class InMemoryConversationDirectory(
         return known[id]
     }
 
+    override suspend fun nameTopic(conversationId: String, ownerId: String, title: String?): Boolean {
+        val clean = title?.trim()?.takeIf { it.isNotEmpty() }
+        val existing = known[conversationId]
+        if (existing == null) {
+            known[conversationId] =
+                ConversationInfo(conversationId, ConversationKind.Topic, clean, ownerId, listOf(ownerId))
+            return true
+        }
+        // Only an owner names its own conversation.
+        if (existing.kind != ConversationKind.Topic || existing.ownerId != ownerId) return false
+        known[conversationId] = existing.copy(title = clean)
+        return true
+    }
+
+    override suspend fun topicsWeOwnWith(peerId: String): List<ConversationInfo> =
+        known.values.filter {
+            it.kind == ConversationKind.Topic && it.ownerId == localPeerId && peerId in it.members
+        }
+
     override suspend fun rememberGroup(
         conversationId: String,
         hostId: String,

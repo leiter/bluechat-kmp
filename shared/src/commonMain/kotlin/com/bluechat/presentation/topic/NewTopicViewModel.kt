@@ -2,6 +2,7 @@ package com.bluechat.presentation.topic
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bluechat.domain.conversation.TopicNames
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.ContactRepository
 import com.bluechat.domain.repository.ConversationDirectory
@@ -17,6 +18,7 @@ class NewTopicViewModel(
     private val contactRepository: ContactRepository,
     private val conversations: ConversationDirectory,
     private val identity: LocalIdentity,
+    private val names: TopicNames,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(NewTopicUiState())
@@ -51,6 +53,11 @@ class NewTopicViewModel(
                 localPeerId = identity.peerId,
                 title = now.title.trim(),
             )
+            // Tell them straight away if they are connected; otherwise the next connection
+            // does it. Without this, a topic started with somebody standing right there stays
+            // nameless to them until they have been away and come back -- which is what
+            // defect #37 was for groups.
+            topic?.let { names.announce(peerId, it.conversationId, it.title) }
             _state.update {
                 if (topic == null) {
                     // The list only offers contacts that announced `conversations`, so this

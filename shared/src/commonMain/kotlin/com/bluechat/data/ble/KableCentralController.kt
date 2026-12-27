@@ -902,6 +902,20 @@ class KableCentralController internal constructor(
         }
     }
 
+    override suspend fun sendConversationUpdate(conversationId: String, title: String?) {
+        val link = handshakenLink() ?: return
+        runCatching {
+            writeEnvelope(
+                link,
+                Envelope.ConversationUpdate(
+                    senderId = identity.peerId,
+                    conversationId = conversationId,
+                    title = title,
+                ),
+            )
+        }
+    }
+
     override suspend fun sendGroupSync(conversationId: String, since: Long) {
         val link = handshakenLink() ?: return
         runCatching {

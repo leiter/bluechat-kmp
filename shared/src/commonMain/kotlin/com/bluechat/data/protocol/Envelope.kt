@@ -127,6 +127,27 @@ sealed interface Envelope {
      * the other end, and an invite says no more than "I host this group and you are in it",
      * which is that peer's own business to declare. It cannot name a different host.
      */
+    /**
+     * M4 §4.3: telling the other person what a topic of ours is called.
+     *
+     * A topic's id travels on every message in it, but its *name* travelled nowhere, so a
+     * topic somebody started with you appeared as a second row labelled with their name --
+     * identical to the direct chat, which is the confusion a topic's name exists to prevent
+     * (#43).
+     *
+     * Trusted only as far as the link, like an invite: the gate has proved [senderId] is the
+     * peer on the other end, and this says no more than "a topic of mine that you are in is
+     * called X". It carries no owner, because the owner is the sender; and the receiving side
+     * applies it only to a topic that peer owns, so nobody can rename a topic of ours.
+     */
+    @Serializable
+    @SerialName("conversation-update")
+    data class ConversationUpdate(
+        override val senderId: String,
+        val conversationId: String,
+        val title: String?,
+    ) : Envelope
+
     @Serializable
     @SerialName("group-invite")
     data class GroupInvite(

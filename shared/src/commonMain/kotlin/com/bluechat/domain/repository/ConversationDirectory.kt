@@ -34,6 +34,23 @@ interface ConversationDirectory {
     suspend fun createTopic(peerId: String, localPeerId: String, title: String?): ConversationInfo?
 
     /**
+     * M4 §4.3: records what a topic **[ownerId] owns** is called, creating it if this is the
+     * first we have heard of it.
+     *
+     * [ownerId] is the link's peer, never a name off the envelope, and the rule the trust
+     * rests on is that **only an owner names its own conversation**: an update for a topic we
+     * own, or one owned by somebody else, changes nothing. So a peer can tell us about a
+     * topic of theirs and can never rename ours, nor reach a conversation it is not in.
+     *
+     * @return true when something was written, which is what tells a caller the title was
+     *   theirs to give.
+     */
+    suspend fun nameTopic(conversationId: String, ownerId: String, title: String?): Boolean
+
+    /** M4 §4.3: the topics **we** own with [peerId] in them, to tell it what they are called. */
+    suspend fun topicsWeOwnWith(peerId: String): List<ConversationInfo>
+
+    /**
      * M4: makes a group this phone **hosts**, with [members] as its other members.
      *
      * Members whose build cannot receive a group are left out, the same rule as a topic's

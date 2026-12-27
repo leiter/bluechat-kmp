@@ -4,6 +4,9 @@ import app.cash.turbine.test
 import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.PeerProtocol
+import com.bluechat.domain.conversation.TopicNames
+import com.bluechat.presentation.chat.FakeBleController
+import com.bluechat.presentation.conversations.FakePeripheralServer
 import com.bluechat.presentation.device.FakeContactRepository
 import com.bluechat.testing.InMemoryConversationDirectory
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +39,9 @@ class NewTopicViewModelTest {
     @AfterTest
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = NewTopicViewModel(contacts, directory, identity)
+    private val server = FakePeripheralServer()
+    private val client = FakeBleController()
+    private fun viewModel() = NewTopicViewModel(contacts, directory, identity, TopicNames(server, client))
 
     @Test
     fun `a contact whose build cannot keep two chats apart is not offered`() = runTest(testDispatcher) {
@@ -135,6 +140,37 @@ class NewTopicViewModelTest {
         loaded(viewModel)
 
         assertTrue(directory.known.isEmpty())
+    }
+
+    @Test
+    fun `somebody already connected is told the name at once`() = runTest(testDispatcher) {
+        // Otherwise a topic started with somebody standing right there stays nameless to them
+        // until they have been away and come back -- what #37 was for groups.
+        contacts.addContact("anna", protocol = able)
+        val viewModel = viewModel()
+        viewModel.onSelect("anna")
+        viewModel.onTitleChanged("Holiday planning")
+
+        viewModel.create()
+        val created = loaded(viewModel).created
+
+        assertEquals(
+            listOf(Triple("anna", created!!.conversationId, "Holiday planning")),
+            server.namedTopics.toList(),
+        )
+    }
+
+    @Test
+    fun `the name sent is the trimmed one`() = runTest(testDispatcher) {
+        contacts.addContact("anna", protocol = able)
+        val viewModel = viewModel()
+        viewModel.onSelect("anna")
+        viewModel.onTitleChanged("  Holiday planning  ")
+
+        viewModel.create()
+        loaded(viewModel)
+
+        assertEquals("Holiday planning", server.namedTopics.single().third)
     }
 
     private suspend fun loaded(viewModel: NewTopicViewModel): NewTopicUiState {

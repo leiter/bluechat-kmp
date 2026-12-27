@@ -67,6 +67,14 @@ sealed interface PeerMessage {
      * [peerId] is the host, which the gate has already proved is the peer on this link, so an
      * invite can only ever enrol us in a group of the sender's own.
      */
+    /** M4 §4.3: what a topic of theirs, which we are in, is called. */
+    data class ConversationUpdate(
+        override val transportId: String,
+        override val peerId: String,
+        val conversationId: String,
+        val title: String?,
+    ) : PeerMessage
+
     data class GroupInvite(
         override val transportId: String,
         override val peerId: String,

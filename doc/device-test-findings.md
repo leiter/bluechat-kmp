@@ -2412,6 +2412,35 @@ topic row on the receiving side with a null title. On the Pixel 2 the new topic 
 appears as a second row labelled **"SevenB"** — identical to the direct chat, which is exactly
 the confusion the required name was meant to prevent, moved to the other end.
 
-§4.3's `ConversationUpdate` is the designed answer: announce a conversation's title and
-membership rather than letting a message imply its existence. It is the next piece of M4, and
-the same envelope is what group member management needs.
+**Fixed the same day** by `Envelope.ConversationUpdate` — see the session below.
+
+## Device session 2026-12-27 (tenth) — a topic's name travels (#43 fixed)
+
+`Envelope.ConversationUpdate` carries a conversation id and a title, and nothing else. No
+owner: the owner **is** the sender, which the gate has already proved, so an update says no
+more than "a topic of mine that you are in is called X".
+
+Two moments, the same pair a group's invite uses: when the topic is made, for somebody already
+connected, and on every connection after, for one made while they were away. Both transports
+implement it, unlike the invite — a group's host is always the phone in Server Mode, but a
+topic belongs to whoever made it, which may be the phone that dialled.
+
+The rule the trust rests on is that **only an owner names its own conversation**.
+`nameTopicOwnedBy` matches on `ownerId` and on `kind = 'Topic'`, so a peer can neither rename
+a topic of ours nor reach a group through that door.
+
+| Check | Result |
+|---|---|
+| A topic left nameless by yesterday's build is named on reconnecting | PASS — `d9f623c9` went from `(no name)` to `Holiday-planning..` |
+| The recipient's chat list stops showing a second row labelled with our name | **PASS — #43 fixed**: it reads `Holiday-planning..` |
+| A topic made **on the client** is named at once, over the client transport | PASS — the host learned `from-the-client`, owned by the Pixel 2 |
+| Both phones' lists name every topic | PASS — three topics, each named, each owner correct |
+
+**Worth keeping in mind — two mutations that proved nothing:**
+
+- Removing `AND ownerId = :ownerId` from the naming query does not compile: Room rejects an
+  unused query parameter. A mutation that silences a guard has to keep the parameter in play,
+  such as `(ownerId = :ownerId OR 1 = 1)`. With that, the DAO tests fail as they should.
+- The e2e tests exercise `InMemoryConversationDirectory`'s copy of the owner rule, not the SQL,
+  so breaking the query leaves them green. The rule is written twice again, and only
+  `TopicNamingDaoTest` covers the real one.

@@ -443,6 +443,21 @@ internal class PeripheralServerCore<C : Any>(
     }
 
     /** Tells one client it is in a group of ours (M4 §4.5). Addressed as [sendTo]. */
+    /** M4 §4.3: tells [peerId] what a topic of ours it is in is called. */
+    suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) {
+        val id = withContext(confined) { linkFor(peerId) } ?: return
+        if (!awaitHandshake(id)) return
+        send(
+            id,
+            Envelope.ConversationUpdate(
+                senderId = identity.peerId,
+                conversationId = conversationId,
+                title = title,
+            ),
+            Mode.BestEffort,
+        )
+    }
+
     suspend fun sendGroupInvite(
         peerId: String,
         conversationId: String,

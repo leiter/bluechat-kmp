@@ -129,6 +129,9 @@ class IncomingMessageCoordinator(
                 )
                 peerDirectory.recordProtocol(message.peerId, message.protocol)
                 if (role == Role.CLIENT) catchUpOnGroupsHostedBy(message.peerId)
+                // M4 §4.3: tell it what our topics with it are called. Either role: a topic
+                // belongs to whoever made it, which may be the phone that dialled.
+                nameOurTopicsWith(message.peerId, role)
                 // The other half (M4 §4.5): as a host, tell this peer about the groups it is
                 // in. Every time it connects, not only when the group is made -- a group is
                 // usually made while most of its members are nowhere near.
@@ -139,6 +142,16 @@ class IncomingMessageCoordinator(
                     // tally that was wrong until it sent something else.
                     resendGroupReadCounts(message.peerId)
                 }
+            }
+
+            is PeerMessage.ConversationUpdate -> {
+                // What a topic of theirs is called. The owner is the link's peer and nothing
+                // else, so this can name one of theirs and never one of ours.
+                conversationDirectory.nameTopic(
+                    conversationId = message.conversationId,
+                    ownerId = message.peerId,
+                    title = message.title,
+                )
             }
 
             is PeerMessage.GroupInvite -> {
@@ -333,6 +346,28 @@ class IncomingMessageCoordinator(
      * Repeats are harmless: `rememberGroup` keeps the group it already has and only widens the
      * membership.
      */
+    /**
+     * Tells [peerId] what the topics **we** own with it are called (M4 §4.3).
+     *
+     * On every connection rather than only when the topic is made, for the same reason as a
+     * group's invite: a topic can be started with somebody who is not nearby, and a name that
+     * arrives nowhere leaves them with a second row labelled with our name and nothing else
+     * (#43).
+     */
+    private suspend fun nameOurTopicsWith(peerId: String, role: Role) {
+        runCatching {
+            conversationDirectory.topicsWeOwnWith(peerId)
+                .filter { it.title != null }
+                .forEach { topic ->
+                    if (role == Role.SERVER) {
+                        server.sendConversationUpdate(peerId, topic.conversationId, topic.title)
+                    } else {
+                        bleController.sendConversationUpdate(topic.conversationId, topic.title)
+                    }
+                }
+        }
+    }
+
     private suspend fun inviteToGroupsWeHost(peerId: String) {
         runCatching { groupInvites.announceTo(peerId) }
     }

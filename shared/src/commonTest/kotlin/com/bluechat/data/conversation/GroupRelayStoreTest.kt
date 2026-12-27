@@ -27,6 +27,10 @@ class GroupRelayStoreTest {
         override suspend fun find(conversationId: String) = info?.takeIf { it.conversationId == conversationId }
         override suspend fun createTopic(peerId: String, localPeerId: String, title: String?) = null
         override suspend fun createGroup(title: String?, members: List<String>, localPeerId: String) = null
+        override suspend fun nameTopic(conversationId: String, ownerId: String, title: String?) = false
+
+        override suspend fun topicsWeOwnWith(peerId: String): List<ConversationInfo> = emptyList()
+
         override suspend fun rememberGroup(conversationId: String, hostId: String, title: String?, members: List<String>) = Unit
         override suspend fun groupsWeHost(): List<ConversationInfo> = emptyList()
         override suspend fun rememberTopic(conversationId: String, peerId: String) = Unit

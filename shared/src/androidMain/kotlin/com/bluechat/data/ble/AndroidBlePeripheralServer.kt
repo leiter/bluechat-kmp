@@ -583,6 +583,9 @@ class AndroidBlePeripheralServer(
         members: Int,
     ) = core.sendGroupRead(peerId, conversationId, messageId, readers, members)
 
+    override suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) =
+        core.sendConversationUpdate(peerId, conversationId, title)
+
     override suspend fun sendGroupInvite(
         peerId: String,
         conversationId: String,

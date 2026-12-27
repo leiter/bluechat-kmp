@@ -23,6 +23,7 @@ import com.bluechat.data.conversation.GroupRelayStore
 import com.bluechat.data.conversation.GroupReadTally
 import com.bluechat.domain.conversation.GroupAudience
 import com.bluechat.domain.conversation.GroupInvites
+import com.bluechat.domain.conversation.TopicNames
 import com.bluechat.domain.repository.ConversationDirectory
 import com.bluechat.domain.repository.ConversationRepository
 import com.bluechat.domain.repository.MessageQueueRepository
@@ -65,6 +66,7 @@ val sharedModule = module {
     singleOf(::GroupAudience)
     singleOf(::GroupReadTally)
     singleOf(::GroupInvites)
+    singleOf(::TopicNames)
     single { get<ChatDatabase>().groupRelayDao() }
     single { get<ChatDatabase>().groupReadDao() }
     singleOf(::GroupRelayStore)

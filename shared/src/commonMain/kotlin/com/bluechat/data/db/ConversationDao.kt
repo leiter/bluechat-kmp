@@ -191,6 +191,32 @@ interface ConversationDao {
     suspend fun groupsWeHost(localPeerId: String): List<ConversationEntity>
 
     /**
+     * M4 §4.3: every topic **we** own that [peerId] is in, to tell it what they are called.
+     *
+     * Ours alone: a topic somebody else owns is theirs to name, and we would only be telling
+     * them what they already told us.
+     */
+    @Query(
+        """
+        SELECT v.* FROM conversations v
+        JOIN conversation_members m ON m.conversationId = v.conversationId
+        WHERE v.kind = 'Topic' AND v.ownerId = :localPeerId AND m.contactId = :peerId
+        """
+    )
+    suspend fun topicsWeOwnWith(localPeerId: String, peerId: String): List<ConversationEntity>
+
+    /**
+     * M4 §4.3: sets a topic's title, but only for a topic [ownerId] actually owns.
+     *
+     * The guard is the whole point: an update names the sender's own conversation, so a peer
+     * cannot rename one of ours, and the owner of a known topic never changes.
+     */
+    @Query(
+        "UPDATE conversations SET title = :title WHERE conversationId = :conversationId AND kind = 'Topic' AND ownerId = :ownerId"
+    )
+    suspend fun nameTopicOwnedBy(conversationId: String, ownerId: String, title: String?): Int
+
+    /**
      * M4 §4.5: records a group a host has told us we are in, or widens one we already know.
      *
      * The conversation row is inserted only if it is new (the host of a known group therefore

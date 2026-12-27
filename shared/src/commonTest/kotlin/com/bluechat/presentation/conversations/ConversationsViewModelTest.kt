@@ -574,6 +574,13 @@ class FakePeripheralServer : BlePeripheralServer {
         members: Int,
     ) = Unit
 
+    /** M4 §4.3: topic names sent, as (peer, conversation, title). */
+    val namedTopics = mutableListOf<Triple<String, String, String?>>()
+
+    override suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) {
+        namedTopics += Triple(peerId, conversationId, title)
+    }
+
     override suspend fun sendGroupInvite(
         peerId: String,
         conversationId: String,

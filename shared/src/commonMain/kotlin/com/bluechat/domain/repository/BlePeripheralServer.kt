@@ -74,6 +74,9 @@ interface BlePeripheralServer {
         members: Int,
     )
 
+    /** M4 §4.3: tells [peerId] what a topic of ours it is in is called. */
+    suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?)
+
     suspend fun sendGroupInvite(peerId: String, conversationId: String, title: String?, members: List<String>)
 
     suspend fun sendReadReceipt(peerId: String, messageId: String, conversationId: String? = null)

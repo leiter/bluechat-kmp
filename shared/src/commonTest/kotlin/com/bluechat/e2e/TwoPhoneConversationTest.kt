@@ -5,6 +5,7 @@ import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.notification.NotificationReplies
 
 import com.bluechat.domain.messaging.IncomingMessageCoordinator
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.messaging.IncomingMessageCoordinator.Companion.BROADCAST_DEVICE_ID
 import com.bluechat.domain.model.ConnectionState
@@ -625,5 +626,88 @@ class TwoPhoneConversationTest {
 
         assertEquals(listOf("before", "after"), p.bob.messagesIn(p.alice.peerId).map { it.message })
         assertEquals(1, p.bob.contactDao.all.size)
+    }
+
+    @Test
+    fun `a topic's name reaches the other person - M4`() = runTest {
+        // Until §4.3 the name travelled nowhere, so a topic somebody started with you was a
+        // second row labelled with their name, identical to the direct chat (#43).
+        val p = phones()
+        connect(p)
+        val topic = assertNotNull(
+            p.alice.conversationDirectory.createTopic(p.bob.peerId, p.alice.peerId, "Holiday")
+        )
+
+        p.alice.client.sendConversationUpdate(topic.conversationId, "Holiday")
+        advanceUntilIdle()
+
+        val onBob = assertNotNull(p.bob.conversationDirectory.find(topic.conversationId))
+        assertEquals("Holiday", onBob.title)
+        assertEquals(ConversationKind.Topic, onBob.kind)
+        assertEquals(p.alice.peerId, onBob.ownerId, "and it is hers, so hers to name")
+    }
+
+    @Test
+    fun `a name arriving before the first message still makes the topic - M4`() = runTest {
+        // A topic can be started with somebody who is not nearby, so the name may well be the
+        // first thing about it they ever hear.
+        val p = phones()
+        connect(p)
+        val topic = assertNotNull(
+            p.alice.conversationDirectory.createTopic(p.bob.peerId, p.alice.peerId, "Holiday")
+        )
+
+        p.alice.client.sendConversationUpdate(topic.conversationId, "Holiday")
+        advanceUntilIdle()
+        p.alice.client.send("t1", "where to?", conversationId = topic.conversationId)
+        advanceUntilIdle()
+
+        val onBob = assertNotNull(p.bob.conversationDirectory.find(topic.conversationId))
+        assertEquals("Holiday", onBob.title, "the message did not wipe the name")
+        assertEquals(
+            listOf("where to?"),
+            p.bob.messagesIn(topic.conversationId).map { it.message },
+        )
+    }
+
+    @Test
+    fun `nobody can rename a topic of ours - M4`() = runTest {
+        // An update names the sender's own conversation. Bob owns nothing here, so his claim
+        // about Alice's topic changes nothing on her phone.
+        val p = phones()
+        connect(p)
+        val topic = assertNotNull(
+            p.alice.conversationDirectory.createTopic(p.bob.peerId, p.alice.peerId, "Holiday")
+        )
+
+        p.bob.server.sendConversationUpdate(p.alice.peerId, topic.conversationId, "Bob's now")
+        advanceUntilIdle()
+
+        assertEquals(
+            "Holiday",
+            assertNotNull(p.alice.conversationDirectory.find(topic.conversationId)).title,
+        )
+    }
+
+    @Test
+    fun `a topic made while they were away is named when they connect - M4`() = runTest {
+        val p = phones()
+        // They have met -- a topic cannot be started with somebody whose build you have never
+        // heard announce `conversations` (D9) -- and then parted.
+        connect(p)
+        p.alice.client.disconnect()
+        advanceUntilIdle()
+        val topic = assertNotNull(
+            p.alice.conversationDirectory.createTopic(p.bob.peerId, p.alice.peerId, "Holiday")
+        )
+
+        // Bob hears of it only when a link comes up again, which is when the profiles cross.
+        connect(p)
+        advanceUntilIdle()
+
+        assertEquals(
+            "Holiday",
+            assertNotNull(p.bob.conversationDirectory.find(topic.conversationId)).title,
+        )
     }
 }

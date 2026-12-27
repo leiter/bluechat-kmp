@@ -190,6 +190,9 @@ class SimulatedPeripheralServer(
         members: Int,
     ) = core.sendGroupRead(peerId, conversationId, messageId, readers, members)
 
+    override suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) =
+        core.sendConversationUpdate(peerId, conversationId, title)
+
     override suspend fun sendGroupInvite(
         peerId: String,
         conversationId: String,
@@ -356,6 +359,14 @@ class SimulatedCentral(
                 messageId = messageId,
                 conversationId = conversationId,
             ),
+        )
+    }
+
+    override suspend fun sendConversationUpdate(conversationId: String, title: String?) {
+        val server = handshakenServer() ?: return
+        writeEnvelope(
+            server,
+            Envelope.ConversationUpdate(identity.peerId, conversationId = conversationId, title = title),
         )
     }
 

@@ -770,6 +770,12 @@ class FakeBleController : BleController {
     /** M4: what this fake was asked to catch up on, as (conversationId, since). */
     val groupSyncs = mutableListOf<Pair<String, Long>>()
 
+    val namedTopics = mutableListOf<Pair<String, String?>>()
+
+    override suspend fun sendConversationUpdate(conversationId: String, title: String?) {
+        namedTopics += conversationId to title
+    }
+
     override suspend fun sendGroupSync(conversationId: String, since: Long) {
         groupSyncs += conversationId to since
     }

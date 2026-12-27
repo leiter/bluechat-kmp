@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 485 tests (commonTest + androidUnitTest), after any logic change
+./gradlew :shared:testDebugUnitTest                 # 497 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -222,9 +222,15 @@ real, interactions) are still proposals; do not describe them as existing.
   because a group is obviously a group; an unnamed *topic* is a second row with the same
   person's name on it and nothing to tell the two apart, so `canCreate` requires one. Only
   contacts announcing `conversations` are offered (D9) -- `createTopic` refuses the rest
-  anyway, and leaving them out is what stops the offer being made. **Known gap:** the name
-  does not travel, so the other side sees a second row labelled with your name and nothing
-  else. §4.3's `ConversationUpdate` is what fixes that, and is not built.
+  anyway, and leaving them out is what stops the offer being made. Its name travels in
+  `Envelope.ConversationUpdate` (#43): on creation, for somebody already connected, and on
+  every connection after, the same two moments a group's invite uses and for the same reason.
+  **Only an owner names its own conversation** -- the owner is the link's peer, never a name
+  off the envelope, and `nameTopicOwnedBy` matches on `ownerId` *and* `kind = 'Topic'`, so a
+  peer can neither rename a topic of ours nor reach a group through that door. An update for a
+  topic we have not heard of creates it, so a name can arrive before the first message. Both
+  transports implement it, unlike a group's invite: a group's host is always the phone in
+  Server Mode, but a topic belongs to whoever made it, which may be the phone that dialled.
 - **A group reaches nobody until its host says so** (M4 §4.5). Making a group writes a row on
   the **host only**, so `Envelope.GroupInvite` tells each member it is in one -- on **every**
   connection, not once at creation, since a group is made from contacts who are mostly not
