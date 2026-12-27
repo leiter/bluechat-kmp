@@ -6,14 +6,14 @@ is the source of truth. `doc/plan.md` Part 1 is the architecture reference (rout
 protocol, GATT, schema). Its Part 2 is history.
 `doc/design-identity-conversations.md` is the identity/conversations phase. M1–M3 are
 implemented (protocol versions, conversation ids, identity keys; see each "As built" note).
-M4–M6 (topics and groups for real, export, interactions) are still proposals; do not describe
-them as existing.
+M5 (export and import) is implemented and hardware-verified. M4 and M6 (topics and groups for
+real, interactions) are still proposals; do not describe them as existing.
 
 ## Build and verify
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 350 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 361 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -139,7 +139,9 @@ them as existing.
   from the Room entities by hand, on purpose: the database is wiped and recreated on every
   schema bump, and these files exist to survive exactly that. Do not serialise entities into a
   backup, and move `BackupBody.version` only when that shape changes, never when the schema
-  does. The crypto is PBKDF2-HMAC-SHA512 and ChaCha20-Poly1305, not the design's original
+  does. **An install counts as empty by its history, not by its key**: the app mints an identity
+  during startup, so requiring none made import unreachable on every real phone. A key on an
+  install with no contacts and no messages has never been announced to anyone. The crypto is PBKDF2-HMAC-SHA512 and ChaCha20-Poly1305, not the design's original
   Argon2id/XChaCha20, which CryptoKit cannot provide (decision M5-1).
 - **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,
   decoding, profile announcements and sending for both servers and the simulated one. The

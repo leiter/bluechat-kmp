@@ -65,8 +65,17 @@ class BackupServiceImpl(
 
     override fun suggestedFileName(): String = BackupFile.fileNameFor(day(now()))
 
+    /**
+     * Emptiness is measured by history, not by the key.
+     *
+     * The app mints an identity the first time anything resolves [LocalIdentity], which is
+     * during startup -- so by the time anyone reaches the import screen a key always exists,
+     * and requiring none would refuse every real install (found on a device, 2026-12-27).
+     * A key on a phone with no contacts and no messages has never been announced to anybody,
+     * so replacing it loses nothing.
+     */
     override suspend fun canImport(): Boolean =
-        keyStore.load() == null && contacts.getAll().isEmpty() && messages.getAll().isEmpty()
+        contacts.getAll().isEmpty() && messages.getAll().isEmpty()
 
     override suspend fun import(bytes: ByteArray, passphrase: String): ImportResult {
         // Checked before the passphrase is even used: refusing after a slow derivation would

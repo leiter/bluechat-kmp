@@ -1865,3 +1865,62 @@ a disconnect promptly, so the old entry is gone before the new one arrives. It i
 callback case — iOS, which learns only when notifications stop — that needs it, and that is
 covered by `a peer that comes back at a new address leaves no old link behind - defect 27` and
 `sendTo follows a peer to its new address - defect 27`, both of which fail without it.
+
+## Device session 2026-12-27 (second) — M5 export and import, Pixel 7a (Android 17) and Huawei MediaPad (API 24)
+
+The M5 UI and the Android file I/O, taken to hardware the same afternoon they were written.
+
+### #28 — import was unreachable on every real install
+
+**Where:** `BackupServiceImpl.canImport`.
+
+**Symptom:** on the Pixel 7a the Import section said "This phone already has an identity" — and
+it would have said the same on a phone taken out of its box.
+
+**Root cause:** `canImport()` required `keyStore.load() == null`. But Koin's
+`single<LocalIdentity> { KeyPairIdentity.loadOrCreate(get()) }` mints a key the first time
+anything resolves it, which happens during startup. So a key always exists by the time anyone
+can reach the screen, and the condition could never hold. **All 350 unit tests passed**, and one
+of them — `an identity alone is enough to make a phone refuse an import` — asserted the broken
+rule on purpose: the fakes let a phone have no key, which a real one never can.
+
+**Fix:** emptiness is measured by history, not by the key:
+`contacts.getAll().isEmpty() && messages.getAll().isEmpty()`. A key on an install with no
+contacts and no messages has never been announced to anybody, so replacing it loses nothing.
+The test was inverted to `a freshly minted key does not stand in the way of an import`, and the
+UI copy on both the refusal and the offer was rewritten to talk about contacts and messages.
+
+**Re-verified:** below.
+
+### Export — verified on both devices
+
+| Check | Result |
+|---|---|
+| SAF save dialog opens, API 37 and API 24 | PASS — the API 24 tablet needs a real folder; "Recent" cannot be saved into |
+| Suggested name | PASS — `bluechat-export-2026-12-27.bluechat`, today's date |
+| File written | PASS — 17 078 bytes (7a, larger history), 6 874 bytes (tablet) |
+| Magic and header | PASS — `BLUECHAT`, then `{"format":1,"kind":"Full","createdAt":…,"kdf":"PBKDF2-HMAC-SHA512","iterations":210000,"salt":…}` |
+| Nothing readable in the clear | PASS — no message text, contact name or peer id anywhere in the file |
+| Passphrase cleared after a save, kept when the chooser is dismissed | PASS |
+
+### Import — full wipe and restore of the tablet
+
+The tablet exported Identity **and** history (2 contacts, 19 messages, own peer id
+`-mTIIXTMrX8MoyYIiJZLY0wrogdSMYX_WwSdosh7qHg`), then `pm clear com.bluechat`.
+
+| Check | Result |
+|---|---|
+| Fresh install offers the import | PASS — only after fix #28; before it, refused |
+| Header described before the passphrase is asked for | PASS — "An identity and a history, exported 14:29." |
+| Import of a Full bundle | PASS — "Imported: 2 contacts and 19 messages." |
+| Messages restored | PASS — all 19 byte-identical to the pre-wipe database (`diff` clean) |
+| Contacts restored | PASS — both, with their peer ids |
+| **Identity restored** | PASS — fingerprint `400C 101D 31A5 106D 19AD`, which is SHA-256 of the pre-wipe peer id; survived a force-stop and relaunch, so it reached the Keystore-backed store |
+| **The restored key works on the radio** | PASS — the tablet connected to the 7a's server; the 7a listed it as **"Tablet"**, so the handshake signature verified against the contact it already had |
+| A message sent with the restored key | PASS — `RESTORED-IDENTITY-WORKS` filed on the 7a under `-mTIIXTMrX8M…` |
+| No new contact on the peer | PASS — the 7a still has exactly 2 contacts |
+
+### Not covered
+
+iOS file I/O (share sheet and `UIDocumentPickerViewController`) compiles but has never run —
+no Mac. "Remove this identity from this phone" (design §6.3) is not built.

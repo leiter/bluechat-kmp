@@ -66,7 +66,17 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-enum class BannerTone { Error, Warning }
+enum class BannerTone {
+    Error,
+    Warning,
+
+    /**
+     * Something that went right, or a standing note. Material's own secondary container, not a
+     * new colour pair of ours: the theme already guarantees its contrast, so this needs no
+     * entry in `ThemeContrastTest`.
+     */
+    Info,
+}
 
 /**
  * A strip under the top bar for something the user should know right now: an error, or a
@@ -88,6 +98,8 @@ fun StatusBanner(
             MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
         BannerTone.Warning ->
             BluechatTheme.colors.warningContainer to BluechatTheme.colors.onWarningContainer
+        BannerTone.Info ->
+            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
     }
     Surface(color = container, contentColor = content, modifier = modifier.fillMaxWidth()) {
         Row(

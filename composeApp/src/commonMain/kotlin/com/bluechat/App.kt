@@ -44,6 +44,10 @@ import com.bluechat.presentation.server.BroadcastChatViewModel
 import com.bluechat.presentation.server.ServerChatViewModel
 import com.bluechat.presentation.server.ServerScreen
 import com.bluechat.presentation.server.ServerViewModel
+import com.bluechat.presentation.backup.BackupScreen
+import com.bluechat.presentation.backup.BackupViewModel
+import com.bluechat.presentation.backup.rememberFilePicker
+import com.bluechat.presentation.backup.rememberFileSaver
 import com.bluechat.presentation.settings.SettingsScreen
 import com.bluechat.presentation.settings.SettingsViewModel
 import com.bluechat.ui.modifier.clearFocusOnTap
@@ -327,6 +331,28 @@ private fun AppNavHost(
                 onDisplayNameChanged = settingsViewModel::updateDisplayName,
                 onThemeChanged = settingsViewModel::updateThemePreference,
                 onDemoModeChanged = settingsViewModel::setDemoMode,
+                onMoveToNewPhone = { navController.navigate(Routes.BACKUP) },
+                onBack = { navController.popBackStack() },
+            )
+        }
+        composable(Routes.BACKUP) {
+            val backupViewModel = koinViewModel<BackupViewModel>()
+            val backupState by backupViewModel.state.collectAsStateWithLifecycle()
+            // The file itself is the platform's business: the saver and the picker are the
+            // only parts of this that differ between Android and iOS (M5).
+            val saver = rememberFileSaver(onSaved = backupViewModel::exportFinished)
+            val picker = rememberFilePicker(onPicked = backupViewModel::fileChosen)
+            BackupScreen(
+                state = backupState,
+                onKindChanged = backupViewModel::setKind,
+                onPassphraseChanged = backupViewModel::setPassphrase,
+                onConfirmationChanged = backupViewModel::setConfirmation,
+                onImportPassphraseChanged = backupViewModel::setImportPassphrase,
+                onExport = { backupViewModel.export(saver::save) },
+                onChooseFile = picker::pick,
+                onImport = backupViewModel::import,
+                onCancelImport = backupViewModel::cancelImport,
+                onDismissMessage = backupViewModel::dismissMessage,
                 onBack = { navController.popBackStack() },
             )
         }

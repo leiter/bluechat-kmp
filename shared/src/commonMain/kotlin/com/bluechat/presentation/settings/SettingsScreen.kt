@@ -16,6 +16,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -46,6 +48,7 @@ fun SettingsScreen(
     onDisplayNameChanged: (String) -> Unit,
     onThemeChanged: (ThemePreference) -> Unit,
     onDemoModeChanged: (Boolean) -> Unit,
+    onMoveToNewPhone: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -88,6 +91,15 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                )
+
+                SectionHeader("This phone")
+                ListItem(
+                    headlineContent = { Text("Move to a new phone") },
+                    supportingContent = {
+                        Text("Export your identity, and your history if you want it, to an encrypted file.")
+                    },
+                    modifier = Modifier.clickable(onClick = onMoveToNewPhone),
                 )
 
                 SectionHeader("Appearance")

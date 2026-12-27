@@ -36,6 +36,7 @@ import com.bluechat.presentation.settings.SettingsViewModel
 import com.bluechat.data.backup.BackupServiceImpl
 import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.domain.backup.BackupService
+import com.bluechat.presentation.backup.BackupViewModel
 import com.bluechat.domain.identity.LocalIdentity
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
@@ -60,6 +61,9 @@ val sharedModule = module {
     single<LocalIdentity> { KeyPairIdentity.loadOrCreate(get()) }
     // M5: moving that key, and optionally the history, to another phone.
     single<BackupService> { BackupServiceImpl(get(), get(), get(), get(), get()) }
+    // Spelled out, like the coordinator above: viewModelOf would also try to resolve the
+    // dispatcher, which has a default and no binding.
+    viewModel { BackupViewModel(get()) }
     // Spelled out: singleOf would also try to inject the test-only `scope` parameter.
     single {
         IncomingMessageCoordinator(

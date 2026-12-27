@@ -61,11 +61,19 @@ class BackupServiceImplTest {
     }
 
     @Test
-    fun `an identity alone is enough to make a phone refuse an import`() = runTest {
+    fun `a freshly minted key does not stand in the way of an import`() = runTest {
+        // The app mints a key during startup, so an install that has never been used still
+        // has one. Refusing on that alone made import unreachable on a real phone.
         val bytes = phone(withHistory = true).service.export(BundleKind.Full, PASSPHRASE)
-        val keyed = phone(withHistory = false, identity = key)
+        // A key of its own, as a fresh install would have minted.
+        val minted = ByteArray(32) { 99 }
+        val fresh = phone(withHistory = false, identity = minted)
 
-        assertEquals(ImportResult.Refused(ImportRefusal.NotEmpty), keyed.service.import(bytes, PASSPHRASE))
+        assertTrue(fresh.service.canImport())
+        val result = fresh.service.import(bytes, PASSPHRASE)
+
+        assertTrue(result is ImportResult.Restored, "but got $result")
+        assertContentEquals(key, fresh.store.load(), "the minted key was replaced by the imported one")
     }
 
     @Test

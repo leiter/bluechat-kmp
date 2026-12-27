@@ -18,6 +18,7 @@ object Routes {
     const val BROADCAST = "server/broadcast"
     const val CONTACTS = "contacts"
     const val SETTINGS = "settings"
+    const val BACKUP = "settings/backup"
 
     const val CHAT_ARG = "deviceId"
     const val SERVER_CHAT_ARG = "clientId"
