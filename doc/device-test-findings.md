@@ -1768,3 +1768,52 @@ address from the contact rather than from the route argument.
 
 Not fixed yet. Severity: no misdelivery and no loss, but a screen that stops working while the
 peer is connected, and junk conversations named after dead addresses.
+
+## Device session 2026-12-27 — three devices, verifying #26 and the two days before it
+
+Pixel 7a (API 37, "SevenB"), Pixel 2 (API 30, "Pixel2"), Huawei MediaPad (API 24, "Tablet").
+
+### Defect #26 — confirmed on hardware, before and after
+
+The fix was written from reading the code, so the first job was to prove the bug was real on a
+phone. The pre-fix build (`e8c3e1a`) was built in a worktree and installed on the 7a, and the
+same scenario run on both builds: 7a connected to the Pixel 2, tablet switched off, then open
+the **Tablet's** chat from the chat list and send.
+
+| | pre-fix `e8c3e1a` | fixed `bd8950b` |
+|---|---|---|
+| Tablet chat header | `Connected · Signal excellent · Encrypted`, offering **Disconnect** | `Not connected`, offering **Connect** |
+| message status | **`Sent`** | `Queued` |
+| Pixel 2's database | **received it** (38 → 40 rows) | unchanged (40 → 40) |
+| tablet (switched off) | nothing | nothing |
+| where the 7a filed it | Tablet's conversation, as `Sent` | Tablet's conversation, as `Queued` |
+
+So on the old build a message typed into the Tablet's conversation was delivered to the Pixel 2
+and the sender was told it had been sent. Under F1 it was sealed to the Pixel 2's key. That is
+the defect, reproduced exactly as the unit test described it.
+
+The outbox half held up over the whole session: two messages queued for the Tablet stayed
+keyed on the Tablet's peer id through repeated connects, disconnects and reconnects to the
+Pixel 2, survived a `force-stop` of the app, and were delivered **to the Tablet** when its
+server came back. The Pixel 2 never received any of them.
+
+### Other results
+
+| Check | Result |
+|---|---|
+| E2 reconnect by identity, **overnight** rotation | **PASS** — `5B:35:…A4:E6 has rotated; trying 67:4B:…03:10 (advertising "Pixel2")`. A stored address a day old, resolved by name |
+| E2 again after a forced rotation | **PASS** — `67:4B:…03:10 has rotated; trying 78:92:…25:4E` |
+| Defect #23, server stops while a client is connected | **PASS** — `no longer offers the chat service` 4 s after Stop, then reconnect attempts, settling on "Lost the connection and could not get it back." |
+| `MAX_RECONNECT_ATTEMPTS` now declared once | **PASS on device** — the banner counted "attempt 2 of 5", "4 of 5", and the controller gave up after 5 |
+| `ServerChatViewModel` reporting its client's absence (fixed 2026-12-26, until now only unit-tested) | **PASS** — the server's chat went to `Not connected` with the badge gone when the client left |
+| `Encrypted` badge gated on a live link | **PASS** — absent on every disconnected screen, present when connected |
+| Two-way messaging, both roles | **PASS** — client→server, server→client, read receipts |
+| **E4 reply from a notification after the app is swiped away** | **PASS** — the last untested E4 case. A recents swipe does not kill the process, because the session service is a foreground service; the message arrived, raised a `MessagingStyle` notification with its Reply action, and the reply reached the Pixel 2 and came back `Read` |
+| A `force-stop`ped peer | **Correct, and worth knowing.** Nothing arrives and no notification is raised — Android will not restart a force-stopped app for a BLE event — and the **sender is told `Failed`**, not `Sent`. The queue survived the kill intact |
+| API 24 tablet in the picker | unchanged — still `Unknown device`, nameless in both directions |
+
+### Left on the devices
+
+Test traffic on all three, and on the Pixel 2 a phantom conversation titled
+`68:70:35:F0:48:93` — the junk conversation from defect #27, kept as evidence. It can be
+deleted from the chat list whenever it is in the way.
