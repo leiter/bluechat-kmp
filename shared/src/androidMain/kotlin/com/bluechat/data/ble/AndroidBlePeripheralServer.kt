@@ -27,6 +27,7 @@ import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.ServerState
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
+import com.bluechat.domain.conversation.GroupAudience
 import com.bluechat.domain.repository.BlePeripheralServer
 import com.bluechat.domain.repository.BluetoothRadio
 import com.bluechat.domain.model.RadioState
@@ -68,6 +69,7 @@ class AndroidBlePeripheralServer(
     appPreferences: AppPreferences,
     identity: LocalIdentity,
     private val radio: BluetoothRadio,
+    private val groupAudience: GroupAudience,
 ) : BlePeripheralServer {
 
     companion object {
@@ -262,6 +264,7 @@ class AndroidBlePeripheralServer(
     private val core = PeripheralServerCore(
         preferences = appPreferences,
         identity = identity,
+        groupAudience = { conversationId, author -> groupAudience(conversationId, author) },
         transport = object : PeripheralServerCore.Transport<BluetoothDevice> {
             // The core caps this at the 512-octet attribute limit; `mtu - 3` is 514 at the
             // 517 we negotiate, which the stack rejects (defect #22).

@@ -98,6 +98,8 @@ class SimulatedPeripheralServer(
     scope: CoroutineScope,
     confined: CoroutineDispatcher,
     val advertisedName: String? = null,
+    /** M4: who else a group message reaches. No relay unless a test or the app wires one in. */
+    private val groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
 ) : BlePeripheralServer {
 
     private val _serverState = MutableStateFlow(ServerState.Idle)
@@ -109,6 +111,7 @@ class SimulatedPeripheralServer(
     private val core = PeripheralServerCore(
         preferences = prefs,
         identity = identity,
+        groupAudience = groupAudience,
         transport = object : PeripheralServerCore.Transport<SimulatedCentral> {
             override fun maxFrameSize(client: SimulatedCentral) = air.frameSize
 

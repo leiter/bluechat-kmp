@@ -1,5 +1,6 @@
 package com.bluechat.data.ble
 
+import com.bluechat.data.identity.AuthorSignature
 import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
@@ -104,7 +105,11 @@ class PeripheralServerCoreTest {
         TestClient(Handle(address), identity).also { others += it }
 
     /** A server process: a core of its own, over [memory] if it has one. */
-    private fun TestScope.newCore(scope: CoroutineScope, memory: LinkMemory?): Setup {
+    private fun TestScope.newCore(
+        scope: CoroutineScope,
+        memory: LinkMemory?,
+        groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
+    ): Setup {
         val transport = RecordingTransport().also { t ->
             t.open = { id, sealed -> (listOf(aliceApp, bobApp) + others).firstOrNull { it.id == id }?.open(sealed) }
         }
@@ -119,6 +124,7 @@ class PeripheralServerCoreTest {
             reportError = { errors += it; setup?.shown = it },
             linkMemory = memory,
             retractError = { setup?.retracted?.add(it); if (setup?.shown == it) setup?.shown = null },
+            groupAudience = groupAudience,
         )
         val received = mutableListOf<PeerMessage>()
         core.incomingMessages.onEach { received += it }.launchIn(scope)
@@ -128,11 +134,12 @@ class PeripheralServerCoreTest {
     /** Not `backgroundScope`, which `advanceUntilIdle()` does not drain. */
     private fun runCore(
         memory: LinkMemory? = null,
+        groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
         block: suspend TestScope.(Setup) -> Unit,
     ) = runTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         try {
-            val setup = newCore(scope, memory)
+            val setup = newCore(scope, memory, groupAudience)
             advanceUntilIdle()
             block(setup)
         } finally {
@@ -721,5 +728,104 @@ class PeripheralServerCoreTest {
 
         aliceApp.run { join(s) }
         assertNull(s.shown)
+    }
+
+    // ---- M4 §4.4: the host relays a group message to the other members (D10) ----
+
+    /** A group message as a member's app builds it: signed, so the other members can check it. */
+    private fun TestClient.groupText(body: String, group: String = GROUP) = AuthorSignature.sign(
+        identity,
+        Envelope.Text(
+            senderId = identity.peerId, messageId = "m-$body", sentAt = 0L, body = body, conversationId = group,
+        ),
+    )
+
+    @Test
+    fun `a group message reaches the other members through the host - M4`() {
+        // Clients cannot see each other, so this relay is the only way it travels. Bob opens it
+        // with his own gate, which only works because the host re-sealed it for his link -- and
+        // accepts Alice's senderId only because her signature came through unchanged.
+        runCore(groupAudience = { _, author -> listOf(aliceApp, bobApp).map { it.identity.peerId } - author }) { s ->
+            with(aliceApp) { join(s) }
+            with(bobApp) { join(s) }
+            s.transport.sent.clear()
+
+            aliceApp.write(s, aliceApp.groupText("hello group"))
+            advanceUntilIdle()
+
+            val relayed = s.transport.messagesFor(bobApp.id).filterIsInstance<Envelope.Text>().single()
+            assertEquals("hello group", relayed.body)
+            assertEquals(aliceApp.identity.peerId, relayed.senderId, "it must still be Alice's")
+            assertEquals(GROUP, relayed.conversationId)
+            assertTrue(AuthorSignature.verifies(relayed), "the signature must survive the relay")
+        }
+    }
+
+    @Test
+    fun `a group message is not relayed back to its author`() {
+        runCore(groupAudience = { _, author -> listOf(aliceApp, bobApp).map { it.identity.peerId } - author }) { s ->
+            with(aliceApp) { join(s) }
+            with(bobApp) { join(s) }
+            s.transport.sent.clear()
+
+            aliceApp.write(s, aliceApp.groupText("hello group"))
+            advanceUntilIdle()
+
+            assertTrue(s.transport.messagesFor(aliceApp.id).isEmpty(), "Alice wrote it")
+        }
+    }
+
+    @Test
+    fun `a direct message is never relayed`() {
+        // The audience here would hand back Bob for anything; a direct message carries no
+        // conversation, so the relay must not even ask.
+        runCore(groupAudience = { _, _ -> listOf(bobApp.identity.peerId) }) { s ->
+            with(aliceApp) { join(s) }
+            with(bobApp) { join(s) }
+            s.transport.sent.clear()
+
+            aliceApp.write(s, Envelope.Text(aliceApp.identity.peerId, "m", 0L, "just to you"))
+            advanceUntilIdle()
+
+            assertTrue(s.transport.messagesFor(bobApp.id).isEmpty())
+        }
+    }
+
+    @Test
+    fun `a topic message is not relayed - only a group this phone hosts is`() {
+        // What separates the two is the audience the app gives back, which is empty for a topic.
+        runCore(groupAudience = { _, _ -> emptyList() }) { s ->
+            with(aliceApp) { join(s) }
+            with(bobApp) { join(s) }
+            s.transport.sent.clear()
+
+            aliceApp.write(s, aliceApp.groupText("in a topic", group = "topic-1"))
+            advanceUntilIdle()
+
+            assertTrue(s.transport.messagesFor(bobApp.id).isEmpty())
+        }
+    }
+
+    @Test
+    fun `a member who is away does not stop the others getting it`() {
+        // Carol is in the group but not connected. Store-and-forward is D3 and separate; what
+        // matters here is that she costs Bob nothing.
+        val carol = KeyPairIdentity.generate()
+        runCore(groupAudience = { _, author ->
+            listOf(aliceApp.identity.peerId, bobApp.identity.peerId, carol.peerId) - author
+        }) { s ->
+            with(aliceApp) { join(s) }
+            with(bobApp) { join(s) }
+            s.transport.sent.clear()
+
+            aliceApp.write(s, aliceApp.groupText("hello group"))
+            advanceUntilIdle()
+
+            assertEquals(1, s.transport.messagesFor(bobApp.id).filterIsInstance<Envelope.Text>().size)
+        }
+    }
+
+    private companion object {
+        const val GROUP = "group-1"
     }
 }

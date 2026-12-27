@@ -5,6 +5,7 @@ import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.ServerState
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.AppPreferences
+import com.bluechat.domain.conversation.GroupAudience
 import com.bluechat.domain.repository.BlePeripheralServer
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -64,6 +65,7 @@ import platform.posix.memcpy
 class IosBlePeripheralServer(
     appPreferences: AppPreferences,
     identity: LocalIdentity,
+    private val groupAudience: GroupAudience,
 ) : BlePeripheralServer {
 
     private val _serverState = MutableStateFlow(ServerState.Idle)
@@ -107,6 +109,7 @@ class IosBlePeripheralServer(
     private val core = PeripheralServerCore(
         preferences = appPreferences,
         identity = identity,
+        groupAudience = { conversationId, author -> groupAudience(conversationId, author) },
         transport = object : PeripheralServerCore.Transport<CBCentral> {
             override fun maxFrameSize(client: CBCentral): Int =
                 client.maximumUpdateValueLength.toInt().takeIf { it > 0 } ?: DEFAULT_MAX_FRAME_SIZE

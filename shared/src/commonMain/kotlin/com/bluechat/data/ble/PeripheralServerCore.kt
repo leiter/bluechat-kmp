@@ -64,6 +64,17 @@ internal class PeripheralServerCore<C : Any>(
     private val reportError: (String) -> Unit,
     private val linkMemory: LinkMemory? = null,
     private val retractError: (String) -> Unit = {},
+    /**
+     * Who else must receive a group message, besides its author: the other members of
+     * [Envelope.Text.conversationId], when that is a group **this phone hosts**. Empty for
+     * anything else, which is what makes a topic or a direct message not relayed.
+     *
+     * A lambda, not the conversation directory itself: the core knows links and identities, the
+     * app knows what a conversation is, and keeping that out of here is what lets the relay be
+     * tested without a database.
+     */
+    private val groupAudience: suspend (conversationId: String, author: String) -> List<String> =
+        { _, _ -> emptyList() },
 ) {
 
     /** The platform's half: how to reach one client. */
@@ -239,6 +250,33 @@ internal class PeripheralServerCore<C : Any>(
             publish()
         }
         admitted.toPeerMessage(id)?.let(_incomingMessages::tryEmit)
+        // After the emit: the host keeps its own copy through the coordinator like any other
+        // message, and relaying is extra (§4.4 step 2).
+        if (admitted is Envelope.Text && admitted.conversationId != null) relayToGroup(admitted)
+    }
+
+    /**
+     * Passes a member's group message on to the rest of the group (M4 §4.4, decision D10).
+     *
+     * Clients cannot see each other, so this is the only way a group message travels. [send]
+     * re-seals for each member's own link -- it has to, because every link has its own ephemeral
+     * key -- and the author's `authorSignature` rides along inside, unchanged. That signature is
+     * the only reason a member's [com.bluechat.data.identity.LinkGate] accepts an envelope whose
+     * `senderId` is the author's rather than ours.
+     *
+     * Best effort per member, in its own coroutine: this runs off the back of a received frame,
+     * and one member that has gone away must not hold up the others or the link it arrived on.
+     * A member that is not connected gets nothing here -- store-and-forward (D3) is separate.
+     */
+    private fun relayToGroup(text: Envelope.Text) {
+        val conversationId = text.conversationId ?: return
+        scope.launch {
+            for (member in groupAudience(conversationId, text.senderId)) {
+                val id = withContext(confined) { linkFor(member) } ?: continue
+                if (!awaitHandshake(id)) continue
+                send(id, text, Mode.BestEffort)
+            }
+        }
     }
 
     /**
