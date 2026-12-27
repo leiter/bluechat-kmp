@@ -28,6 +28,7 @@ import androidx.room.RoomDatabaseConstructor
         ConversationEntity::class,
         ConversationMemberEntity::class,
         GroupRelayEntity::class,
+        GroupReadEntity::class,
     ],
     // 7: B1. `peers` grew into `contacts` and `favorite_devices` was dropped into it.
     // 8: C1. `conversations`, holding only per-conversation flags.
@@ -45,8 +46,10 @@ import androidx.room.RoomDatabaseConstructor
     //     does not keep -- `sentAt` is the author's clock, `timestamp` is our arrival time.
     // 14: M4. `conversations.syncedUpTo`, the author's clock on the newest group message we
     //     hold, which is what a member's catch-up asks the host for (D3).
+    // 15: M4. `group_read`, who has read which group message, which only a host writes; and
+    //     `chat_messages.groupReaders/groupMembers`, the count a host sends the author back.
     // No migrations -- see the schema policy above.
-    version = 14,
+    version = 15,
 )
 @ConstructedBy(ChatDatabaseConstructor::class)
 abstract class ChatDatabase : RoomDatabase() {
@@ -55,6 +58,7 @@ abstract class ChatDatabase : RoomDatabase() {
     abstract fun contactDao(): ContactDao
     abstract fun conversationDao(): ConversationDao
     abstract fun groupRelayDao(): GroupRelayDao
+    abstract fun groupReadDao(): GroupReadDao
 }
 
 @Suppress("NO_ACTUAL_FOR_EXPECT")

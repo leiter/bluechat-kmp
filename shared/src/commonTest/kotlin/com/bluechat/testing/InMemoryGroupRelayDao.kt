@@ -26,6 +26,9 @@ class InMemoryGroupRelayDao : GroupRelayDao {
         rows.filter { it.conversationId == conversationId && it.sentAt > since && it.senderId != requester }
             .sortedWith(compareBy({ it.sentAt }, { it.id }))
 
+    override suspend fun authorOf(conversationId: String, messageUuid: String): String? =
+        rows.firstOrNull { it.conversationId == conversationId && it.messageUuid == messageUuid }?.senderId
+
     override suspend fun deleteConversation(conversationId: String) {
         rows.removeAll { it.conversationId == conversationId }
     }

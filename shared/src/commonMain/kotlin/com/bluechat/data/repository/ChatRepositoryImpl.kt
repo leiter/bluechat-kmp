@@ -26,6 +26,10 @@ class ChatRepositoryImpl(
         dao.updateMessageStatus(id, status.name)
     }
 
+    override suspend fun setGroupReadCount(messageUuid: String, readers: Int, members: Int) {
+        dao.updateGroupReadCount(messageUuid, readers, members)
+    }
+
     override suspend fun updateMessageStatusByUuid(messageUuid: String, status: DeliveryStatus, readAt: Long?) {
         dao.updateMessageStatusByUuid(messageUuid, status.name, readAt)
     }
@@ -57,6 +61,8 @@ private fun ChatMessageEntity.toDomain() = ChatMessage(
     messageUuid = messageUuid,
     readAt = readAt,
     senderId = senderId,
+    groupReaders = groupReaders,
+    groupMembers = groupMembers,
 )
 
 private fun ChatMessage.toEntity() = ChatMessageEntity(
@@ -69,4 +75,6 @@ private fun ChatMessage.toEntity() = ChatMessageEntity(
     messageUuid = messageUuid,
     readAt = readAt,
     senderId = senderId,
+    groupReaders = groupReaders,
+    groupMembers = groupMembers,
 )

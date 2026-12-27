@@ -19,6 +19,15 @@ interface ChatMessageDao {
     @Query("UPDATE chat_messages SET deliveryStatus = :status, readAt = :readAt WHERE messageUuid = :messageUuid")
     suspend fun updateMessageStatusByUuid(messageUuid: String, status: String, readAt: Long?)
 
+    /** M4 §4.4 step 4: the host's count of who has read one of our group messages. */
+    @Query(
+        """
+        UPDATE chat_messages SET groupReaders = :readers, groupMembers = :members
+        WHERE messageUuid = :messageUuid
+        """
+    )
+    suspend fun updateGroupReadCount(messageUuid: String, readers: Int, members: Int)
+
     @Query("SELECT * FROM chat_messages WHERE messageUuid = :messageUuid LIMIT 1")
     suspend fun getMessageByUuid(messageUuid: String): ChatMessageEntity?
 

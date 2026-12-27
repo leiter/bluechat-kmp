@@ -419,6 +419,29 @@ internal class PeripheralServerCore<C : Any>(
         return links.count { awaitHandshake(it) && send(it, envelope, Mode.BestEffort) }
     }
 
+    /** Tells an author how many members have read its group message (M4 step 4). */
+    suspend fun sendGroupRead(
+        peerId: String,
+        conversationId: String,
+        messageId: String,
+        readers: Int,
+        members: Int,
+    ) {
+        val id = withContext(confined) { linkFor(peerId) } ?: return
+        if (!awaitHandshake(id)) return
+        send(
+            id,
+            Envelope.GroupRead(
+                senderId = identity.peerId,
+                conversationId = conversationId,
+                messageId = messageId,
+                readers = readers,
+                members = members,
+            ),
+            Mode.BestEffort,
+        )
+    }
+
     /** Tells one client it is in a group of ours (M4 §4.5). Addressed as [sendTo]. */
     suspend fun sendGroupInvite(
         peerId: String,
@@ -441,10 +464,18 @@ internal class PeripheralServerCore<C : Any>(
     }
 
     /** Best effort: does nothing if [peerId] is no longer connected. Addressed as [sendTo]. */
-    suspend fun sendReadReceipt(peerId: String, messageId: String) {
+    suspend fun sendReadReceipt(peerId: String, messageId: String, conversationId: String? = null) {
         val id = withContext(confined) { linkFor(peerId) } ?: return
         if (!awaitHandshake(id)) return
-        send(id, Envelope.ReadReceipt(senderId = identity.peerId, messageId = messageId), Mode.BestEffort)
+        send(
+            id,
+            Envelope.ReadReceipt(
+                senderId = identity.peerId,
+                messageId = messageId,
+                conversationId = conversationId,
+            ),
+            Mode.BestEffort,
+        )
     }
 
     private suspend fun sendProfileTo(id: String, client: Client) {

@@ -13,6 +13,20 @@ import com.bluechat.util.SignalStrength
  */
 
 /** The words for a delivery state, spoken always and shown next to the icon where it matters. */
+/**
+ * M4 §4.4 step 4: how many members have read a group message.
+ *
+ * "Read by 2 of 3" rather than "2/3", because this is read aloud as well as shown, and a
+ * slash is not a word. "Read by everyone" when they all have: the number is still on screen
+ * beside the tick, so nothing depends on the wording alone.
+ */
+fun groupReadLabel(readers: Int, members: Int): String = when {
+    members <= 0 -> "Sent"
+    readers <= 0 -> "Read by nobody yet"
+    readers >= members -> "Read by everyone"
+    else -> "Read by $readers of $members"
+}
+
 fun deliveryStatusLabel(status: DeliveryStatus): String = when (status) {
     DeliveryStatus.Queued -> "Queued"
     DeliveryStatus.Sending -> "Sending"

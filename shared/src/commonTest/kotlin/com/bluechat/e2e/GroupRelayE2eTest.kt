@@ -327,6 +327,49 @@ class GroupRelayE2eTest {
         assertTrue(g.alice.messagesIn(GROUP).isEmpty(), "nor was it filed as sent")
     }
 
+    @Test
+    fun `the host counts who has read a group message and tells its author`() = runTest {
+        // Step 4 end to end. The author never hears from the readers: in a group only the host
+        // is connected to everyone, so the receipts go there and a count comes back.
+        val g = group()
+        g.alice.sender.sendToPeer(
+            conversationId = GROUP,
+            peerId = g.host.peerId,
+            text = "has anyone read this",
+            topicId = GROUP,
+            peerAddress = g.host.address,
+        )
+        advanceUntilIdle()
+        val uuid = g.alice.messagesIn(GROUP).single().messageUuid
+
+        // Bob reads it, which is a receipt to the host rather than to Alice.
+        g.bob.server.sendReadReceipt(g.host.peerId, uuid, GROUP)
+        g.bob.client.sendReadReceipt(uuid, GROUP)
+        advanceUntilIdle()
+
+        val mine = g.alice.messagesIn(GROUP).single()
+        assertEquals(1, mine.groupReaders, "Bob has read it")
+        assertEquals(2, mine.groupMembers, "out of Bob and the host")
+    }
+
+    @Test
+    fun `a host counts its own group message the same way`() = runTest {
+        // No wire involved: the host is the author and the counter, so it writes its own count.
+        val g = group()
+        g.host.sender.sendToGroup(GROUP, "from me, your host")
+        advanceUntilIdle()
+        val uuid = g.host.messagesIn(GROUP).single().messageUuid
+
+        g.alice.client.sendReadReceipt(uuid, GROUP)
+        advanceUntilIdle()
+        g.bob.client.sendReadReceipt(uuid, GROUP)
+        advanceUntilIdle()
+
+        val mine = g.host.messagesIn(GROUP).single()
+        assertEquals(2, mine.groupReaders, "both members have read it")
+        assertEquals(2, mine.groupMembers)
+    }
+
     private companion object {
         const val GROUP = "group-1"
     }

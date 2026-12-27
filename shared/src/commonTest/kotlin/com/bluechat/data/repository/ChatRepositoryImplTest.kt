@@ -176,6 +176,13 @@ class FakeChatMessageDao : ChatMessageDao {
         statusUpdates.add(id to status)
     }
 
+    /** M4 step 4: the counts written here, by message uuid. */
+    val groupReadCounts = mutableMapOf<String, Pair<Int, Int>>()
+
+    override suspend fun updateGroupReadCount(messageUuid: String, readers: Int, members: Int) {
+        groupReadCounts[messageUuid] = readers to members
+    }
+
     override suspend fun updateMessageStatusByUuid(messageUuid: String, status: String, readAt: Long?) {
         // No-op for tests
     }

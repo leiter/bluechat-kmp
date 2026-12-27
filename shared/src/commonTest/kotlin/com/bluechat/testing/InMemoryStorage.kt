@@ -67,6 +67,18 @@ class InMemoryChatMessageDao : ChatMessageDao {
         rows.update { list -> list.map { if (it.id == id) it.copy(deliveryStatus = status) else it } }
     }
 
+    override suspend fun updateGroupReadCount(messageUuid: String, readers: Int, members: Int) {
+        rows.update { list ->
+            list.map {
+                if (it.messageUuid == messageUuid) {
+                    it.copy(groupReaders = readers, groupMembers = members)
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
     override suspend fun updateMessageStatusByUuid(messageUuid: String, status: String, readAt: Long?) {
         rows.update { list ->
             list.map { if (it.messageUuid == messageUuid) it.copy(deliveryStatus = status, readAt = readAt) else it }

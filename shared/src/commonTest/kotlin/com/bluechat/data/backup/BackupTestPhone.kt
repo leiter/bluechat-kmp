@@ -12,6 +12,7 @@ import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.ThemePreference
 import com.bluechat.testing.InMemoryChatMessageDao
 import com.bluechat.testing.InMemoryContactDao
+import com.bluechat.testing.InMemoryGroupReadDao
 import com.bluechat.testing.InMemoryGroupRelayDao
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,8 +26,30 @@ class Phone(identity: ByteArray?, now: () -> Long = { 0L }) {
     val messagesDao = InMemoryChatMessageDao()
     val conversations = RecordingConversationDao()
     val groupRelay = InMemoryGroupRelayDao()
+    val groupReads = InMemoryGroupReadDao()
 
-    val service = BackupServiceImpl(store, prefs, contacts, messagesDao, conversations, groupRelay, now)
+    val service =
+        BackupServiceImpl(store, prefs, contacts, messagesDao, conversations, groupRelay, groupReads, now)
+
+    /** M4: a host's relay state, which §6.3 must clear along with the history. */
+    suspend fun seedRelayState() {
+        groupRelay.keep(
+            com.bluechat.data.db.GroupRelayEntity(
+                conversationId = "group-1",
+                senderId = "anna",
+                messageUuid = "m-1",
+                sentAt = 1L,
+                envelope = "{}",
+            )
+        )
+        groupReads.keep(
+            com.bluechat.data.db.GroupReadEntity(
+                conversationId = "group-1",
+                messageUuid = "m-1",
+                readerId = "bob",
+            )
+        )
+    }
 
     /** One contact, one conversation, one membership and one message: enough to tell a Full bundle from an Identity one. */
     suspend fun seedHistory() {

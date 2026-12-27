@@ -13,8 +13,10 @@ import com.bluechat.data.repository.PeerDirectoryImpl
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.messaging.IncomingMessageCoordinator
 import com.bluechat.domain.notification.ConversationVisibility
+import com.bluechat.data.conversation.GroupReadTally
 import com.bluechat.data.conversation.GroupRelayStore
 import com.bluechat.domain.conversation.GroupAudience
+import com.bluechat.domain.conversation.GroupInvites
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.server.BroadcastChatViewModel
 import kotlinx.coroutines.CoroutineDispatcher
@@ -59,6 +61,9 @@ class SimulatedDevice(
     /** M4: a host's relay policy and its store-and-forward spool. */
     val groupRelayDao = InMemoryGroupRelayDao()
     val groupRelay = GroupRelayStore(groupRelayDao, conversationDirectory, identity)
+    val groupReadDao = InMemoryGroupReadDao()
+    private val groupReads = GroupReadTally(groupReadDao, groupRelayDao, conversationDirectory, identity)
+
     private val groupAudience = GroupAudience(conversationDirectory, identity)
 
     val notifier = RecordingMessageNotifier()
@@ -95,6 +100,9 @@ class SimulatedDevice(
             conversationRepository = conversations,
             conversationVisibility = visibility,
             conversationDirectory = conversationDirectory,
+        groupReads = groupReads,
+        groupInvites = GroupInvites(server, conversationDirectory),
+        identity = identity,
             scope = scope,
         ).start()
     }

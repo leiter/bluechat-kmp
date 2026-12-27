@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 427 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 441 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -232,6 +232,19 @@ real, interactions) are still proposals; do not describe them as existing.
   happened and skipped it. Asking again for a group already known would put both requests in
   flight before either answer is filed, which no watermark can stop, and every message arrives
   twice -- as it did.
+- **A group's read receipts go to the host, which counts** (M4 §4.4 step 4). A member's
+  `ReadReceipt` carries the group, and the host records it in `group_read`, counts, and sends
+  the author an `Envelope.GroupRead` with readers and a denominator. It does **not** relay the
+  receipts: only `Envelope.Text` is signed by its author, so a forwarded receipt would name
+  whoever forwarded it. The host is trusted to count honestly -- less than it is trusted with
+  already, since it can drop the message instead. `GroupReadTally` asks the same four questions
+  as the backlog (known, a group, hosted here, the reader is a member), the reader being the
+  link's own identity and never a name off the envelope; the author comes from the spool, so a
+  message the host never held cannot be acknowledged. A count for the host's *own* message is
+  written straight in rather than sent. Best effort: an author that is away is simply not told,
+  and **nothing re-sends a count**, so its message keeps the last tally it heard.
+  The bubble shows the number instead of a tick, because a single tick in a group would mean
+  "the host has it" -- true the moment it is sent, and nothing about anyone reading it.
 - **The chat list shows conversations that have no messages** (M4 §4.5). `observeSummaries` is
   no longer `FROM chat_messages`: it unions in every `Topic` and `Group` row, because those
   exist by being *made*. A direct chat is deliberately left out -- its row is created lazily by

@@ -29,6 +29,12 @@ interface GroupRelayDao {
     )
     suspend fun since(conversationId: String, since: Long, requester: String): List<GroupRelayEntity>
 
+    /** Who wrote a message we hold, so a read count can be sent back to them (step 4). */
+    @Query(
+        "SELECT senderId FROM group_relay WHERE conversationId = :conversationId AND messageUuid = :messageUuid LIMIT 1"
+    )
+    suspend fun authorOf(conversationId: String, messageUuid: String): String?
+
     @Query("DELETE FROM group_relay WHERE conversationId = :conversationId")
     suspend fun deleteConversation(conversationId: String)
 

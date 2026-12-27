@@ -566,6 +566,14 @@ class FakePeripheralServer : BlePeripheralServer {
     /** M4: invites sent from here, as (peerId, conversationId). */
     val invites = mutableListOf<Pair<String, String>>()
 
+    override suspend fun sendGroupRead(
+        peerId: String,
+        conversationId: String,
+        messageId: String,
+        readers: Int,
+        members: Int,
+    ) = Unit
+
     override suspend fun sendGroupInvite(
         peerId: String,
         conversationId: String,
@@ -575,7 +583,7 @@ class FakePeripheralServer : BlePeripheralServer {
         invites += peerId to conversationId
     }
 
-    override suspend fun sendReadReceipt(peerId: String, messageId: String) {
+    override suspend fun sendReadReceipt(peerId: String, messageId: String, conversationId: String?) {
         sentReadReceipts += peerId to messageId
     }
     override fun release() {}

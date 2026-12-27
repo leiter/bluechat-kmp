@@ -16,4 +16,14 @@ data class ChatMessageEntity(
     val readAt: Long? = null,
     /** M2: who wrote it -- the author's peer id; `null` for our own messages. */
     val senderId: String? = null,
+    /**
+     * M4 §4.4 step 4: how many of a group message's other members have read it, as the host
+     * counted them, and how many there are. Both null for a direct chat, a topic, and a group
+     * message nobody has read yet.
+     *
+     * Kept on the message rather than derived, because the number is the host's answer and
+     * this phone has no way to work it out: a member sees only its own reading.
+     */
+    val groupReaders: Int? = null,
+    val groupMembers: Int? = null,
 )

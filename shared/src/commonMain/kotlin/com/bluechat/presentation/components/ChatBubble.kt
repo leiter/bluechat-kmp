@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.DeliveryStatus
 import com.bluechat.presentation.a11y.deliveryStatusLabel
+import com.bluechat.presentation.a11y.groupReadLabel
 import com.bluechat.presentation.a11y.describeMessage
 import com.bluechat.ui.theme.BluechatTheme
 import com.bluechat.util.formatRelativeTime
@@ -74,11 +75,45 @@ fun ChatBubble(
                     if (time.isNotEmpty()) {
                         Text(text = time, style = MaterialTheme.typography.labelSmall)
                     }
-                    if (outgoing) DeliveryStatusMark(message.deliveryStatus)
+                    if (outgoing) {
+                        // In a group the host's count replaces the tick: a single tick would
+                        // mean "the host has it", which is true the moment it is sent and says
+                        // nothing about anybody reading it (M4 step 4).
+                        val readers = message.groupReaders
+                        val members = message.groupMembers
+                        if (readers != null && members != null) {
+                            GroupReadMark(readers, members)
+                        } else {
+                            DeliveryStatusMark(message.deliveryStatus)
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * How many members have read a group message, as its host counted (M4 step 4).
+ *
+ * A number rather than a tick, because "read" in a group is not a yes or no, and the count
+ * comes from the host rather than from anything this phone could work out. Everyone having
+ * read it is coloured like a direct chat's Read, with the number still there -- never colour
+ * alone.
+ */
+@Composable
+private fun GroupReadMark(readers: Int, members: Int) {
+    val all = members > 0 && readers >= members
+    Icon(
+        imageVector = if (all) Icons.Filled.DoneAll else Icons.Filled.Done,
+        contentDescription = null, // The bubble's description says it.
+        tint = if (all) BluechatTheme.colors.readReceipt else LocalContentColor.current,
+        modifier = Modifier.size(14.dp),
+    )
+    Text(
+        text = groupReadLabel(readers, members),
+        style = MaterialTheme.typography.labelSmall,
+    )
 }
 
 /**

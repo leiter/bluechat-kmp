@@ -38,6 +38,27 @@ sealed interface PeerMessage {
         override val transportId: String,
         override val peerId: String,
         val messageId: String,
+        /**
+         * M4 §4.4 step 4: the group it was read in, when the peer is a member telling its
+         * host. Null for a direct chat or topic, where it comes straight from the author.
+         */
+        val conversationId: String? = null,
+    ) : PeerMessage
+
+    /**
+     * M4 §4.4 step 4: a group's host telling us how many members have read a message of ours.
+     *
+     * A count, not the receipts: only a `Text` is signed by its author, so a relayed receipt
+     * could not be believed. Trusting the host's arithmetic is less than trusting it to pass
+     * the message on at all, which it already is.
+     */
+    data class GroupRead(
+        override val transportId: String,
+        override val peerId: String,
+        val conversationId: String,
+        val messageId: String,
+        val readers: Int,
+        val members: Int,
     ) : PeerMessage
 
     /**

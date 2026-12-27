@@ -61,9 +61,21 @@ interface BlePeripheralServer {
      * M4 §4.5: tells [peerId] it is in a group we host. Best effort, as everything addressed
      * to one client is: a peer that misses it is told again next time it connects.
      */
+    /**
+     * M4 §4.4 step 4: tells an author how many members have read one of its group messages.
+     * Best effort -- an author that is away is simply not told, and nothing re-sends it.
+     */
+    suspend fun sendGroupRead(
+        peerId: String,
+        conversationId: String,
+        messageId: String,
+        readers: Int,
+        members: Int,
+    )
+
     suspend fun sendGroupInvite(peerId: String, conversationId: String, title: String?, members: List<String>)
 
-    suspend fun sendReadReceipt(peerId: String, messageId: String)
+    suspend fun sendReadReceipt(peerId: String, messageId: String, conversationId: String? = null)
 
     fun release()
 }

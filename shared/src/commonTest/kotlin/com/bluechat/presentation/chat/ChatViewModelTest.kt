@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import app.cash.turbine.test
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ChatMessage
+import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.PeerProtocol
@@ -42,6 +43,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,6 +54,7 @@ class ChatViewModelTest {
     private lateinit var fakeChatRepository: FakeChatRepository
 
     private val testDeviceId = "test-device-123"
+    private val GROUP_ID = "group-1"
 
     @BeforeTest
     fun setup() {
@@ -68,17 +71,61 @@ class ChatViewModelTest {
     /** Shared by the ViewModel and its sender, so a client of ours is the same client to both. */
     private val fakeServer = FakePeripheralServer()
 
+    @Test
+    fun `a read receipt in a group names the group - M4 step 4`() = runTest {
+        // It goes to the host, which counts; a receipt without the group would be taken for a
+        // direct-chat one and mark the host's own message Read instead.
+        fakeChatRepository.setUnread(GROUP_ID, "uuid-1")
+        val viewModel = createViewModel(contact = peerSupporting(), topicId = GROUP_ID, group = true)
+
+        viewModel.onVisibilityChanged(true)
+        advanceUntilIdle()
+
+        assertEquals(GROUP_ID, fakeBleController.receiptGroups["uuid-1"])
+    }
+
+    @Test
+    fun `a read receipt in a direct chat names no conversation`() = runTest {
+        // Every build before M4 sends it this way, and a topic still does: the author is the
+        // peer on the other end of the link.
+        fakeChatRepository.setUnread(testDeviceId, "uuid-2")
+        val viewModel = createViewModel(contact = peerSupporting())
+
+        viewModel.onVisibilityChanged(true)
+        advanceUntilIdle()
+
+        assertNull(fakeBleController.receiptGroups["uuid-2"])
+    }
+
+    @Test
+    fun `a group that was never named is still called something`() = runTest {
+        // The name is optional when making one, and the chat list already calls an unnamed
+        // group "Group Chat". The screen said "Chat", which is what a nameless *peer* is
+        // called (seen on a device).
+        val viewModel = createViewModel(contact = peerSupporting(), topicId = GROUP_ID, group = true)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            assertEquals(Conversation.BROADCAST_TITLE, expectMostRecentItem().deviceName)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private fun createViewModel(
         contact: Contact? = null,
         key: String = testDeviceId,
         topicId: String? = null,
         keys: Flow<String>? = null,
+        /** M4: seed [topicId] as a group rather than a topic. */
+        group: Boolean = false,
     ): ChatViewModel {
         // One directory for the ViewModel and the sender: a topic send checks the same contact
         // the top bar reads (D9).
         val peers = FakePeerDirectory(key, contact, keys)
         // The topic's member is the peer: that is whose build the sender checks (D9).
-        val directory = InMemoryConversationDirectory(peers).apply { topicId?.let { seedTopic(it, key) } }
+        val directory = InMemoryConversationDirectory(peers).apply {
+            topicId?.let { if (group) seedGroup(it, hostId = key, members = listOf(key), title = null) else seedTopic(it, key) }
+        }
         return ChatViewModel(
             transportId = testDeviceId,
             bleController = fakeBleController,
@@ -88,6 +135,7 @@ class ChatViewModelTest {
             messageQueueRepository = queue,
             conversationVisibility = ConversationVisibility(),
             topicId = topicId,
+            conversationDirectory = directory,
             sender = MessageSender(fakeChatRepository, queue, fakeBleController, fakeServer, FakeConversationRepository(), directory, peers),
         )
     }
@@ -726,8 +774,12 @@ class FakeBleController : BleController {
         groupSyncs += conversationId to since
     }
 
-    override suspend fun sendReadReceipt(messageId: String) {
+    /** M4 step 4: the group each receipt named, if any, by message id. */
+    val receiptGroups = mutableMapOf<String, String?>()
+
+    override suspend fun sendReadReceipt(messageId: String, conversationId: String?) {
         sentReadReceipts.add(messageId)
+        receiptGroups[messageId] = conversationId
     }
 
     override suspend fun sendTypingIndicator(isTyping: Boolean) {
@@ -757,6 +809,8 @@ class FakeChatRepository : ChatRepository {
         statusUpdates.add(id to status)
     }
 
+    override suspend fun setGroupReadCount(messageUuid: String, readers: Int, members: Int) = Unit
+
     override suspend fun updateMessageStatusByUuid(messageUuid: String, status: DeliveryStatus, readAt: Long?) {}
 
     override suspend fun getMessageByUuid(messageUuid: String): ChatMessage? = null
@@ -771,6 +825,17 @@ class FakeChatRepository : ChatRepository {
 
     override suspend fun deleteMessagesForConversation(conversationId: String) {
         _messages.value = _messages.value.filterNot { it.conversationId == conversationId }
+    }
+
+    /** An inbound, unread message, which is what a read receipt is sent for. */
+    fun setUnread(conversationId: String, uuid: String) {
+        _messages.value = _messages.value + ChatMessage(
+            id = _messages.value.size + 1L,
+            conversationId = conversationId,
+            message = "from them",
+            isFromLocalUser = false,
+            messageUuid = uuid,
+        )
     }
 
     fun addMessage(message: ChatMessage) {

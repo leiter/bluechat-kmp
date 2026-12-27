@@ -84,7 +84,7 @@ interface BleController {
     suspend fun send(messageId: String, body: String, conversationId: String? = null)
 
     /** Tells the peer we have read their message [messageId]. */
-    suspend fun sendReadReceipt(messageId: String)
+    suspend fun sendReadReceipt(messageId: String, conversationId: String? = null)
 
     /** Transient typing signal. Best-effort: failures are not worth reporting. */
     suspend fun sendTypingIndicator(isTyping: Boolean)

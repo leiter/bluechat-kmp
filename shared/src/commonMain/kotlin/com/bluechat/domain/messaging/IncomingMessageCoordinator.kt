@@ -2,6 +2,9 @@ package com.bluechat.domain.messaging
 
 import kotlin.uuid.Uuid
 import com.bluechat.data.ble.bleLog
+import com.bluechat.data.conversation.GroupReadTally
+import com.bluechat.domain.conversation.GroupInvites
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.ConversationDirectory
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.ChatMessage
@@ -55,6 +58,10 @@ class IncomingMessageCoordinator(
     private val conversationRepository: ConversationRepository,
     private val conversationVisibility: ConversationVisibility,
     private val conversationDirectory: ConversationDirectory,
+    /** M4 step 4: the host's tally of who has read what in the groups it hosts. */
+    private val groupReads: GroupReadTally,
+    private val groupInvites: GroupInvites,
+    private val identity: LocalIdentity,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : MessageIntake {
     private var started = false
@@ -152,12 +159,29 @@ class IncomingMessageCoordinator(
             }
 
             is PeerMessage.ReadReceipt -> {
-                // Process-wide on purpose: a receipt can arrive long after the sender closed
-                // the conversation, and the status must still be recorded.
-                chatRepository.updateMessageStatusByUuid(
+                // A receipt naming a group is a member telling its host, and is counted rather
+                // than applied: our own copy of somebody else's message has no "Read" to set,
+                // and one member reading is not the group having read (M4 step 4).
+                if (message.conversationId != null) {
+                    countGroupRead(message.conversationId, message.messageId, message.peerId)
+                } else {
+                    // Process-wide on purpose: a receipt can arrive long after the sender
+                    // closed the conversation, and the status must still be recorded.
+                    chatRepository.updateMessageStatusByUuid(
+                        messageUuid = message.messageId,
+                        status = DeliveryStatus.Read,
+                        readAt = Clock.System.now().toEpochMilliseconds(),
+                    )
+                }
+            }
+
+            is PeerMessage.GroupRead -> {
+                // The host's arithmetic about a message of ours. Taken as given: see
+                // [GroupReadTally] for why a count and not the receipts themselves.
+                chatRepository.setGroupReadCount(
                     messageUuid = message.messageId,
-                    status = DeliveryStatus.Read,
-                    readAt = Clock.System.now().toEpochMilliseconds(),
+                    readers = message.readers,
+                    members = message.members,
                 )
             }
 
@@ -260,6 +284,34 @@ class IncomingMessageCoordinator(
     }
 
     /**
+     * Records a member's read of a group message we host, and tells the author the new count.
+     *
+     * The author is told directly when it is connected, and not at all when it is not: nothing
+     * re-sends a count, so an author that was away sees the message stay at its last known
+     * tally. Recorded here rather than left out, because the alternative -- the author asking
+     * -- is a round trip for a number that is only ever decoration.
+     *
+     * A count about **our own** message never goes on the wire; it is written straight in.
+     */
+    private suspend fun countGroupRead(conversationId: String, messageUuid: String, reader: String) {
+        val counted = runCatching { groupReads.record(conversationId, messageUuid, reader) }
+            .getOrNull() ?: return
+        if (counted.author == identity.peerId) {
+            chatRepository.setGroupReadCount(messageUuid, counted.readers, counted.members)
+            return
+        }
+        runCatching {
+            server.sendGroupRead(
+                peerId = counted.author,
+                conversationId = conversationId,
+                messageId = messageUuid,
+                readers = counted.readers,
+                members = counted.members,
+            )
+        }
+    }
+
+    /**
      * Tells a peer which of our groups it is in, now that it is here to be told (M4 §4.5).
      *
      * Sent on every connection rather than once at creation. A group is made from a list of
@@ -271,16 +323,7 @@ class IncomingMessageCoordinator(
      * membership.
      */
     private suspend fun inviteToGroupsWeHost(peerId: String) {
-        for (group in conversationDirectory.groupsWeHost()) {
-            if (peerId !in group.members) continue
-            server.sendGroupInvite(
-                peerId = peerId,
-                conversationId = group.conversationId,
-                title = group.title,
-                // Everyone but the one being told; the host adds itself at the other end.
-                members = group.members.filterNot { it == peerId },
-            )
-        }
+        runCatching { groupInvites.announceTo(peerId) }
     }
 
     /**

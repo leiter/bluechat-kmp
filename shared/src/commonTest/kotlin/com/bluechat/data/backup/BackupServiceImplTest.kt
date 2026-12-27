@@ -91,6 +91,19 @@ class BackupServiceImplTest {
     }
 
     @Test
+    fun `removing the identity clears a host's relay state too - M4`() = runTest {
+        // Not the user's history, but still about the people they knew: what a host held for
+        // absent members, and who it had recorded as having read what.
+        val phone = phone(withHistory = true)
+        phone.seedRelayState()
+
+        phone.service.removeIdentity()
+
+        assertTrue(phone.groupRelay.held.isEmpty(), "nothing held for members")
+        assertTrue(phone.groupReads.recorded.isEmpty(), "and no record of who read what")
+    }
+
+    @Test
     fun `a phone whose identity was removed can be imported into again`() = runTest {
         // The whole point of wiping the history too: an install left with rows could never
         // take a bundle back, because canImport measures emptiness by history.

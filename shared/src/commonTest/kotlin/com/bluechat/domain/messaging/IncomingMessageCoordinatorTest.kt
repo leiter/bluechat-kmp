@@ -2,6 +2,11 @@ package com.bluechat.domain.messaging
 
 import kotlin.test.assertNull
 import com.bluechat.domain.model.ConversationKind
+import com.bluechat.data.conversation.GroupReadTally
+import com.bluechat.domain.conversation.GroupInvites
+import com.bluechat.data.identity.KeyPairIdentity
+import com.bluechat.testing.InMemoryGroupReadDao
+import com.bluechat.testing.InMemoryGroupRelayDao
 import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.model.Contact
 import com.bluechat.domain.model.Conversation
@@ -38,7 +43,12 @@ class IncomingMessageCoordinatorTest {
     private val peers = FakePeerDirectory()
     private val notifier = RecordingNotifier()
     private val visibility = ConversationVisibility()
-    private val directory = InMemoryConversationDirectory()
+    private val identity = KeyPairIdentity.generate()
+    private val directory = InMemoryConversationDirectory(localPeerId = identity.peerId)
+    private val groupReadDao = InMemoryGroupReadDao()
+    private val groupRelayDao = InMemoryGroupRelayDao()
+    private val groupReads = GroupReadTally(groupReadDao, groupRelayDao, directory, identity)
+    private val groupInvites = GroupInvites(server, directory)
 
     private fun TestScope.startCoordinator() =
         IncomingMessageCoordinator(
@@ -50,6 +60,9 @@ class IncomingMessageCoordinatorTest {
             conversationRepository = conversations,
             conversationVisibility = visibility,
             conversationDirectory = directory,
+            groupReads = groupReads,
+            groupInvites = groupInvites,
+            identity = identity,
             scope = backgroundScope,
         ).start()
 
@@ -311,6 +324,9 @@ class IncomingMessageCoordinatorTest {
                 conversationRepository = conversations,
                 conversationVisibility = visibility,
                 conversationDirectory = directory,
+                groupReads = groupReads,
+                groupInvites = groupInvites,
+                identity = identity,
                 scope = backgroundScope,
             ).also { coordinator ->
                 coordinator.start()

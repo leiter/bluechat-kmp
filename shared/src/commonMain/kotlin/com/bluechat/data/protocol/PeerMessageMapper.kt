@@ -23,9 +23,14 @@ internal fun Envelope.toPeerMessage(transportId: String): PeerMessage? = when (t
         members = members,
     )
 
-    // M4 step 4: how many members have read one of our group messages. Mapped once the app
-    // does something with it; nothing reads it yet.
-    is Envelope.GroupRead -> null
+    is Envelope.GroupRead -> PeerMessage.GroupRead(
+        transportId = transportId,
+        peerId = senderId,
+        conversationId = conversationId,
+        messageId = messageId,
+        readers = readers,
+        members = members,
+    )
 
     is Envelope.Text -> PeerMessage.Text(
         transportId = transportId,
@@ -47,6 +52,7 @@ internal fun Envelope.toPeerMessage(transportId: String): PeerMessage? = when (t
         transportId = transportId,
         peerId = senderId,
         messageId = messageId,
+        conversationId = conversationId,
     )
 
     is Envelope.Typing -> PeerMessage.Typing(

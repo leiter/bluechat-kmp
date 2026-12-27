@@ -11,6 +11,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
+import com.bluechat.domain.model.Conversation
+import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.domain.notification.ConversationVisibility
@@ -118,9 +120,18 @@ class ChatViewModel(
 
     /** A topic or group is called by its own name; the direct chat, after the peer. */
     private val title: Flow<String?> = peerId.flatMapLatest(peerDirectory::observeDisplayName)
-        .combine(flow { emit(conversationDirectory?.find(topicId ?: transportId)?.title) }) { peer, own ->
-            own ?: peer
-        }
+        .combine(flow { emit(conversationTitle()) }) { peer, own -> own ?: peer }
+
+    /**
+     * What this conversation calls itself: a topic's or group's own name, and for a group that
+     * was never named, the same words the chat list uses for one. Null for a direct chat, which
+     * is named after the person.
+     */
+    private suspend fun conversationTitle(): String? {
+        val info = conversationDirectory?.find(topicId ?: transportId) ?: return null
+        return info.title
+            ?: Conversation.BROADCAST_TITLE.takeIf { info.kind == ConversationKind.Group }
+    }
 
     /** True while this peer is one of our clients: it reaches us, rather than us it. */
     private val isOurClient: Flow<Boolean> = combine(server.connectedClients, peerId) { clients, id ->
@@ -302,6 +313,18 @@ class ChatViewModel(
         ?.conversationId
 
     /**
+     * The group this screen belongs to **as a member**, or null.
+     *
+     * Null for a group we host: the host is who counts, so there is nobody to tell. Its own
+     * reading is recorded straight into its tally instead ([IncomingMessageCoordinator]).
+     */
+    private suspend fun memberGroup(): String? {
+        val id = topicId ?: return null
+        val info = conversationDirectory?.find(id) ?: return null
+        return id.takeIf { info.kind == ConversationKind.Group }
+    }
+
+    /**
      * Tells the peer we have seen everything of theirs that is on screen.
      *
      * The receipt goes out through whichever role reaches this peer, named by identity for a
@@ -315,11 +338,15 @@ class ChatViewModel(
         val peer = peerNow()
         val conversationId = topicId ?: peer
         val serverSide = reachedAsServerNow(peer)
+        // M4 §4.4 step 4: in a group the receipt goes to the **host**, named with the group,
+        // and the host counts. The author may well not be connected -- in a group only the
+        // host is -- so a receipt sent straight at it would usually reach nobody.
+        val group = memberGroup()
         for (msg in chatRepository.getUnreadMessages(conversationId)) {
             if (msg.messageUuid.isBlank()) continue
             runCatching {
-                if (serverSide) server.sendReadReceipt(peer, msg.messageUuid)
-                else bleController.sendReadReceipt(msg.messageUuid)
+                if (serverSide) server.sendReadReceipt(peer, msg.messageUuid, group)
+                else bleController.sendReadReceipt(msg.messageUuid, group)
             }
             chatRepository.markMessageAsRead(msg.id, Clock.System.now().toEpochMilliseconds())
         }

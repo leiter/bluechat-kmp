@@ -888,12 +888,16 @@ class KableCentralController internal constructor(
         writeEnvelope(link, if (conversationId == null) text else AuthorSignature.sign(identity, text))
     }
 
-    override suspend fun sendReadReceipt(messageId: String) {
+    override suspend fun sendReadReceipt(messageId: String, conversationId: String?) {
         val link = handshakenLink() ?: return
         runCatching {
             writeEnvelope(
                 link,
-                Envelope.ReadReceipt(senderId = identity.peerId, messageId = messageId),
+                Envelope.ReadReceipt(
+                    senderId = identity.peerId,
+                    messageId = messageId,
+                    conversationId = conversationId,
+                ),
             )
         }
     }

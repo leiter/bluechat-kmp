@@ -2156,8 +2156,79 @@ have sent only hosted ones here, and `MessageSender.sendToGroup` refuse a group 
 | …and receives that group's backlog on the **same** connection | PASS — after #35; exactly one copy |
 | No Koin failure from the new screen | PASS |
 
-**Still only in software:** the relay fan-out between two members with a group made in the app,
-and iOS throughout.
+### The fan-out, on three phones
+
+Run afterwards with all three: the 7a hosting "Hiking", the Pixel 2 and the tablet as members,
+the group made in the app rather than seeded.
+
+| Check | Result |
+|---|---|
+| Both members are invited on connecting | PASS — each learned "Hiking" |
+| Each is given the group's backlog on that same connection | PASS — `made-from-the-UI` on both |
+| A member's group chat reads Connected and offers Disconnect | PASS — it runs on the host's own link, like any topic |
+| **A member's message reaches the other member** | **PASS** — the tablet holds `from-pixel2-to-everyone`, filed under Hiking and authored by the Pixel 2, a phone it has never connected to |
+| The host files and spools it too | PASS — one row each, authored by the Pixel 2 |
+| Exactly one copy of everything | PASS |
+
+The tablet's gate believed the Pixel 2's name on that message only because the author signature
+verified: the two have never exchanged a key, and `PeerIds.publicKeyOf` recovers it from the id
+alone. This is the first time that path has run on radios rather than in the simulator.
+
+**Still only in software:** iOS throughout.
+
+## Device session 2026-12-27 (seventh) — M4 §4.4 step 4, read counts in a group
+
+The 7a hosting, the Pixel 2 as its one member. Schema 15 wiped both databases, so this ran from
+nothing: connect, make a group in the app, send, read.
+
+### #37 — a group did not reach members who were already connected
+
+**Where:** `IncomingMessageCoordinator`. Found by making a group with the member sitting there
+connected, and watching it learn nothing.
+
+**Root cause:** invites were sent when a member's *profile* arrived, which is to say on
+connecting. A member already connected sends no new profile, so a group made with somebody
+standing right there did not reach them until they had disconnected and come back.
+
+**Fix:** `GroupInvites` with the two moments it actually needs -- `announceTo(peer)` when a peer
+connects, for a group made while it was away, and `announce(group)` when a group is made, for
+whoever is already there.
+
+### #38 — the real servers dropped the group from a read receipt
+
+**Where:** `AndroidBlePeripheralServer`, `IosBlePeripheralServer`, and both simulated
+transports. Caught by the e2e test, not by the devices.
+
+**Root cause:** widening `sendReadReceipt` to carry a conversation id changed four signatures;
+four bodies still called the core with the old two arguments, so the id was accepted and
+silently dropped. It compiles, and every existing test passes, because a direct chat's receipt
+has no id to lose.
+
+**Worth keeping in mind:** a parameter added to an interface is not carried by anything until
+each body is looked at. The compiler is no help -- an unused parameter is legal.
+
+### #39 — an unnamed group was called "Chat"
+
+Naming a group is optional, and the chat list calls an unnamed one "Group Chat" while the chat
+screen called it "Chat", which is what a nameless *peer* is called. The screen now falls back
+the same way the list does.
+
+### Verified on hardware
+
+| Check | Result |
+|---|---|
+| Schema 15 wipes and recreates cleanly; no Koin failure | PASS — both phones started, no DI or Room error |
+| A group made with a connected member reaches it at once | PASS — after #37, with no reconnection |
+| A member's read sends a receipt naming the group | PASS — the host recorded it in `group_read` |
+| The host counts and writes the count on its own message | PASS — `groupReaders=1, groupMembers=1` |
+| The author's bubble shows the count | PASS — "✓✓ Read by everyone" |
+
+The count's arithmetic for larger groups (1 of 3, two readers, a stranger refused) is covered by
+`GroupReadTallyTest`, not on the devices: the tablet was left on an older build and never
+re-registered as a contact after the wipe.
+
+**Known and not fixed:** nothing re-sends a count, so an author that was away when its message
+was read keeps the last tally it heard.
 
 ### Method note: a silent no-op edit
 

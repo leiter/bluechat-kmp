@@ -5,6 +5,7 @@ import com.bluechat.data.db.ChatMessageEntity
 import com.bluechat.data.db.ContactDao
 import com.bluechat.data.db.ContactEntity
 import com.bluechat.data.db.ConversationDao
+import com.bluechat.data.db.GroupReadDao
 import com.bluechat.data.db.GroupRelayDao
 import com.bluechat.data.db.ConversationEntity
 import com.bluechat.data.db.ConversationMemberEntity
@@ -41,6 +42,7 @@ class BackupServiceImpl(
     private val messages: ChatMessageDao,
     private val conversations: ConversationDao,
     private val groupRelay: GroupRelayDao,
+    private val groupReads: GroupReadDao,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) : BackupService {
 
@@ -91,6 +93,7 @@ class BackupServiceImpl(
         // M4: a host holds other people's group messages here, and they are messages like any
         // other -- removing this identity must not leave them on the phone.
         groupRelay.deleteAll()
+        groupReads.deleteAll()
         preferences.setDisplayName("")
     }
 

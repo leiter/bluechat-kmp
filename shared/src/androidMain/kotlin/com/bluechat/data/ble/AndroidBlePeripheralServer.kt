@@ -575,6 +575,14 @@ class AndroidBlePeripheralServer(
     override suspend fun sendToGroup(conversationId: String, messageId: String, body: String): Int =
         core.sendToGroup(conversationId, messageId, body)
 
+    override suspend fun sendGroupRead(
+        peerId: String,
+        conversationId: String,
+        messageId: String,
+        readers: Int,
+        members: Int,
+    ) = core.sendGroupRead(peerId, conversationId, messageId, readers, members)
+
     override suspend fun sendGroupInvite(
         peerId: String,
         conversationId: String,
@@ -582,8 +590,8 @@ class AndroidBlePeripheralServer(
         members: List<String>,
     ) = core.sendGroupInvite(peerId, conversationId, title, members)
 
-    override suspend fun sendReadReceipt(peerId: String, messageId: String) =
-        core.sendReadReceipt(peerId, messageId)
+    override suspend fun sendReadReceipt(peerId: String, messageId: String, conversationId: String?) =
+        core.sendReadReceipt(peerId, messageId, conversationId)
 
     /**
      * Sends one frame and waits for the stack to acknowledge it through [onNotificationSent],

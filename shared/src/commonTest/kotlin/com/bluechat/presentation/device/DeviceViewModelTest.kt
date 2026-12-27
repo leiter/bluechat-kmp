@@ -464,7 +464,7 @@ class FakeBleController : BleController {
         groupSyncs += conversationId to since
     }
 
-    override suspend fun sendReadReceipt(messageId: String) {}
+    override suspend fun sendReadReceipt(messageId: String, conversationId: String?) {}
     override suspend fun sendTypingIndicator(isTyping: Boolean) {}
     override fun release() {}
 }

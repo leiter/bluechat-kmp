@@ -2,6 +2,7 @@ package com.bluechat.presentation.group
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bluechat.domain.conversation.GroupInvites
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.ContactRepository
 import com.bluechat.domain.repository.ConversationDirectory
@@ -16,6 +17,7 @@ class NewGroupViewModel(
     contactRepository: ContactRepository,
     private val conversations: ConversationDirectory,
     private val identity: LocalIdentity,
+    private val invites: GroupInvites,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(NewGroupUiState())
@@ -42,6 +44,10 @@ class NewGroupViewModel(
                 members = now.selected.toList(),
                 localPeerId = identity.peerId,
             )
+            // Tell whoever is already connected straight away. The rest are told when they
+            // next connect; without this, a group made with somebody standing right there
+            // would not reach them until they had disconnected and come back.
+            group?.let { runCatching { invites.announce(it.conversationId) } }
             _state.update {
                 if (group == null) {
                     // createGroup drops members whose build cannot receive a group, so the

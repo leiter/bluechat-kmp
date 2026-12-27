@@ -5,6 +5,8 @@ import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.presentation.device.FakeContactRepository
+import com.bluechat.domain.conversation.GroupInvites
+import com.bluechat.presentation.conversations.FakePeripheralServer
 import com.bluechat.testing.InMemoryConversationDirectory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -35,7 +37,8 @@ class NewGroupViewModelTest {
     @AfterTest
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = NewGroupViewModel(contacts, directory, identity)
+    private val server = FakePeripheralServer()
+    private fun viewModel() = NewGroupViewModel(contacts, directory, identity, GroupInvites(server, directory))
 
     @Test
     fun `a contact whose build cannot join a group is not offered`() = runTest(testDispatcher) {
@@ -95,6 +98,20 @@ class NewGroupViewModelTest {
 
         val created = loaded(viewModel).created
         assertEquals(directory.known.keys.single(), created)
+    }
+
+    @Test
+    fun `members already connected are told as soon as the group is made`() = runTest(testDispatcher) {
+        // Otherwise a group made with somebody standing right there does not reach them until
+        // they have disconnected and come back (found on the devices).
+        contacts.addContact("anna", protocol = able)
+        val viewModel = viewModel()
+        viewModel.onToggle("anna")
+
+        viewModel.create()
+        val created = loaded(viewModel).created
+
+        assertEquals(listOf("anna" to created), server.invites)
     }
 
     private val able = PeerProtocol(version = 1, capabilities = setOf(PeerProtocol.GROUPS))
