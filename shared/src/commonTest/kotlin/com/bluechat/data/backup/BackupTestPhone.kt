@@ -11,6 +11,7 @@ import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.ThemePreference
 import com.bluechat.testing.InMemoryChatMessageDao
 import com.bluechat.testing.InMemoryContactDao
+import com.bluechat.testing.InMemoryGroupRelayDao
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -22,8 +23,9 @@ class Phone(identity: ByteArray?, now: () -> Long = { 0L }) {
     val contacts = InMemoryContactDao()
     val messagesDao = InMemoryChatMessageDao()
     val conversations = RecordingConversationDao()
+    val groupRelay = InMemoryGroupRelayDao()
 
-    val service = BackupServiceImpl(store, prefs, contacts, messagesDao, conversations, now)
+    val service = BackupServiceImpl(store, prefs, contacts, messagesDao, conversations, groupRelay, now)
 
     /** One contact, one conversation, one membership and one message: enough to tell a Full bundle from an Identity one. */
     suspend fun seedHistory() {

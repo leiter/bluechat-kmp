@@ -456,6 +456,13 @@ class FakeBleController : BleController {
 
     override fun enableAutoReconnect(enabled: Boolean) {}
     override suspend fun send(messageId: String, body: String, conversationId: String?) {}
+    /** M4: what this fake was asked to catch up on, as (conversationId, since). */
+    val groupSyncs = mutableListOf<Pair<String, Long>>()
+
+    override suspend fun sendGroupSync(conversationId: String, since: Long) {
+        groupSyncs += conversationId to since
+    }
+
     override suspend fun sendReadReceipt(messageId: String) {}
     override suspend fun sendTypingIndicator(isTyping: Boolean) {}
     override fun release() {}

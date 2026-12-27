@@ -89,5 +89,14 @@ interface BleController {
     /** Transient typing signal. Best-effort: failures are not worth reporting. */
     suspend fun sendTypingIndicator(isTyping: Boolean)
 
+    /**
+     * M4 (D3): asks this link's peer, as the host of [conversationId], for every group message
+     * newer than [since] -- the author's clock on the newest one we already have, or 0 for none.
+     *
+     * Best effort, like a read receipt: a group catches up on the next connection anyway, so a
+     * link that has gone is not worth reporting here.
+     */
+    suspend fun sendGroupSync(conversationId: String, since: Long)
+
     fun release()
 }

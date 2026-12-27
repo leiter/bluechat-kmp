@@ -13,6 +13,9 @@ internal fun Envelope.toPeerMessage(transportId: String): PeerMessage? = when (t
     // The gate opens a sealed envelope and passes on what was inside; one never gets this far.
     is Envelope.Sealed -> null
 
+    // Answered by the server core, which holds the group's backlog; the app never sees one.
+    is Envelope.Sync -> null
+
     is Envelope.Text -> PeerMessage.Text(
         transportId = transportId,
         peerId = senderId,

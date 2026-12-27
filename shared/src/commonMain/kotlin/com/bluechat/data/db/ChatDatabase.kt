@@ -27,6 +27,7 @@ import androidx.room.RoomDatabaseConstructor
         ContactEntity::class,
         ConversationEntity::class,
         ConversationMemberEntity::class,
+        GroupRelayEntity::class,
     ],
     // 7: B1. `peers` grew into `contacts` and `favorite_devices` was dropped into it.
     // 8: C1. `conversations`, holding only per-conversation flags.
@@ -39,8 +40,11 @@ import androidx.room.RoomDatabaseConstructor
     // 12: M3. No table changed: peer ids became public keys, and the bump wipes every contact
     //     and conversation still keyed on a pre-M3 UUID, which would otherwise linger beside the
     //     same person's new, verified contact.
+    // 13: M4. `group_relay`, what a group's host holds for a member that was away (D3). The
+    //     author's envelope is kept whole, because its signature covers fields `chat_messages`
+    //     does not keep -- `sentAt` is the author's clock, `timestamp` is our arrival time.
     // No migrations -- see the schema policy above.
-    version = 12,
+    version = 13,
 )
 @ConstructedBy(ChatDatabaseConstructor::class)
 abstract class ChatDatabase : RoomDatabase() {
@@ -48,6 +52,7 @@ abstract class ChatDatabase : RoomDatabase() {
     abstract fun pendingMessageDao(): PendingMessageDao
     abstract fun contactDao(): ContactDao
     abstract fun conversationDao(): ConversationDao
+    abstract fun groupRelayDao(): GroupRelayDao
 }
 
 @Suppress("NO_ACTUAL_FOR_EXPECT")

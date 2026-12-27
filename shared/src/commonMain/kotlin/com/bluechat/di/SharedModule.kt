@@ -19,6 +19,7 @@ import com.bluechat.domain.presence.PresenceTracker
 import com.bluechat.domain.repository.BleController
 import com.bluechat.domain.repository.ChatRepository
 import com.bluechat.domain.repository.ContactRepository
+import com.bluechat.data.conversation.GroupRelayStore
 import com.bluechat.domain.conversation.GroupAudience
 import com.bluechat.domain.repository.ConversationDirectory
 import com.bluechat.domain.repository.ConversationRepository
@@ -58,11 +59,13 @@ val sharedModule = module {
     singleOf(::ConversationDirectoryImpl) bind ConversationDirectory::class
     // M4: the relay's policy, handed to whichever peripheral server this platform binds.
     singleOf(::GroupAudience)
+    single { get<ChatDatabase>().groupRelayDao() }
+    singleOf(::GroupRelayStore)
     single { KableCentralController(get(), get(), get()) } bind BleController::class
     // M3: this install's key pair, from the platform's IdentityKeyStore, created on first use.
     single<LocalIdentity> { KeyPairIdentity.loadOrCreate(get()) }
     // M5: moving that key, and optionally the history, to another phone.
-    single<BackupService> { BackupServiceImpl(get(), get(), get(), get(), get()) }
+    single<BackupService> { BackupServiceImpl(get(), get(), get(), get(), get(), get()) }
     // Spelled out, like the coordinator above: viewModelOf would also try to resolve the
     // dispatcher, which has a default and no binding.
     viewModel { BackupViewModel(get(), get()) }

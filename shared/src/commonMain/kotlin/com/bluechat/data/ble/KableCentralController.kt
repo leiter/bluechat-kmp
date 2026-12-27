@@ -896,6 +896,16 @@ class KableCentralController internal constructor(
         }
     }
 
+    override suspend fun sendGroupSync(conversationId: String, since: Long) {
+        val link = handshakenLink() ?: return
+        runCatching {
+            writeEnvelope(
+                link,
+                Envelope.Sync(senderId = identity.peerId, conversationId = conversationId, since = since),
+            )
+        }
+    }
+
     override suspend fun sendTypingIndicator(isTyping: Boolean) {
         // Best effort by design: a dropped typing signal is not worth surfacing to the user.
         // Not worth waiting for a handshake either.

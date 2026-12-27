@@ -75,6 +75,19 @@ internal class PeripheralServerCore<C : Any>(
      */
     private val groupAudience: suspend (conversationId: String, author: String) -> List<String> =
         { _, _ -> emptyList() },
+    /**
+     * Keeps a group message this phone hosts, so a member that was away can be given it later
+     * (M4 §4.4 step 3, D3). The **whole envelope**, because the author's signature is over its
+     * exact fields -- `sentAt` among them, which the app's own message table does not keep.
+     */
+    private val spoolGroupMessage: suspend (Envelope.Text) -> Unit = {},
+    /**
+     * What a member asking to catch up is owed: every message this phone holds for
+     * `conversationId` newer than `since`, oldest first. Empty unless this phone hosts that
+     * group and the asker is in it -- a group's history is not public.
+     */
+    private val groupBacklog: suspend (conversationId: String, requester: String, since: Long) -> List<Envelope.Text> =
+        { _, _, _ -> emptyList() },
 ) {
 
     /** The platform's half: how to reach one client. */
@@ -253,6 +266,27 @@ internal class PeripheralServerCore<C : Any>(
         // After the emit: the host keeps its own copy through the coordinator like any other
         // message, and relaying is extra (§4.4 step 2).
         if (admitted is Envelope.Text && admitted.conversationId != null) relayToGroup(admitted)
+        if (admitted is Envelope.Sync) answerSync(id, admitted)
+    }
+
+    /**
+     * Gives a member what it missed in one group (M4 §4.4 step 3, D3).
+     *
+     * Sent on this member's own link, so each envelope is re-sealed for it, and the authors'
+     * signatures travel inside as in [relayToGroup] -- these are the authors' envelopes as they
+     * arrived, not something rebuilt here, which is why they still verify.
+     *
+     * Whether this phone hosts the group, and whether the asker is in it, is [groupBacklog]'s
+     * decision: nothing here is checked against the client list, because a member that is
+     * entitled to the history is entitled to it whoever else is connected.
+     */
+    private fun answerSync(id: String, sync: Envelope.Sync) {
+        scope.launch {
+            val requester = withContext(confined) { clients[id]?.gate?.peerId } ?: return@launch
+            for (text in groupBacklog(sync.conversationId, requester, sync.since)) {
+                if (!send(id, text, Mode.BestEffort)) return@launch
+            }
+        }
     }
 
     /**
@@ -271,7 +305,16 @@ internal class PeripheralServerCore<C : Any>(
     private fun relayToGroup(text: Envelope.Text) {
         val conversationId = text.conversationId ?: return
         scope.launch {
-            for (member in groupAudience(conversationId, text.senderId)) {
+            val audience = groupAudience(conversationId, text.senderId)
+            // An empty audience is how a topic, and a group somebody else hosts, are told
+            // apart from one of ours -- so nothing is relayed or kept for those. It also means
+            // a hosted group whose only other member wrote the message keeps nothing, there
+            // being nobody to deliver to. If such a group later gains a member, that message is
+            // not in the backlog: catching a *new* member up is §4.3's ConversationUpdate, and
+            // that is not built.
+            if (audience.isEmpty()) return@launch
+            spoolGroupMessage(text)
+            for (member in audience) {
                 val id = withContext(confined) { linkFor(member) } ?: continue
                 if (!awaitHandshake(id)) continue
                 send(id, text, Mode.BestEffort)

@@ -123,6 +123,27 @@ sealed interface Envelope {
      * it is no longer limited to what fits in a single unnegotiated 20-byte write.
      */
     @Serializable
+    /**
+     * M4 §4.4 (D3): "tell me what I missed in this group". A member sends one per group it is
+     * in when a link to that group's host comes up, and the host answers with every message it
+     * holds that is newer than [since].
+     *
+     * Only the host answers, and only to a member of that group -- a group's history is not
+     * public, and an unsigned request names no more than who is asking.
+     */
+    @SerialName("sync")
+    data class Sync(
+        override val senderId: String,
+        val conversationId: String,
+        /**
+         * The author's clock on the newest message this member already has, epoch millis; 0
+         * when it has none. The host sends what is strictly newer, so a member that is up to
+         * date is told nothing.
+         */
+        val since: Long,
+    ) : Envelope
+
+    @Serializable
     @SerialName("read")
     data class ReadReceipt(
         override val senderId: String,

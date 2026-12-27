@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -109,6 +110,8 @@ class PeripheralServerCoreTest {
         scope: CoroutineScope,
         memory: LinkMemory?,
         groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
+        spoolGroupMessage: suspend (Envelope.Text) -> Unit = {},
+        groupBacklog: suspend (String, String, Long) -> List<Envelope.Text> = { _, _, _ -> emptyList() },
     ): Setup {
         val transport = RecordingTransport().also { t ->
             t.open = { id, sealed -> (listOf(aliceApp, bobApp) + others).firstOrNull { it.id == id }?.open(sealed) }
@@ -125,6 +128,8 @@ class PeripheralServerCoreTest {
             linkMemory = memory,
             retractError = { setup?.retracted?.add(it); if (setup?.shown == it) setup?.shown = null },
             groupAudience = groupAudience,
+            spoolGroupMessage = spoolGroupMessage,
+            groupBacklog = groupBacklog,
         )
         val received = mutableListOf<PeerMessage>()
         core.incomingMessages.onEach { received += it }.launchIn(scope)
@@ -135,11 +140,13 @@ class PeripheralServerCoreTest {
     private fun runCore(
         memory: LinkMemory? = null,
         groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
+        spoolGroupMessage: suspend (Envelope.Text) -> Unit = {},
+        groupBacklog: suspend (String, String, Long) -> List<Envelope.Text> = { _, _, _ -> emptyList() },
         block: suspend TestScope.(Setup) -> Unit,
     ) = runTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         try {
-            val setup = newCore(scope, memory, groupAudience)
+            val setup = newCore(scope, memory, groupAudience, spoolGroupMessage, groupBacklog)
             advanceUntilIdle()
             block(setup)
         } finally {
@@ -822,6 +829,96 @@ class PeripheralServerCoreTest {
             advanceUntilIdle()
 
             assertEquals(1, s.transport.messagesFor(bobApp.id).filterIsInstance<Envelope.Text>().size)
+        }
+    }
+
+    // ---- M4 §4.4 step 3: the host holds a group message for a member that was away (D3) ----
+
+    @Test
+    fun `a hosted group message is kept - so a member who was away can be given it - D3`() {
+        val kept = mutableListOf<Envelope.Text>()
+        runCore(
+            groupAudience = { _, author -> listOf(aliceApp, bobApp).map { it.identity.peerId } - author },
+            spoolGroupMessage = { kept += it },
+        ) { s ->
+            with(aliceApp) { join(s) }
+            with(bobApp) { join(s) }
+
+            aliceApp.write(s, aliceApp.groupText("hello group"))
+            advanceUntilIdle()
+
+            // The whole envelope, signature included: the author's clock is in the signature and
+            // the app's own message table keeps the arrival time instead, so nothing could
+            // rebuild this later.
+            val held = kept.single()
+            assertEquals("hello group", held.body)
+            assertTrue(AuthorSignature.verifies(held))
+        }
+    }
+
+    @Test
+    fun `nothing is kept for a conversation this phone does not host`() {
+        val kept = mutableListOf<Envelope.Text>()
+        runCore(groupAudience = { _, _ -> emptyList() }, spoolGroupMessage = { kept += it }) { s ->
+            with(aliceApp) { join(s) }
+
+            aliceApp.write(s, aliceApp.groupText("in someone else's group"))
+            advanceUntilIdle()
+
+            assertTrue(kept.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a member asking to catch up is sent what it missed - oldest first`() {
+        val missed = listOf("one", "two").map { bobApp.groupText(it) }
+        runCore(groupBacklog = { conversation, requester, since ->
+            assertEquals(GROUP, conversation)
+            assertEquals(aliceApp.identity.peerId, requester, "the link's peer, not what the envelope claims")
+            assertEquals(7L, since)
+            missed
+        }) { s ->
+            with(aliceApp) { join(s) }
+            s.transport.sent.clear()
+
+            aliceApp.write(s, Envelope.Sync(aliceApp.identity.peerId, conversationId = GROUP, since = 7L))
+            advanceUntilIdle()
+
+            val sent = s.transport.messagesFor(aliceApp.id).filterIsInstance<Envelope.Text>()
+            assertEquals(listOf("one", "two"), sent.map { it.body })
+            assertTrue(sent.all { AuthorSignature.verifies(it) }, "the authors' signatures must survive")
+            assertTrue(sent.all { it.senderId == bobApp.identity.peerId }, "Bob wrote them, not the host")
+        }
+    }
+
+    @Test
+    fun `a member that is up to date is told nothing`() {
+        // The host answers with what the app hands back, and an up-to-date member is owed
+        // nothing; this is only here to pin that an empty backlog sends no envelope at all.
+        runCore(groupBacklog = { _, _, _ -> emptyList() }) { s ->
+            with(aliceApp) { join(s) }
+            s.transport.sent.clear()
+
+            aliceApp.write(s, Envelope.Sync(aliceApp.identity.peerId, conversationId = GROUP, since = 7L))
+            advanceUntilIdle()
+
+            assertTrue(s.transport.messagesFor(aliceApp.id).isEmpty())
+        }
+    }
+
+    @Test
+    fun `a sync before the handshake is not answered`() {
+        var asked = false
+        runCore(groupBacklog = { _, _, _ -> asked = true; emptyList() }) { s ->
+            // Connected and subscribed, but no profile: the gate has no peer for this link yet.
+            s.core.clientConnected(aliceApp.id, aliceApp.handle)
+            aliceApp.write(s, aliceApp.gate.hello())
+            s.core.clientSubscribed(aliceApp.id, aliceApp.handle)
+            advanceUntilIdle()
+            aliceApp.write(s, Envelope.Sync(aliceApp.identity.peerId, conversationId = GROUP, since = 0L))
+            advanceUntilIdle()
+
+            assertFalse(asked, "a group's history is not handed out before we know who is asking")
         }
     }
 

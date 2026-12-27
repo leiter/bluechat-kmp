@@ -328,6 +328,11 @@ class SimulatedCentral(
         writeEnvelope(server, Envelope.ReadReceipt(senderId = identity.peerId, messageId = messageId))
     }
 
+    override suspend fun sendGroupSync(conversationId: String, since: Long) {
+        val server = handshakenServer() ?: return
+        writeEnvelope(server, Envelope.Sync(identity.peerId, conversationId = conversationId, since = since))
+    }
+
     override suspend fun sendTypingIndicator(isTyping: Boolean) {
         val server = connection.value
             ?.takeIf { handshake?.let { it.profileSent.isCompleted && it.peerAdmitted.isCompleted } == true }

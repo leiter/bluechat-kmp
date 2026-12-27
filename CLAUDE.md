@@ -135,6 +135,14 @@ real, interactions) are still proposals; do not describe them as existing.
   claiming that peer, because a rotation leaves the old entry behind until the platform reports
   it gone -- late on iOS -- and a send could otherwise go to the corpse. Do not add a server
   send that takes an address.
+- **A group's host holds what a member missed** (M4 §4.4 step 3, D3). `group_relay` keeps the
+  author's envelope **whole**, not the fields to rebuild one from: the signature covers
+  `sentAt`, the author's clock, and `chat_messages.timestamp` is when *we* received it, so a
+  rebuilt copy would not verify -- and a field added to `Envelope.Text` later would quietly
+  vanish. A member asks with `Envelope.Sync(conversationId, since)` and `GroupRelayStore`
+  decides what it may have: only a group, only one **this phone hosts**, only for a member of
+  it. The asker is the gate's `peerId`, never what the envelope claimed. These rows are relay
+  state, not history: an export does not carry them, and §6.3 deletes them.
 - **An export file is not the database** (M5, `data/backup/`). `BackupBody` is mapped to and
   from the Room entities by hand, on purpose: the database is wiped and recreated on every
   schema bump, and these files exist to survive exactly that. Do not serialise entities into a
