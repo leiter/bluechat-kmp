@@ -88,6 +88,78 @@ class ChatViewModelTest {
         )
     }
 
+    @Test
+    fun `a message is not sent over somebody else's link - device session 2026-12-27`() = runTest {
+        // Open Alice's chat while the one link we have is to Bob. Nothing in the chat screen
+        // used to say which peer it was for, and `send` takes no peer -- it writes to whatever
+        // link is up -- so the message went to Bob and was filed under Alice, shown as Sent.
+        // Under F1 it is sealed to Bob's key, so Bob can read it.
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+        fakeBleController.setConnectedTo("somebody-else")
+        val viewModel = createViewModel()
+
+        viewModel.sendMessage("meant for Alice")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(emptyList(), fakeBleController.sentMessages)
+        // Not sent is not the same as lost: it belongs in Alice's outbox.
+        assertEquals(1, queue.pending.size)
+    }
+
+    @Test
+    fun `a chat connected to somebody else does not call itself connected - device session 2026-12-27`() = runTest {
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+        fakeBleController.setConnectedTo("somebody-else")
+        val viewModel = createViewModel()
+
+        val seen = mutableListOf<ConnectionState>()
+        val job = launch { viewModel.state.collect { seen += it.connectionState } }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(ConnectionState.Disconnected, seen.last())
+        job.cancel()
+    }
+
+    @Test
+    fun `the chat follows its peer to a rotated address - device session 2026-12-27`() = runTest {
+        // The peer-scoping fix compares the live link against the contact's address. That
+        // address is rewritten when the controller follows a rotation (E2), so reading it once
+        // would leave this screen calling its own peer's link somebody else's -- Disconnected,
+        // with everything queueing, while the link is right there.
+        val peers = FakePeerDirectory(testDeviceId, peerSupporting())
+        val viewModel = ChatViewModel(
+            transportId = testDeviceId,
+            bleController = fakeBleController,
+            chatRepository = fakeChatRepository,
+            peerDirectory = peers,
+            messageQueueRepository = queue,
+            conversationVisibility = ConversationVisibility(),
+            topicId = null,
+            sender = MessageSender(
+                fakeChatRepository, queue, fakeBleController, FakePeripheralServer(),
+                FakeConversationRepository(), InMemoryConversationDirectory(peers), peers,
+            ),
+        )
+        val seen = mutableListOf<ConnectionState>()
+        val job = launch { viewModel.state.collect { seen += it.connectionState } }
+
+        // The peer turns up at a new address, as it does after a rotation.
+        fakeBleController.setConnectionState(ConnectionState.Connected)
+        fakeBleController.setConnectedTo("rotated-address")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(ConnectionState.Disconnected, seen.last(), "an unknown address is not ours yet")
+
+        // The handshake names it, so the contact is rewritten; the chat must follow.
+        peers.contacts.value = peerSupporting().copy(lastTransportId = "rotated-address")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(ConnectionState.Connected, seen.last(), "the chat should follow its peer")
+
+        viewModel.sendMessage("after the rotation")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("after the rotation"), fakeBleController.sentMessages)
+        job.cancel()
+    }
+
     private val queue = FakeMessageQueue()
 
     /** A peer whose build announces [capabilities]; M2's `conversations` by default. */
@@ -151,6 +223,10 @@ class ChatViewModelTest {
     @Test
     fun `in a topic - a message is stored there and sent with the topic's id - M2`() = runTest {
         fakeBleController.setConnectionState(ConnectionState.Connected)
+        // Connected *to this peer*: a link with no address is a state the radio never reports,
+        // and since the peer-scoping fix the chat rightly refuses to send over a link it
+        // cannot attribute to its own peer.
+        fakeBleController.setConnectedTo(testDeviceId)
         val viewModel = createViewModel(contact = peerSupporting(), topicId = "topic-1")
         testDispatcher.scheduler.advanceUntilIdle()
 
@@ -179,6 +255,7 @@ class ChatViewModelTest {
     @Test
     fun `the direct chat sends no conversation id - as every build expects - M2`() = runTest {
         fakeBleController.setConnectionState(ConnectionState.Connected)
+        fakeBleController.setConnectedTo(testDeviceId)
         val viewModel = createViewModel()
         testDispatcher.scheduler.advanceUntilIdle()
 
@@ -517,6 +594,11 @@ class FakeBleController : BleController {
         _connectionState.value = state
     }
 
+    /** A live link to somebody, without going through [connect]. */
+    fun setConnectedTo(deviceId: String?) {
+        _connectedDeviceId.value = deviceId
+    }
+
     suspend fun emitIncomingMessage(message: PeerMessage) {
         _incomingMessages.emit(message)
     }
@@ -637,11 +719,19 @@ class FakePeerDirectory(
     override fun observeConversationKey(transportId: String): Flow<String> = keys ?: flowOf(key)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf(null)
     override suspend fun nameOf(peerId: String): String? = null
-    override suspend fun contactFor(peerId: String): Contact? = contact
+    override suspend fun contactFor(peerId: String): Contact? = contacts.value
+
+    override fun observeContact(id: String): Flow<Contact?> = contacts
+
+    /** The contact as it changes: a peer's address is rewritten when it rotates (E2). */
+    val contacts = MutableStateFlow(contact)
 }
 
 class FakeMessageQueue : MessageQueueRepository {
     private val queued = MutableStateFlow<List<PendingMessage>>(emptyList())
+
+    /** Everything currently in the outbox, whatever conversation it belongs to. */
+    val pending: List<PendingMessage> get() = queued.value
 
     /** Which conversation ids the outbox was drained for, in order. */
     val drainedFor = mutableListOf<String>()
@@ -653,7 +743,14 @@ class FakeMessageQueue : MessageQueueRepository {
 
     override fun getPendingMessages(conversationId: String): Flow<List<PendingMessage>> = queued
     override fun getPendingCount(conversationId: String): Flow<Int> = queued.map { it.size }
-    override suspend fun queueMessage(conversationId: String, message: String): Long = 0L
+    private var nextQueueId = 1L
+    override suspend fun queueMessage(conversationId: String, message: String): Long {
+        // It used to drop the entry and return 0, so no test could tell a queued message from
+        // a lost one -- which is exactly what the peer-scoping fix had to distinguish.
+        val id = nextQueueId++
+        queued.value = queued.value + PendingMessage(id, conversationId, message, createdAt = 0L)
+        return id
+    }
     override suspend fun removeMessage(id: Long) {
         queued.value = queued.value.filterNot { it.id == id }
     }

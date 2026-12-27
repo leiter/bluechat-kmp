@@ -393,6 +393,8 @@ private class FakePeerDirectory : PeerDirectory {
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf(null)
     override suspend fun nameOf(peerId: String): String? = contacts[peerId]?.displayName
     override suspend fun contactFor(peerId: String): Contact? = contacts[peerId]
+
+    override fun observeContact(id: String): Flow<Contact?> = flowOf(contacts[id])
 }
 
 /** Throws on the first insert, as a full disk or a closed database would, then behaves. */

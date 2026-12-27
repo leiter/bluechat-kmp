@@ -65,4 +65,14 @@ interface PeerDirectory {
      * before it stores or notifies.
      */
     suspend fun contactFor(peerId: String): Contact?
+
+    /**
+     * [id]'s contact as it changes, where [id] is a peer id or a transport address.
+     *
+     * A one-shot [contactFor] is not enough for anything that has to keep following the peer:
+     * its address changes under us when the peer's BLE address rotates and we reach it again,
+     * and a screen holding the address it read once would be left comparing against an address
+     * nobody has any more.
+     */
+    fun observeContact(id: String): Flow<Contact?>
 }

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -78,6 +79,37 @@ class ChatViewModel(
     /** The direct chat's key, or the topic's id (M2). */
     private val conversationKey: Flow<String> = if (topicId != null) flowOf(topicId) else peerKey
 
+    /**
+     * The address this conversation's peer is currently reached at; see [peerAddress].
+     *
+     * Observed, not read once: a peer's BLE address rotates, and after the controller follows
+     * it to a new one (decision E2) the contact is rewritten. A snapshot taken when the screen
+     * opened would then name an address nobody holds, and [linkIsOurs] would call this peer's
+     * own link somebody else's -- showing Disconnected and queueing every message, with the
+     * link right there.
+     */
+    private val peerAddressFlow: Flow<String> =
+        peerDirectory.observeContact(transportId).map { it?.lastTransportId ?: transportId }
+
+    /**
+     * Whether the client's one link is *this* peer's.
+     *
+     * There is a single central link for the whole app, and nothing on this screen used to
+     * check whose it was: a chat opened while another peer was connected showed that peer's
+     * connection state, signal and typing, and `send` -- which takes no peer -- wrote this
+     * chat's messages to that peer's link, filed under this conversation and shown as Sent.
+     * Under F1 they were sealed to the wrong peer's key, so the wrong peer could read them
+     * (found by reading the code, 2026-12-27).
+     *
+     * Unknown counts as ours: a null [BleController.connectedDeviceId] means there is no link,
+     * and then the connection state says so anyway. Only a link we can see belongs to somebody
+     * else is excluded.
+     */
+    private val linkIsOurs: Flow<Boolean> = combine(
+        bleController.connectedDeviceId,
+        peerAddressFlow,
+    ) { connected, address -> connected == null || connected == address }
+
     /** A topic is called by its own name; the direct chat, after the peer. */
     private val title: Flow<String?> = peerDirectory.observeDisplayName(transportId)
         .combine(flow { emit(topicId?.let { conversationDirectory?.find(it)?.title }) }) { peer, topic ->
@@ -91,7 +123,9 @@ class ChatViewModel(
             _uiState,
             messages,
             title,
-            bleController.connectionState,
+            bleController.connectionState.combine(linkIsOurs) { state, ours ->
+                if (ours) state else ConnectionState.Disconnected
+            },
             error,
         ) { ui, msgs, peerName, connState, error ->
             ui.copy(
@@ -105,7 +139,7 @@ class ChatViewModel(
         },
         conversationKey.flatMapLatest(messageQueueRepository::getPendingCount),
         bleController.reconnectAttempt,
-        bleController.rssi,
+        bleController.rssi.combine(linkIsOurs) { rssi, ours -> rssi.takeIf { ours } },
         peerDirectory.observePeerIdentity(transportId),
     ) { base, pendingCount, reconnectAttempt, rssi, peerIdentity ->
         base.copy(
@@ -126,6 +160,8 @@ class ChatViewModel(
         // someone is looking at the conversation, so it never needs to be persisted.
         bleController.incomingMessages
             .filterIsInstance<PeerMessage.Typing>()
+            // Somebody else's typing is not this peer's.
+            .filter { linkIsOurs.first() }
             .onEach { typing ->
                 _uiState.value = _uiState.value.copy(isRemoteTyping = typing.isTyping)
             }
@@ -140,8 +176,9 @@ class ChatViewModel(
         // 2026-12-26). Draining again when the key resolves costs an empty lookup at worst.
         combine(
             bleController.connectionState.map { it == ConnectionState.Connected },
+            linkIsOurs,
             conversationKey,
-        ) { isConnected, key -> key.takeIf { isConnected } }
+        ) { isConnected, ours, key -> key.takeIf { isConnected && ours } }
             .distinctUntilChanged()
             .onEach { key -> key?.let { sender.drainOutbox(it, topicId) } }
             .launchIn(viewModelScope)
@@ -152,7 +189,11 @@ class ChatViewModel(
 
     fun sendMessage(text: String) {
         if (text.isBlank()) return
-        viewModelScope.launch { sender.sendAsClient(conversationKey.first(), text, topicId) }
+        // Name the peer. Without it the sender's own guard short-circuits and the message goes
+        // over whatever link is up -- see [linkIsOurs].
+        viewModelScope.launch {
+            sender.sendAsClient(conversationKey.first(), text, topicId, peerAddress = peerAddress())
+        }
     }
 
     /** Tells the peer we have seen everything of theirs that is on screen. */

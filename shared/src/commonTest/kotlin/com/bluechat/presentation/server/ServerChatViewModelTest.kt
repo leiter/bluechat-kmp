@@ -198,7 +198,9 @@ private class SinglePeerDirectory(
     override fun observeConversationKey(transportId: String): Flow<String> = flowOf(peerId)
     override fun observeDisplayName(transportId: String): Flow<String?> = flowOf("Alice")
     override suspend fun nameOf(peerId: String): String? = "Alice"
-    override suspend fun contactFor(peerId: String): Contact? = Contact(
+    override fun observeContact(id: String): Flow<Contact?> = flowOf(contactOf())
+
+    private fun contactOf(): Contact = Contact(
         contactId = peerId,
         announcedName = "Alice",
         nickname = null,
@@ -207,4 +209,6 @@ private class SinglePeerDirectory(
         lastSeenAt = 0L,
         protocol = PeerProtocol(PeerProtocol.VERSION, capabilities),
     )
+
+    override suspend fun contactFor(peerId: String): Contact? = contactOf()
 }

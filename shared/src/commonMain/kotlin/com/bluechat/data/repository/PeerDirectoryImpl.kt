@@ -46,6 +46,9 @@ class PeerDirectoryImpl(
     override fun observeConversationKey(transportId: String): Flow<String> =
         dao.observeByIdOrTransportId(transportId).map { it?.contactId ?: transportId }
 
+    override fun observeContact(id: String): Flow<Contact?> =
+        dao.observeByIdOrTransportId(id).map { it?.toDomain() }
+
     override fun observeDisplayName(transportId: String): Flow<String?> =
         dao.observeByIdOrTransportId(transportId).map { it?.toDomain()?.displayName }
 

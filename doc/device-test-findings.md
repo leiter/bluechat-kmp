@@ -1683,3 +1683,47 @@ Android UI tests, so both are covered by the device run alone. The reproduction 
 recording — a **local rename** (Contacts → ⋮ → Rename) makes two contacts namesakes with no
 radio involved, which is far easier than renaming a second phone and waiting for the profile
 to propagate.
+
+### Defect #26 — a client chat sent its messages over whoever's link was up (2026-12-27)
+
+Found by reading the code, not on a device, while looking for the next task; confirmed by a
+test before anything was changed.
+
+There is one central link for the whole app, and `BleController.send(messageId, body,
+conversationId)` takes no peer — it writes to that link. `ChatViewModel.sendMessage` called
+`sender.sendAsClient(key, text, topicId)` **without** `peerAddress`, and the sender's guard is
+
+```kotlin
+val connected = client.connectionState.value == ConnectionState.Connected &&
+    (peerAddress == null || client.connectedDeviceId.value == peerAddress)
+```
+
+so a null `peerAddress` short-circuits the second half to true.
+
+Connect to Bob, press back, open **Alice's** chat from the chat list, type: the message went to
+**Bob**, was stored in **Alice's** thread and shown as Sent. Under F1 it was sealed to Bob's
+key, so Bob could read it. Two taps, no namesake or rotation needed.
+
+The guard already existed — `reply()` passes `address`, so the notification path was never
+affected. Only the chat screen passed nothing, which reads as an oversight rather than a
+decision.
+
+Everything else on that screen read the same global controller: the chat showed another peer's
+connection state (and so, since yesterday, its `Encrypted` badge), another peer's signal bars,
+another peer's typing, and `canDisconnect` offered to drop a link belonging to a different
+conversation. Draining the outbox was the same bug in bulk. All of it is now gated on
+`linkIsOurs` — whether the live link's address is this conversation's peer's — and unknown
+counts as ours, since a null `connectedDeviceId` means there is no link and the connection
+state says so anyway.
+
+**A trap this fix walked into first.** Comparing against the contact's address is only right if
+you keep reading it. The first version took a snapshot through `contactFor`, which is one-shot:
+after the controller follows a rotated address (E2) the contact is rewritten, the snapshot goes
+stale, and the chat would have called its *own* peer's link somebody else's — permanently
+Disconnected with every message queueing, which is worse in the common case than the bug being
+fixed. `PeerDirectory.observeContact` was added for this, over the either-key query from
+defect #25, and `the chat follows its peer to a rotated address` fails against the snapshot
+version.
+
+Not device-verified: the rig was unplugged. Three unit tests cover it, each checked against the
+unfixed code. Worth confirming on the phones, since this is the send path.
