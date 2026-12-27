@@ -1766,8 +1766,32 @@ This is the server-side mirror of #25 and #26. The client chat was taught to res
 the same shape: resolve the peer id when the screen opens and hold that, taking the current
 address from the contact rather than from the route argument.
 
-Not fixed yet. Severity: no misdelivery and no loss, but a screen that stops working while the
-peer is connected, and junk conversations named after dead addresses.
+**Fixed 2026-12-27** (`f1aa395`), at the layer that owns the fact rather than in the screen.
+The server already knew: `LinkGate.peerId` is set when a link is admitted, and `publish()` was
+dropping it one line before the UI saw it. Now `ConnectedClient` carries `peerId`, and
+`sendTo`/`sendReadReceipt` take a peer id and let the server resolve the link -- so a send to
+an address the peer has already left can no longer be expressed.
+
+Two things the fix turned up. A rotation briefly leaves **two** entries for one peer, since the
+new link is a new entry and the old one goes only when the platform reports it gone (late on
+iOS); resolving by identity could then pick the dead one, so an admitted profile now drops any
+other link claiming that peer. And addressing by identity would have lost the "connected but
+silent" diagnostic, because a peer mid-handshake cannot be named yet -- `awaitLinkFor` waits
+out a handshake while any connected client is still unidentified.
+
+Re-verified on the devices, same scenario as the reproduction:
+
+| | before (`bd8950b`) | after (`f1aa395`) |
+|---|---|---|
+| the open chat after the client reconnects | `Chat · Not connected` | `SevenB · Connected · Encrypted` |
+| a message sent there | **`Failed`** | **`Read`** |
+| filed under | `68:70:35:F0:48:93`, a new conversation | `GuXdlxECHp7W…`, SevenB's own |
+| chat list | gained a phantom row named after a MAC | unchanged |
+
+The client's address had genuinely rotated (to `72:DF:0B:B2:CA:E4`), and no new phantom
+appeared; the one from the reproduction is still there, because cleaning it would need a
+migration. The group thread was checked too and is unaffected -- it is keyed on `broadcast`
+rather than on a peer, and `sendToAll` fans out over links without needing an identity.
 
 ## Device session 2026-12-27 — three devices, verifying #26 and the two days before it
 

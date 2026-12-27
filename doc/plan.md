@@ -472,6 +472,10 @@ the transport.
 ### Phase 7: BLE peripheral/server — DONE
 - `BlePeripheralServer` interface: `startAdvertising` / `stopAdvertising`, `sendToAll`,
   `sendTo`, and flows for `serverState`, `connectedClients`, `incomingMessages`.
+  `sendTo` and `sendReadReceipt` take a **peer id**, not a transport address: the core resolves
+  which link that peer is on at the moment of sending, and `ConnectedClient` carries the
+  `peerId` its handshake proved (`null` until then) beside the `identifier` it is reached at.
+  `sendToAll` needs no identity -- it fans out over every link.
 - Android: `BluetoothGattServer` + `BluetoothLeAdvertiser`, clients tracked by MAC address.
 - iOS: `CBPeripheralManager`, centrals tracked by UUID.
 - Server UI: `ServerScreen` / `ServerViewModel`.

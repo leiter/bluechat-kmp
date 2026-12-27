@@ -13,7 +13,7 @@ them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 322 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 331 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -125,6 +125,16 @@ them as existing.
   `read`, `typing`, and F1's `sealed` around the last three), split into frames with a 10-byte header (`Frame.kt` documents the layout),
   reassembled by `Reassembler`. Decode UTF-8 only after reassembly. Writes use
   `WriteType.WithResponse`, because the characteristic has no write-without-response.
+- **The server addresses a client by identity.** `BlePeripheralServer.sendTo` and
+  `sendReadReceipt` take a **peer id**, and the core resolves which link that is at the moment
+  of sending (`linkFor`). `ConnectedClient` carries `peerId` alongside `identifier`, `null`
+  until the handshake proves one. The server is the only part of the app that learns a link's
+  identity when the link comes up, so it is the only one that can publish it without lagging;
+  a screen working back from an address through the contacts table is both late and wrong once
+  the address has rotated (defects #26, #27). An admitted profile also drops any *other* link
+  claiming that peer, because a rotation leaves the old entry behind until the platform reports
+  it gone -- late on iOS -- and a send could otherwise go to the corpse. Do not add a server
+  send that takes an address.
 - **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,
   decoding, profile announcements and sending for both servers and the simulated one. The
   platform servers only translate Bluetooth callbacks into core calls and send one frame

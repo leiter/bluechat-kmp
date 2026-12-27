@@ -502,7 +502,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
   crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
   by the first run of the unit tests on the iOS simulator; the app may have hit it too.
 - **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-26).**
-  `shared/src/commonTest` has **322 tests in 33 files**, all passing, run with
+  `shared/src/commonTest` has **331 tests in 35 files**, all passing, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -844,3 +844,25 @@ id. It now checks `isKnownContact` and says the peer is not in contacts instead.
 - **Random nonces, counters as associated data.** Fresh keys per link keep random 96-bit
   nonces far inside their bound; the counter only orders and de-duplicates, in a window,
   because a client's sends are not serialised.
+
+### Defect #27 — an open server chat orphaned by a client's address rotation — DONE 2026-12-27
+
+Found and reproduced during the 2026-12-27 device session, fixed the same day (`f1aa395`).
+
+Fixed at the link layer rather than in the screen, which is the decision worth recording. The
+server already learned each link's identity when the link came up (`LinkGate.peerId`) and then
+discarded it, leaving every screen to work back from an address through the contacts table —
+late by a database write, and wrong outright once the address had rotated. `ConnectedClient`
+now carries `peerId`, and `BlePeripheralServer.sendTo` / `sendReadReceipt` take a peer id and
+let the server resolve the link, so a send to an address the peer has already left cannot be
+expressed. This retires the family #25 / #26 / #27 rather than its third instance.
+
+Two consequences found while doing it, both covered by tests: a rotation briefly leaves two
+entries for one peer, so an admitted profile drops any other link claiming it; and a peer
+still mid-handshake cannot be named, so `awaitLinkFor` waits one out rather than losing the
+"connected but silent" diagnostic.
+
+Verified on the devices: the chat that read `Chat · Not connected` now reads
+`SevenB · Connected · Encrypted` across a genuine rotation, and a message sent there is `Read`
+and filed under the peer instead of `Failed` under a dead address. The group thread is
+unaffected — it is keyed on `broadcast`, and `sendToAll` needs no identity.
