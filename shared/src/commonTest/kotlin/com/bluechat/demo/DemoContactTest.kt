@@ -108,7 +108,7 @@ class DemoContactTest {
     }
 
     @Test
-    fun `"long" gets a reply that spans many frames`() = runTest {
+    fun `the long keyword gets a reply that spans many frames`() = runTest {
         val w = world()
         w.me.client.connect(DemoAddresses.CONTACT)
         advanceUntilIdle()
@@ -122,7 +122,7 @@ class DemoContactTest {
     }
 
     @Test
-    fun `"later" waits ten seconds before reading and answering`() = runTest {
+    fun `the later keyword waits ten seconds before reading and answering`() = runTest {
         val w = world()
         w.me.client.connect(DemoAddresses.CONTACT)
         advanceUntilIdle()

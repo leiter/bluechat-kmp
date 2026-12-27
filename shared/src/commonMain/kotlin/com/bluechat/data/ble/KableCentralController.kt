@@ -371,6 +371,9 @@ class KableCentralController internal constructor(
         }
         try {
             advertisementSource().collect { advertisement ->
+                    // Android warns that this toString is redundant; it is not. kable's
+                    // Identifier is a String there but a Uuid on Apple, so dropping it on the
+                    // strength of that warning breaks the iOS build.
                     val id = advertisement.identifier.toString()
                     advertisementCache[id] = advertisement
                     val now = Clock.System.now().toEpochMilliseconds()
@@ -607,7 +610,7 @@ class KableCentralController internal constructor(
             val deviceId = lost.deviceId
             var current = lost
             var attempt = 0
-            while (attempt < MAX_RECONNECT_ATTEMPTS) {
+            while (attempt < BleController.MAX_RECONNECT_ATTEMPTS) {
                 if (_connection.value !== current) return@launch
                 _connectionState.value = ConnectionState.Reconnecting
                 if (radio.state.value.isProblem) {
@@ -685,7 +688,7 @@ class KableCentralController internal constructor(
                 // The radio went off during this attempt: that is why it failed, so it does not
                 // count. The loop waits for the radio at the top.
                 if (radio.state.value.isProblem) continue
-                if (attempt < MAX_RECONNECT_ATTEMPTS - 1) {
+                if (attempt < BleController.MAX_RECONNECT_ATTEMPTS - 1) {
                     delay(RECONNECT_BACKOFF_MILLIS[attempt])
                 }
                 attempt++
@@ -970,7 +973,6 @@ class KableCentralController internal constructor(
         /** How long tearing down a link may take before it is released regardless. */
         const val CLOSE_TIMEOUT_MILLIS = 5_000L
 
-        private const val MAX_RECONNECT_ATTEMPTS = 5
         const val RSSI_POLL_INTERVAL_MILLIS = 2000L
         private const val RECONNECT_SCAN_MILLIS = 2000L
         private const val SCAN_STOP_GRACE_MILLIS = 2000L

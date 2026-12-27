@@ -8,6 +8,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.bluechat.domain.model.ConnectionState
+import com.bluechat.domain.repository.BleController
 import com.bluechat.presentation.components.BannerTone
 import com.bluechat.presentation.components.StatusBanner
 
@@ -63,7 +64,7 @@ fun ChatScreen(
         ) {
             if (state.connectionState == ConnectionState.Reconnecting && state.reconnectAttempt > 0) {
                 StatusBanner(
-                    message = "Reconnecting… (attempt ${state.reconnectAttempt} of $MAX_RECONNECT_ATTEMPTS)",
+                    message = "Reconnecting… (attempt ${state.reconnectAttempt} of ${BleController.MAX_RECONNECT_ATTEMPTS})",
                     tone = BannerTone.Warning,
                     busy = true,
                 )
@@ -91,5 +92,3 @@ fun ChatScreen(
     }
 }
 
-/** Matches the controller's limit; only used to say "attempt 2 of 5". */
-private const val MAX_RECONNECT_ATTEMPTS = 5

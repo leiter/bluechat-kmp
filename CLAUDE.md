@@ -13,7 +13,7 @@ them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 191 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 322 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -243,7 +243,13 @@ through `retractError` (compare-and-set, so it never clears someone else's).
   `initKoin()` as `doInitKoin()`, because Objective-C reserves the `init` prefix. Check the
   generated `ComposeApp.h` when Swift can't find a Kotlin symbol.
 - **Test names must be legal on Kotlin/Native:** no `,`, `(`, `)`, `.`, `:` and the like in a
-  backtick name, or the iOS test build fails (it did, unnoticed, until M3). Use ` - `.
+  backtick name, or the iOS test build fails (it did, unnoticed, until M3). Use ` - `. A `"` is
+  not an error but warns, because it cannot be a filename on Windows: name the keyword instead
+  of quoting it.
+- **`advertisement.identifier.toString()` is not redundant, whatever Android says.** kable's
+  `Identifier` is a `String` on Android and a `Uuid` on Apple, so the Android compiler calls the
+  conversion redundant in *common* code and dropping it breaks the iOS build. The one warning
+  this project leaves standing; there is a comment at the call site.
 - **On Linux `:shared:iosSimulatorArm64Test` is SKIPPED, and still prints BUILD SUCCESSFUL.**
   It needs a Mac and a simulator; here it writes no `test-results` directory at all, so reading
   that line as "the iOS tests pass" is reading nothing (2026-12-26). What *is* worth running on

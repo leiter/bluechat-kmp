@@ -59,6 +59,9 @@ class SimulatedDevice(
     val visibility = ConversationVisibility()
 
     val client = SimulatedCentral(air, address, prefs, identity, scope)
+    // The CoroutineDispatcher key is @ExperimentalStdlibApi, and using it unmarked is due to
+    // become a compile error, so the opt-in sits here rather than waiting for that.
+    @OptIn(ExperimentalStdlibApi::class)
     val server = SimulatedPeripheralServer(
         air = air,
         address = address,

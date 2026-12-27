@@ -19,6 +19,19 @@ interface BleController {
     /** How many reconnect attempts have been made for the current drop; 0 when connected. */
     val reconnectAttempt: StateFlow<Int>
 
+    companion object {
+        /**
+         * How many times a dropped link is retried before the client gives up, and the number
+         * the chat's "attempt 2 of 5" banner counts towards.
+         *
+         * It lives here because both the controller that enforces it and the screen that
+         * reports it need it, and they used to hold separate copies kept equal by a comment
+         * ("Matches the controller's limit"). Nothing made that true, so the banner could have
+         * counted towards a limit the controller had stopped using.
+         */
+        const val MAX_RECONNECT_ATTEMPTS = 5
+    }
+
     /** Signal strength of the live connection, or `null` when it is not known. */
     val rssi: StateFlow<Int?>
 

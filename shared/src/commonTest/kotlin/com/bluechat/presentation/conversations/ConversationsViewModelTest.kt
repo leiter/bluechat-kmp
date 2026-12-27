@@ -510,7 +510,9 @@ class FakeConversationRepository : ConversationRepository {
 class FakePeripheralServer : BlePeripheralServer {
     private val _connectedClients = MutableStateFlow<List<ConnectedClient>>(emptyList())
     override val connectedClients: StateFlow<List<ConnectedClient>> = _connectedClients
-    override val serverState: StateFlow<ServerState> = MutableStateFlow(ServerState.Advertising)
+    private val _serverState = MutableStateFlow(ServerState.Advertising)
+    override val serverState: StateFlow<ServerState> = _serverState
+    fun setServerState(state: ServerState) { _serverState.value = state }
     private val _incomingMessages = MutableSharedFlow<PeerMessage>()
     override val incomingMessages: Flow<PeerMessage> = _incomingMessages
 
@@ -524,14 +526,24 @@ class FakePeripheralServer : BlePeripheralServer {
 
     override val lastError = MutableStateFlow<String?>(null)
 
-    override fun startAdvertising() {}
-    override fun stopAdvertising() {}
+    var startCount = 0
+        private set
+    var stopCount = 0
+        private set
+    override fun startAdvertising() { startCount++ }
+    override fun stopAdvertising() { stopCount++ }
     /** Transport id, body and conversation id of every message sent to one client. */
     val sentTo = mutableListOf<Triple<String, String, String?>>()
     override suspend fun sendTo(transportId: String, messageId: String, body: String, conversationId: String?) {
         sentTo += Triple(transportId, body, conversationId)
     }
-    override suspend fun sendToAll(messageId: String, body: String) = 0
+    /** Bodies handed to [sendToAll], and how many clients the next one reaches. */
+    val sentToAll = mutableListOf<String>()
+    var sendToAllReaches = 0
+    override suspend fun sendToAll(messageId: String, body: String): Int {
+        sentToAll += body
+        return sendToAllReaches
+    }
 
     /** (transportId, messageId) of every read receipt sent. */
     val sentReadReceipts = mutableListOf<Pair<String, String>>()
