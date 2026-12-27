@@ -14,6 +14,9 @@ class LinkGateTest {
     private val bob = KeyPairIdentity.generate()
     private val mallory = KeyPairIdentity.generate()
 
+    /** A third member of a group Alice hosts: Bob never has a link to her. */
+    private val carol = KeyPairIdentity.generate()
+
     /** Runs the whole handshake between two fresh gates; returns them. */
     private fun handshake(a: LinkGate = LinkGate(alice), b: LinkGate = LinkGate(bob)): Pair<LinkGate, LinkGate> {
         assertTrue(b.admit(a.hello()).answerWithProfile)
@@ -25,6 +28,12 @@ class LinkGateTest {
 
     private fun text(from: String, body: String = "hi") =
         Envelope.Text(senderId = from, messageId = "m", sentAt = 0L, body = body)
+
+    /** A message in the group Alice hosts, as its author builds it. */
+    private fun groupText(from: KeyPairIdentity, body: String = "hi") = AuthorSignature.sign(
+        from,
+        Envelope.Text(senderId = from.peerId, messageId = "m", sentAt = 0L, body = body, conversationId = GROUP),
+    )
 
     @Test
     fun `two gates verify each other`() {
@@ -129,5 +138,64 @@ class LinkGateTest {
 
     private companion object {
         const val OLD_ID = "6f1c2d3e-0000-4000-8000-000000000001"
+        const val GROUP = "group-1"
+    }
+
+    // ---- M4 (D10): a group message is relayed by the host, and signed by its author ----
+
+    @Test
+    fun `a group message signed by its author passes through the host - M4`() {
+        // Bob has no link to Carol and has never met her. Her id is her public key, so he can
+        // still check that Alice relayed what Carol wrote.
+        val (host, bobsEnd) = handshake()
+        val relayed = host.seal(groupText(carol, "from Carol"))
+
+        val delivered = bobsEnd.admit(relayed).deliver
+        assertEquals(carol.peerId, assertNotNull(delivered).senderId)
+    }
+
+    @Test
+    fun `a group message the host rewrote is refused`() {
+        val (host, bobsEnd) = handshake()
+        // Alice relays Carol's message with the body changed. This is the whole point of D10.
+        val tampered = (groupText(carol, "from Carol") as Envelope.Text).copy(body = "I quit")
+
+        assertNotNull(bobsEnd.admit(host.seal(tampered)).refused)
+    }
+
+    @Test
+    fun `a group message the host invented is refused`() {
+        val (host, bobsEnd) = handshake()
+        val forged = Envelope.Text(
+            senderId = carol.peerId, messageId = "m", sentAt = 0L, body = "I quit", conversationId = GROUP,
+        )
+
+        assertNotNull(bobsEnd.admit(host.seal(forged)).refused)
+    }
+
+    @Test
+    fun `a group message signed by the wrong key is refused`() {
+        val (host, bobsEnd) = handshake()
+        // Carol's name over Mallory's signature.
+        val signed = groupText(mallory).copy(senderId = carol.peerId)
+
+        assertNotNull(bobsEnd.admit(host.seal(signed)).refused)
+    }
+
+    @Test
+    fun `a signed message naming no conversation is refused`() {
+        // A relayed message always belongs to a conversation. Without one this would be a host
+        // putting a message into the direct chat with somebody it is only relaying for.
+        val (host, bobsEnd) = handshake()
+        val signed = AuthorSignature.sign(carol, text(carol.peerId))
+
+        assertNotNull(bobsEnd.admit(host.seal(signed)).refused)
+    }
+
+    @Test
+    fun `a direct message still carries no signature`() {
+        // The field is left out of the JSON entirely, so a direct message stays byte-for-byte
+        // what a build before M4 sends.
+        assertNull(text(alice.peerId).authorSignature)
     }
 }

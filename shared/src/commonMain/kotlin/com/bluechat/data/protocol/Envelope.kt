@@ -40,6 +40,15 @@ sealed interface Envelope {
          */
         @EncodeDefault(EncodeDefault.Mode.NEVER)
         val conversationId: String? = null,
+        /**
+         * M4 (D10): the author's signature over this message, for a **group** message only,
+         * where the host relays it and so could otherwise rewrite it or invent one. Made by
+         * `AuthorSignature`, which documents what it does and does not protect. Left out of
+         * the JSON when `null`, so a direct message stays byte-for-byte what earlier builds
+         * send; only a peer announcing `groups` is sent one.
+         */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val authorSignature: String? = null,
     ) : Envelope
 
     /**

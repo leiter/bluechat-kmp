@@ -170,6 +170,60 @@ Today clients do not see each other. Proposal:
    possible, and this also settles the deferred *read receipts from the server's Group
    Chat* item.
 
+**Design note (2026-12-27): step 2 is wrong, and the relay cannot be built as written.**
+
+Checked against the code before starting §4.4. Two claims in step 2 do not survive F1.
+
+*"The host forwards the unchanged envelope."* It cannot. `LinkGate` mints one ephemeral
+X25519 key **per link** (`LinkGate.kt:56`), so A→host and host→B are different sealed
+sessions. The host must open A's envelope and re-seal it for each member. There is no
+arrangement of the current handshake in which it does not, because members never talk to each
+other and so never share a session.
+
+*"The host cannot rewrite it."* It can, undetectably. `Envelope.Text` carries no signature --
+only `Profile` does -- so nothing binds a body to its author once it leaves A's link.
+
+And the relay as described would not work at all: `LinkGate.fromPeer` refuses any envelope
+whose `senderId` is not the link's peer, and an opened `Sealed` ends in the same check. A
+relayed message from A arrives on the **host's** link, so today every member's gate drops it.
+§4.4 therefore requires changing the one rule the M3/F1 trust model rests on. That is the real
+work in this section, and it is not optional.
+
+**What we are deciding.** A hosted group means the host reads every message. That follows from
+the topology, not from a weak choice, and no signature changes it. What a signature does change
+is whether the host can *write*: forge a message from any member, or edit one in flight. Those
+are different properties and the design conflated them.
+
+**Proposal.**
+
+1. `Envelope.Text` gains an optional `authorSignature`, sent only for a group message, over a
+   length-prefixed transcript in `HandshakeTranscript`'s existing shape:
+   context `"bluechat-group-message-v1"`, then `conversationId`, `senderId`, `messageId`,
+   `sentAt`, `body`. `@EncodeDefault(NEVER)`, so a direct message stays byte-for-byte what
+   today's builds send.
+2. The gate's rule becomes: `senderId` is the link's peer, **or** the envelope carries a
+   signature that verifies against `senderId`. This is not a hole in the rule -- a peer id *is*
+   an Ed25519 public key, so verifying needs no key lookup and no prior contact with the
+   author, and the guarantee it gives is end-to-end rather than hop-by-hop, which is stronger
+   than what the link-peer rule gives. Unsigned foreign ids stay refused.
+3. Membership stays the coordinator's job, as it already is for topics: the gate proves *who
+   wrote this*, the coordinator decides *whether they are in this conversation*. Keeping that
+   split is why the gate needs no idea of which conversations are groups or who hosts them.
+4. A new capability, `groups`, so a group message never goes to a build that cannot verify it
+   (§3's rule), added to `PeerProtocol.CAPABILITIES` in the same change.
+
+**What the host can still do, with signatures in place:** read everything, drop a message,
+withhold it from some members, replay one (bounded by the `(conversationId, senderId,
+messageUuid)` uniqueness in §4.5), and -- being the owner -- change the member list. It cannot
+forge or edit. `sentAt` is inside the signature, so it cannot backdate either.
+
+**Therefore the UI must not reuse the direct chat's "Encrypted" badge for a group.** The link
+is sealed, but the conversation is not private from the host, and a badge that says otherwise
+would be a lie told by the app itself. A group needs its own wording, naming the host.
+
+**Cost:** 64 signature bytes, 86 base64url characters, plus the field name -- roughly 100 bytes
+on a group message only, against a 512-byte frame cap (see the frame trap in CLAUDE.md).
+
 `PeripheralServerCore` gets the relay and sync logic, with tests in `PeripheralServerCoreTest`.
 The platform servers do not change: they still send one frame at a time.
 

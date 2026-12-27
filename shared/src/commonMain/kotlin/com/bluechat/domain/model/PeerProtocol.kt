@@ -33,6 +33,15 @@ data class PeerProtocol(
          */
         const val CONVERSATIONS = "conversations"
 
+        /**
+         * M4: this build can take part in a hosted group -- it signs its own group messages
+         * ([com.bluechat.data.protocol.Envelope.Text.authorSignature]) and verifies the
+         * signature on one the host relays to it (D10). A build without this cannot check who
+         * wrote a relayed message, and its gate would refuse the relay outright, so a group
+         * message is never sent to one.
+         */
+        const val GROUPS = "groups"
+
         /** The protocol version this build speaks. */
         const val VERSION = 1
 
@@ -40,7 +49,7 @@ data class PeerProtocol(
          * What this build announces. M6 adds `interaction.<kind>`. Add the name here in the
          * same change that teaches this build to *receive* the feature, never before.
          */
-        val CAPABILITIES: Set<String> = setOf(SEALED, CONVERSATIONS)
+        val CAPABILITIES: Set<String> = setOf(SEALED, CONVERSATIONS, GROUPS)
 
         val LOCAL = PeerProtocol(VERSION, CAPABILITIES)
 

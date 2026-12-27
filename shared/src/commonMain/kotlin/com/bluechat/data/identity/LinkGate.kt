@@ -159,9 +159,26 @@ internal class LinkGate(
         }
     }
 
-    private fun fromPeer(envelope: Envelope): Admission =
-        if (envelope.senderId == peerId) Admission(deliver = envelope)
-        else refuse("${envelope.kind} naming ${envelope.senderId} on the link of $peerId")
+    /**
+     * Who may speak on this link: its peer, or -- for a relayed group message only -- an author
+     * who signed it (M4, D10).
+     *
+     * The second case is the one place in the protocol where an envelope's own `senderId` is
+     * believed over the link's. It is not a hole in the rule: [AuthorSignature.verifies] checks
+     * the bytes against the key that *is* that id, so the guarantee is end-to-end rather than
+     * hop-by-hop, which is stronger than this rule gives for anything else. A relayed message
+     * always belongs to a conversation, so a foreign sender without one stays refused -- that
+     * would be a host injecting a direct message in someone else's name.
+     *
+     * Whether the author is actually in that conversation is the coordinator's business, as it
+     * already is for topics: this decides who wrote it, not who is entitled to be heard.
+     */
+    private fun fromPeer(envelope: Envelope): Admission = when {
+        envelope.senderId == peerId -> Admission(deliver = envelope)
+        envelope is Envelope.Text && envelope.conversationId != null && AuthorSignature.verifies(envelope) ->
+            Admission(deliver = envelope)
+        else -> refuse("${envelope.kind} naming ${envelope.senderId} on the link of $peerId")
+    }
 
     private fun open(sealed: Envelope.Sealed): Admission {
         val session = session ?: return refuse("sealed envelope on a link that is not sealed")
@@ -275,12 +292,6 @@ internal object HandshakeTranscript {
             ephemeralKeys?.first,
             ephemeralKeys?.second,
         )
-        val out = ArrayList<Byte>()
-        for (part in parts) {
-            val n = part.size
-            out += (n ushr 24).toByte(); out += (n ushr 16).toByte(); out += (n ushr 8).toByte(); out += n.toByte()
-            part.forEach { out += it }
-        }
-        return out.toByteArray()
+        return lengthPrefixed(*parts.toTypedArray())
     }
 }

@@ -502,7 +502,7 @@ This is what makes the app *feel* like a chat app rather than a demo.
   crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
   by the first run of the unit tests on the iOS simulator; the app may have hit it too.
 - **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-26).**
-  `shared/src/commonTest` has **372 tests in 38 files**, all passing, run with
+  `shared/src/commonTest` has **378 tests in 38 files**, all passing, run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -844,6 +844,34 @@ id. It now checks `isKnownContact` and says the peer is not in contacts instead.
 - **Random nonces, counters as associated data.** Fresh keys per link keep random 96-bit
   nonces far inside their bound; the counter only orders and de-duplicates, in a window,
   because a client's sends are not serialised.
+
+### M4 — a group message is signed by its author (decided 2026-12-27, D10)
+
+Found when starting §4.4, by reading the code rather than the design. Design §4.4 said the host
+*"forwards the unchanged envelope ... the host cannot rewrite it."* Both halves are false under
+F1, and the relay as described does not work at all.
+
+- **The host must open and re-seal.** `LinkGate` mints one ephemeral X25519 key per link, so
+  A→host and host→B are different sessions. Members never talk to each other, so they never
+  share one. A hosted group therefore means **the host reads every message**; that follows
+  from the topology and no signature changes it.
+- **Nothing bound a body to its author.** `Envelope.Text` has no signature; only `Profile` does.
+- **And every member's gate would have dropped the relayed copy**, because `fromPeer` refuses an
+  envelope whose `senderId` is not the link's peer.
+- **Decided:** `Envelope.Text` gains an optional `authorSignature` for group messages, over a
+  length-prefixed transcript (`"bluechat-group-message-v1"`, conversationId, senderId,
+  messageId, sentAt, body). The gate admits a foreign `senderId` **only** with a signature that
+  verifies against it. A peer id is an Ed25519 public key, so this needs no key lookup and no
+  prior contact with the author; the guarantee is end-to-end instead of hop-by-hop, which is
+  stronger than the link-peer rule, not weaker. Membership stays the coordinator's job, as for
+  topics: the gate proves who wrote it, the coordinator decides who is in the conversation.
+- **A new capability `groups`** keeps a group message away from a build that cannot verify it.
+- **The host can still** read, drop, withhold, replay (bounded by the `(conversationId,
+  senderId, messageUuid)` uniqueness) and, as owner, change the member list. It cannot forge,
+  edit or backdate.
+- **So a group never shows the direct chat's "Encrypted" badge.** The link is sealed; the
+  conversation is not private from the host, and saying otherwise would be the app telling a
+  lie. Groups get their own wording, naming the host.
 
 ### Defect #27 — an open server chat orphaned by a client's address rotation — DONE 2026-12-27
 
