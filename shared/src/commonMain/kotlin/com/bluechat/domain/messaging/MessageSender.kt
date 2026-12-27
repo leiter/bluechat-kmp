@@ -3,6 +3,7 @@ package com.bluechat.domain.messaging
 import com.bluechat.data.ble.bleLog
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.ConnectionState
+import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.DeliveryStatus
 import com.bluechat.domain.model.PeerProtocol
@@ -151,7 +152,7 @@ class MessageSender(
         val conversation = conversations.observeAll().first().firstOrNull { it.conversationId == conversationId }
             ?: return Outcome.Impossible
         if (conversation.isBlocked) return Outcome.Impossible
-        if (conversation.isGroup) return broadcast(conversationId, text)
+        if (conversation.isGroup) return replyToGroup(conversation, text)
         val address = conversation.peerTransportId ?: return Outcome.Impossible
         val topicId = conversationId.takeIf { conversation.kind == ConversationKind.Topic }
         val peerId = conversation.peerId
@@ -195,6 +196,29 @@ class MessageSender(
             peerId == null -> Outcome.Impossible
             else -> sendAsServer(conversationId, peerId, text, topicId)
         }
+    }
+
+    /**
+     * A reply typed into a group's notification (M4).
+     *
+     * Reads the same two facts `Routes.forConversation` does, and must keep agreeing with it:
+     * a host has no address of its own and fans out, a member reaches the group through the
+     * host, and only the pre-M4 `broadcast` thread -- which has no host -- goes to everyone
+     * connected. Sending every group that way, as this did, put the reply in the legacy thread
+     * of whoever happened to be connected, named no conversation, and never reached a member
+     * who was away.
+     */
+    private suspend fun replyToGroup(conversation: Conversation, text: String): Outcome = when {
+        conversation.hostId == null -> broadcast(conversation.conversationId, text)
+        conversation.peerTransportId == null -> sendToGroup(conversation.conversationId, text)
+        else -> sendToPeer(
+            conversationId = conversation.conversationId,
+            peerId = conversation.peerId ?: conversation.hostId,
+            text = text,
+            topicId = conversation.conversationId,
+            peerAddress = conversation.peerTransportId,
+            reachedAsServer = conversation.peerReachedAsServer,
+        )
     }
 
     /**

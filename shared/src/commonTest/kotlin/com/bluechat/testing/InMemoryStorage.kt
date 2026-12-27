@@ -233,6 +233,13 @@ class InMemoryPendingMessageDao : PendingMessageDao {
 class InMemoryConversationFlags(
     private val chats: InMemoryChatMessageDao? = null,
     private val contacts: InMemoryContactDao? = null,
+    /**
+     * M4: what each conversation *is*, as the real query learns from the `conversations` table.
+     * Without it every id here looked like a direct chat unless it was literally `broadcast`,
+     * and anything that branches on `isGroup` or `hostId` -- `MessageSender.reply` does --
+     * could not be tested at all.
+     */
+    private val directory: InMemoryConversationDirectory? = null,
 ) : ConversationRepository {
     private val muted = mutableSetOf<String>()
 
@@ -241,17 +248,24 @@ class InMemoryConversationFlags(
         emit(
             chats.all.map { it.conversationId }.distinct().map { id ->
                 val contact = contacts?.all?.firstOrNull { it.contactId == id }
+                val info = directory?.known?.get(id)
+                val isGroup = id == Conversation.BROADCAST_ID || info?.kind == ConversationKind.Group
+                // A group is reached through its host, as the real query's join gives it.
+                val host = info?.ownerId?.takeIf { isGroup }
+                val hostContact = host?.let { h -> contacts?.all?.firstOrNull { it.contactId == h } }
                 Conversation(
                     conversationId = id,
-                    title = contact?.announcedName ?: id,
+                    title = info?.title ?: contact?.announcedName ?: id,
                     lastMessageAt = 0L,
                     preview = null,
                     previewIsFromLocalUser = false,
                     unreadCount = 0,
-                    isGroup = id == Conversation.BROADCAST_ID,
+                    isGroup = isGroup,
+                    hostId = host,
+                    kind = info?.kind ?: if (isGroup) ConversationKind.Group else ConversationKind.Direct,
                     isKnownContact = contact != null,
-                    peerTransportId = contact?.lastTransportId,
-                    peerReachedAsServer = contact?.lastReachedAsServer,
+                    peerTransportId = hostContact?.lastTransportId ?: contact?.lastTransportId,
+                    peerReachedAsServer = hostContact?.lastReachedAsServer ?: contact?.lastReachedAsServer,
                     isBlocked = contact?.isBlocked == true,
                     isPinned = false,
                     isMuted = id in muted,

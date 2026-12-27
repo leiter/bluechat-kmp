@@ -55,8 +55,8 @@ class SimulatedDevice(
     val peerDirectory = PeerDirectoryImpl(contactDao)
     val contactRepository = ContactRepositoryImpl(contactDao)
     val queueRepository = MessageQueueRepositoryImpl(pendingDao)
-    val conversations = InMemoryConversationFlags(chatDao, contactDao)
     val conversationDirectory = InMemoryConversationDirectory(peerDirectory, localPeerId = identity.peerId)
+    val conversations = InMemoryConversationFlags(chatDao, contactDao, conversationDirectory)
 
     /** M4: a host's relay policy and its store-and-forward spool. */
     val groupRelayDao = InMemoryGroupRelayDao()

@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 441 tests in commonTest, after any logic change
+./gradlew :shared:testDebugUnitTest                 # 443 tests in commonTest, after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -232,6 +232,12 @@ real, interactions) are still proposals; do not describe them as existing.
   happened and skipped it. Asking again for a group already known would put both requests in
   flight before either answer is filed, which no watermark can stop, and every message arrives
   twice -- as it did.
+- **Anything that branches on what a conversation *is* must read `kind`/`hostId`, and be
+  tested through a fake that has them.** `MessageSender.reply` sent every group through
+  `broadcast` (to whoever is connected, naming no conversation) until M4 step 4; it now mirrors
+  `Routes.forConversation`. No test could catch it, because `InMemoryConversationFlags` marked
+  `isGroup` only for the literal id `broadcast`. `doc/device-test-findings.md` ends with a table
+  of what is knowingly left unfixed -- read it before assuming a gap is news.
 - **A group's read receipts go to the host, which counts** (M4 §4.4 step 4). A member's
   `ReadReceipt` carries the group, and the host records it in `group_read`, counts, and sends
   the author an `Envelope.GroupRead` with readers and a denominator. It does **not** relay the

@@ -3,6 +3,7 @@ package com.bluechat.e2e
 import com.bluechat.data.ble.simulated.SimulatedAir
 import com.bluechat.data.identity.AuthorSignature
 import com.bluechat.domain.messaging.MessageSender
+import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.testing.SimulatedDevice
 import kotlinx.coroutines.CoroutineScope
@@ -368,6 +369,51 @@ class GroupRelayE2eTest {
         val mine = g.host.messagesIn(GROUP).single()
         assertEquals(2, mine.groupReaders, "both members have read it")
         assertEquals(2, mine.groupMembers)
+    }
+
+    @Test
+    fun `a reply typed into a group's notification reaches the group - M4`() = runTest {
+        // It used to go through `broadcast`, which sends to whoever is connected with no
+        // conversation named: the reply landed in the legacy group thread of the wrong people
+        // and never reached a member who was away.
+        val g = group()
+        // You reply to a notification about a message you were sent.
+        g.host.sender.sendToGroup(GROUP, "are we still on for 12")
+        advanceUntilIdle()
+
+        val outcome = g.alice.sender.reply(GROUP, "replying from the notification")
+        advanceUntilIdle()
+
+        assertEquals(MessageSender.Outcome.Sent, outcome)
+        assertEquals(
+            listOf("are we still on for 12", "replying from the notification"),
+            g.bob.messagesIn(GROUP).map { it.message },
+            "the other member has it, filed under the group",
+        )
+        assertTrue(
+            g.bob.messagesIn(Conversation.BROADCAST_ID).isEmpty(),
+            "and nothing landed in the old broadcast thread",
+        )
+    }
+
+    @Test
+    fun `a host replying to its own group's notification fans out`() = runTest {
+        val g = group()
+        g.alice.sender.sendToPeer(
+            conversationId = GROUP,
+            peerId = g.host.peerId,
+            text = "anybody there",
+            topicId = GROUP,
+            peerAddress = g.host.address,
+        )
+        advanceUntilIdle()
+
+        val outcome = g.host.sender.reply(GROUP, "host replying")
+        advanceUntilIdle()
+
+        assertEquals(MessageSender.Outcome.Sent, outcome)
+        assertEquals(listOf("host replying"), g.alice.messagesIn(GROUP).map { it.message }.drop(0).filter { it == "host replying" })
+        assertTrue("host replying" in g.bob.messagesIn(GROUP).map { it.message })
     }
 
     private companion object {

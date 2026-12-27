@@ -2236,3 +2236,37 @@ Two documentation updates this session claimed a test count that was never writt
 string being replaced did not match and the replacement reported nothing. `CLAUDE.md` had read
 378 for three commits while the commits said otherwise. Replacements in these files now assert
 that they matched.
+
+### #40 — a reply from a group's notification went to the wrong people
+
+**Where:** `MessageSender.reply`. Found by auditing what had been recorded as unfixed, after
+M4 §4.4 was finished.
+
+**Symptom:** `reply` sent **every** group through `broadcast`, which calls `sendToAll` -- to
+whoever is connected, naming no conversation. So a reply typed into an M4 group's notification
+landed in the *legacy* group thread of whoever happened to be connected, including people not
+in the group, while being filed locally under the group. The members it was meant for, if away,
+never got it. Worse than failing, which at least shows.
+
+**Fix:** `replyToGroup` reads the same two facts `Routes.forConversation` does -- a host has no
+address of its own and fans out, a member reaches the group through the host, and only the
+pre-M4 `broadcast` thread goes to everyone connected.
+
+**Why no test caught it:** `InMemoryConversationFlags`, the conversation repository every e2e
+test uses, marked `isGroup` only for the literal id `broadcast` and never set `hostId` or
+`kind`. Every group id in a test therefore looked like a direct chat, so nothing that branches
+on what a conversation *is* could be tested at all. The fake now reads the directory, as the
+real query reads the `conversations` table.
+
+## Open, and deliberately not fixed
+
+Carried here so it is in one place rather than spread across commit messages.
+
+| What | Where | Why it is left |
+|---|---|---|
+| Nothing re-sends a group read count | `IncomingMessageCoordinator.countGroupRead` | An author away when its message is read keeps the last tally it heard. The alternative is the author asking on connect, a round trip for a number that is decoration. |
+| No de-duplication by `messageUuid` on arrival | intake | Two deliveries of one message store it twice. The one known cause was removed (§4.5 catch-up), but D2's tap-to-retry will bring it back, as the write-deadline note already says. |
+| The summary query has no test | `ConversationDao.observeSummaries` | Rewritten for M4 §4.5 with no DAO tests in the project at all. Room validates it at build time and it was checked on a device; that is the whole of its coverage. |
+| The forward-only watermark is written twice | `ConversationDao` SQL and the in-memory fake | Only the fake is covered by a test, for the same reason. |
+| A group's membership never shrinks | `rememberGroup` | Nobody is removed on the strength of a message; leaving a group is M6. |
+| iOS has run none of M4 | — | No Mac here. Compiled only, as for every milestone since M1. |
