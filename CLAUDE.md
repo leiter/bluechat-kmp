@@ -143,6 +143,15 @@ real, interactions) are still proposals; do not describe them as existing.
   decides what it may have: only a group, only one **this phone hosts**, only for a member of
   it. The asker is the gate's `peerId`, never what the envelope claimed. These rows are relay
   state, not history: an export does not carry them, and §6.3 deletes them.
+  A member asks when a host's link comes up (`IncomingMessageCoordinator`, as the central only
+  -- a host is always the phone in Server Mode) and asks from `conversations.syncedUpTo`, a
+  watermark that only moves **forward**, so a message that arrives late cannot make the host
+  repeat everything after it. A watermark and not `MAX(sentAt)` for the same reason the spool
+  keeps whole envelopes: `chat_messages.timestamp` is our arrival time. **Whether a group
+  message may be filed is the coordinator's decision, not the gate's** -- the gate proved who
+  *wrote* it, which for a relayed message is not the peer it came from, so membership is checked
+  in `conversationFor`. Note the forward-only rule is written twice, in the DAO's SQL and in the
+  in-memory fake, and only the fake is covered by a test: this project has no DAO tests.
 - **An export file is not the database** (M5, `data/backup/`). `BackupBody` is mapped to and
   from the Room entities by hand, on purpose: the database is wiped and recreated on every
   schema bump, and these files exist to survive exactly that. Do not serialise entities into a

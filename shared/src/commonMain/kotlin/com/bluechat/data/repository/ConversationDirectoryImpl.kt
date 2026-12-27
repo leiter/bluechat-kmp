@@ -3,7 +3,9 @@ package com.bluechat.data.repository
 import com.bluechat.data.db.ConversationDao
 import com.bluechat.data.db.ConversationEntity
 import com.bluechat.domain.model.Conversation
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.model.ConversationInfo
+import com.bluechat.domain.model.GroupCatchUp
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.repository.ConversationDirectory
@@ -14,6 +16,7 @@ import kotlin.uuid.Uuid
 class ConversationDirectoryImpl(
     private val dao: ConversationDao,
     private val peers: PeerDirectory,
+    private val identity: LocalIdentity,
 ) : ConversationDirectory {
 
     override suspend fun find(conversationId: String): ConversationInfo? {
@@ -53,4 +56,12 @@ class ConversationDirectoryImpl(
         ownerId = ownerId,
         createdAt = Clock.System.now().toEpochMilliseconds(),
     )
+
+    override suspend fun advanceCatchUp(conversationId: String, sentAt: Long) =
+        dao.advanceSyncedUpTo(conversationId, sentAt)
+
+    override suspend fun groupsToCatchUpOn(): List<GroupCatchUp> =
+        dao.groupsToCatchUpOn(identity.peerId).map {
+            GroupCatchUp(conversationId = it.conversationId, hostId = it.ownerId, since = it.syncedUpTo)
+        }
 }

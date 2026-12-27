@@ -224,6 +224,25 @@ would be a lie told by the app itself. A group needs its own wording, naming the
 **Cost:** 64 signature bytes, 86 base64url characters, plus the field name -- roughly 100 bytes
 on a group message only, against a 512-byte frame cap (see the frame trap in CLAUDE.md).
 
+**Second note (2026-12-27): step 3 needs two things §4.5 does not have.**
+
+Found the same way, on starting store-and-forward.
+
+*The host cannot rebuild a relayable copy.* `chat_messages.timestamp` is when a message reached
+*us*; the author's signature covers `sentAt`, the author's own clock, which nothing persisted. A
+redelivery rebuilt from that table would carry the author's `senderId` with a signature that no
+longer verifies, and the member's gate would refuse it. So `group_relay` keeps the author's
+**envelope whole** -- which also means a field added to `Envelope.Text` later cannot drop out of
+a redelivery and break the signature with no obvious cause.
+
+*And a member cannot work out its own `since`*, for the same reason. Hence
+`conversations.syncedUpTo`, a watermark that only moves forward: a message that arrives late
+must not make the host repeat everything after it.
+
+*Also:* `conversationFor` dropped **every** group message -- M2 built topics, and only a topic
+was ever let through. The relay cannot deliver anything until membership is checked there, which
+is where the first note said membership belongs.
+
 `PeripheralServerCore` gets the relay and sync logic, with tests in `PeripheralServerCoreTest`.
 The platform servers do not change: they still send one frame at a time.
 

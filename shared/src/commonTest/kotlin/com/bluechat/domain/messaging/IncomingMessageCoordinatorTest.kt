@@ -76,6 +76,7 @@ class IncomingMessageCoordinatorTest {
     // --- M2: conversations with ids of their own -------------------------------------------
 
     private val TOPIC = "5f0c7c2e-9a51-4c3e-8a7e-2b1d6f4e9c10"
+    private val GROUP = "group-1"
 
     private fun inTopic(peerId: String, topicId: String, body: String) =
         text(peerId, body).copy(conversationId = topicId)
@@ -161,8 +162,10 @@ class IncomingMessageCoordinatorTest {
         }
 
     @Test
-    fun `a message addressed to a group is dropped until groups have ids - M4`() =
+    fun `a message naming the old broadcast thread is dropped - it has no members`() =
         runTest(UnconfinedTestDispatcher()) {
+            // Real groups do arrive now (M4), but the pre-M4 broadcast thread has no member
+            // list, so nobody can be shown to belong to it and nothing may be filed there.
             startCoordinator()
 
             server.emitIncomingMessage(inTopic("alice", Conversation.BROADCAST_ID, "to everyone"))
@@ -351,6 +354,91 @@ class IncomingMessageCoordinatorTest {
         isMuted = muted,
         isArchived = false,
     )
+
+    // ---- M4 §4.4 step 3: a member catches up on a group when the host's link comes up (D3) ----
+
+    private fun inGroup(peerId: String, body: String, sentAt: Long) = PeerMessage.Text(
+        transportId = "AA:BB:$peerId",
+        peerId = peerId,
+        messageId = "msg-$body",
+        sentAt = sentAt,
+        body = body,
+        conversationId = GROUP,
+    )
+
+    @Test
+    fun `a group message from a member is filed under the group - M4`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // Before M4 every group message was dropped here: only topics were let through.
+            directory.seedGroup(GROUP, hostId = "host", members = listOf("host", "alice"))
+            startCoordinator()
+
+            client.emitIncomingMessage(inGroup("alice", "hello group", sentAt = 10))
+
+            assertEquals(listOf(GROUP), chatRepository.insertedMessages.map { it.conversationId })
+        }
+
+    @Test
+    fun `a group message from somebody who is not a member is dropped`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // The gate proved who wrote it; whether they belong here is this layer's decision.
+            directory.seedGroup(GROUP, hostId = "host", members = listOf("host", "alice"))
+            startCoordinator()
+
+            client.emitIncomingMessage(inGroup("mallory", "let me in", sentAt = 10))
+
+            assertEquals(emptyList(), chatRepository.insertedMessages.map { it.conversationId })
+        }
+
+    @Test
+    fun `holding a group message moves the catch-up watermark to the author's clock`() =
+        runTest(UnconfinedTestDispatcher()) {
+            directory.seedGroup(GROUP, hostId = "host", members = listOf("host", "alice"))
+            startCoordinator()
+
+            client.emitIncomingMessage(inGroup("alice", "first", sentAt = 10))
+            client.emitIncomingMessage(inGroup("alice", "second", sentAt = 30))
+            // Out of order: the watermark must not go back, or the host would repeat itself.
+            client.emitIncomingMessage(inGroup("alice", "late", sentAt = 20))
+
+            assertEquals(30L, directory.caughtUpTo[GROUP])
+        }
+
+    @Test
+    fun `a host's link coming up asks for what we missed in its groups`() =
+        runTest(UnconfinedTestDispatcher()) {
+            directory.seedGroup(GROUP, hostId = "host", members = listOf("host", "alice"))
+            startCoordinator()
+            client.emitIncomingMessage(inGroup("alice", "earlier", sentAt = 10))
+            client.groupSyncs.clear()
+
+            client.emitIncomingMessage(PeerMessage.Profile("AA:BB:host", "host", "Host"))
+
+            assertEquals(listOf(GROUP to 10L), client.groupSyncs, "from where we left off")
+        }
+
+    @Test
+    fun `nothing is asked of a peer that hosts none of our groups`() =
+        runTest(UnconfinedTestDispatcher()) {
+            directory.seedGroup(GROUP, hostId = "host", members = listOf("host", "alice"))
+            startCoordinator()
+
+            client.emitIncomingMessage(PeerMessage.Profile("AA:BB:alice", "alice", "Alice"))
+
+            assertEquals(emptyList(), client.groupSyncs)
+        }
+
+    @Test
+    fun `a group of our own is not something to catch up on`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // We host it, so we are where the backlog is. Asking a member would be backwards.
+            directory.seedGroup(GROUP, hostId = "local", members = listOf("alice", "bob"))
+            startCoordinator()
+
+            client.emitIncomingMessage(PeerMessage.Profile("AA:BB:alice", "alice", "Alice"))
+
+            assertEquals(emptyList(), client.groupSyncs)
+        }
 }
 
 private data class Shown(val conversationId: String, val senderName: String, val text: String)

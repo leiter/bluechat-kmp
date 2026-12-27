@@ -6,6 +6,7 @@ import com.bluechat.data.db.ConversationDao
 import com.bluechat.data.db.ConversationEntity
 import com.bluechat.data.db.ConversationMemberEntity
 import com.bluechat.data.db.ConversationSummaryRow
+import com.bluechat.data.db.GroupCatchUpRow
 import com.bluechat.domain.identity.IdentityKeyStore
 import com.bluechat.domain.repository.AppPreferences
 import com.bluechat.domain.repository.ThemePreference
@@ -108,6 +109,10 @@ class RecordingConversationDao : ConversationDao {
     override suspend fun deleteMessages(conversationId: String) = unsupported()
     override suspend fun deletePending(conversationId: String) = unsupported()
     override suspend fun deleteMembers(conversationId: String) = unsupported()
+    override suspend fun advanceSyncedUpTo(conversationId: String, sentAt: Long) = Unit
+
+    override suspend fun groupsToCatchUpOn(localPeerId: String): List<GroupCatchUpRow> = emptyList()
+
     override suspend fun membersOf(conversationId: String): List<String> = unsupported()
 
     private fun unsupported(): Nothing = throw NotImplementedError("a backup does not use this")

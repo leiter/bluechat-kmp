@@ -144,6 +144,29 @@ interface ConversationDao {
     @Query("SELECT contactId FROM conversation_members WHERE conversationId = :conversationId")
     suspend fun membersOf(conversationId: String): List<String>
 
+    /**
+     * Moves the catch-up watermark (M4, D3) forward to [sentAt], and never back: a message that
+     * arrives late must not make the host repeat everything after it.
+     *
+     * Does nothing if there is no row yet; a group always has one, created when it is learned.
+     */
+    @Query(
+        """
+        UPDATE conversations SET syncedUpTo = :sentAt
+        WHERE conversationId = :conversationId AND syncedUpTo < :sentAt
+        """
+    )
+    suspend fun advanceSyncedUpTo(conversationId: String, sentAt: Long)
+
+    /** Every group this phone belongs to but does not host, with how far it has caught up. */
+    @Query(
+        """
+        SELECT conversationId, ownerId, syncedUpTo FROM conversations
+        WHERE kind = 'Group' AND ownerId IS NOT NULL AND ownerId != :localPeerId
+        """
+    )
+    suspend fun groupsToCatchUpOn(localPeerId: String): List<GroupCatchUpRow>
+
     /** A topic or group with its members, both or neither. Keeps an existing one as it is. */
     @Transaction
     suspend fun create(conversation: ConversationEntity, members: List<String>) {

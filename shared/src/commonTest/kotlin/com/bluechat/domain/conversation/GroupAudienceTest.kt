@@ -3,6 +3,7 @@ package com.bluechat.domain.conversation
 import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.domain.model.ConversationInfo
 import com.bluechat.domain.model.ConversationKind
+import com.bluechat.domain.model.GroupCatchUp
 import com.bluechat.domain.repository.ConversationDirectory
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -23,6 +24,8 @@ class GroupAudienceTest {
         override suspend fun createTopic(peerId: String, localPeerId: String, title: String?) = null
 
         override suspend fun rememberTopic(conversationId: String, peerId: String) = Unit
+        override suspend fun advanceCatchUp(conversationId: String, sentAt: Long) = Unit
+        override suspend fun groupsToCatchUpOn() = emptyList<GroupCatchUp>()
     }
 
     private fun audienceFor(info: ConversationInfo?) = GroupAudience(FakeDirectory(info), us)

@@ -1,6 +1,7 @@
 package com.bluechat.domain.repository
 
 import com.bluechat.domain.model.ConversationInfo
+import com.bluechat.domain.model.GroupCatchUp
 
 /**
  * Topics and groups: which conversations exist beyond the direct chat with each person, who
@@ -37,4 +38,16 @@ interface ConversationDirectory {
      * it and is its only other member. Does nothing if [conversationId] is already known.
      */
     suspend fun rememberTopic(conversationId: String, peerId: String)
+
+    /**
+     * M4 (D3): records that we now hold a group message written at [sentAt], so the next
+     * catch-up asks only for what came after it. Only ever moves forward.
+     *
+     * A watermark, not a `MAX` over the messages: `chat_messages` keeps when a message reached
+     * us, not when it was written, and a catch-up is in the author's clock.
+     */
+    suspend fun advanceCatchUp(conversationId: String, sentAt: Long)
+
+    /** M4 (D3): the groups somebody else hosts, with how far each has caught up. */
+    suspend fun groupsToCatchUpOn(): List<GroupCatchUp>
 }

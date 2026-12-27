@@ -121,6 +121,7 @@ class IncomingMessageCoordinator(
                     displayName = message.displayName,
                 )
                 peerDirectory.recordProtocol(message.peerId, message.protocol)
+                if (role == Role.CLIENT) catchUpOnGroupsHostedBy(message.peerId)
             }
 
             is PeerMessage.ReadReceipt -> {
@@ -155,6 +156,13 @@ class IncomingMessageCoordinator(
 
                 val conversationId = conversationFor(message) ?: return
                 store(conversationId, message.body, message.messageId, senderId = message.peerId)
+
+                // M4 (D3): remember how far this group has got, in the author's clock, so the
+                // next catch-up asks the host only for what came after it. Harmless for a
+                // direct chat or a topic, which never ask.
+                if (message.conversationId != null) {
+                    conversationDirectory.advanceCatchUp(conversationId, message.sentAt)
+                }
 
                 // Mirror into the group thread so Server Mode's Group Chat shows the
                 // conversation, not just our own outgoing broadcasts.
@@ -206,7 +214,13 @@ class IncomingMessageCoordinator(
         val id = message.conversationId ?: return message.peerId
         val info = conversationDirectory.find(id)
         if (info != null) {
-            if (info.kind == ConversationKind.Topic && message.peerId in info.members) return id
+            // Membership is settled here, not in the gate: the gate proved who *wrote* a
+            // message, which for a relayed group message is not the peer it arrived from (M4,
+            // D10). This is the only thing standing between a group and a stranger's message.
+            val fromMember = message.peerId in info.members
+            if (fromMember && (info.kind == ConversationKind.Topic || info.kind == ConversationKind.Group)) {
+                return id
+            }
             bleLog("Intake", "dropped a message for ${info.kind} $id from a non-member")
             return null
         }
@@ -216,6 +230,26 @@ class IncomingMessageCoordinator(
         }
         conversationDirectory.rememberTopic(id, message.peerId)
         return id
+    }
+
+    /**
+     * Asks a host, now that a link to it is up, for everything we missed in the groups it hosts
+     * (M4 §4.4 step 3, D3).
+     *
+     * Only as the central: a group's host is the phone in Server Mode, so a member always
+     * reaches it as a client. [Role.SERVER] here would mean the host dialled *us*, which is a
+     * different group -- one of ours -- with nothing to ask about.
+     *
+     * Best effort, and one group at a time. There is nothing to retry: a link that drops part
+     * way is caught up on the next one, because the watermark only moves when a message is
+     * actually stored.
+     */
+    private suspend fun catchUpOnGroupsHostedBy(hostId: String) {
+        val groups = runCatching { conversationDirectory.groupsToCatchUpOn() }
+            .getOrElse { return }
+        for (group in groups.filter { it.hostId == hostId }) {
+            runCatching { bleController.sendGroupSync(group.conversationId, group.since) }
+        }
     }
 
     private suspend fun store(conversationId: String, text: String, messageId: String, senderId: String) {

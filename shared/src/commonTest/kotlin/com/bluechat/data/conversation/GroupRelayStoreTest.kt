@@ -5,6 +5,7 @@ import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.domain.model.ConversationInfo
 import com.bluechat.domain.model.ConversationKind
+import com.bluechat.domain.model.GroupCatchUp
 import com.bluechat.domain.repository.ConversationDirectory
 import com.bluechat.testing.InMemoryGroupRelayDao
 import kotlinx.coroutines.test.runTest
@@ -25,6 +26,8 @@ class GroupRelayStoreTest {
         override suspend fun find(conversationId: String) = info?.takeIf { it.conversationId == conversationId }
         override suspend fun createTopic(peerId: String, localPeerId: String, title: String?) = null
         override suspend fun rememberTopic(conversationId: String, peerId: String) = Unit
+        override suspend fun advanceCatchUp(conversationId: String, sentAt: Long) = Unit
+        override suspend fun groupsToCatchUpOn() = emptyList<GroupCatchUp>()
     }
 
     private fun ourGroup(

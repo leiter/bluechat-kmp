@@ -22,3 +22,18 @@ data class ConversationInfo(
     /** The *other* members' peer ids. We are never listed. */
     val members: List<String>,
 )
+
+/**
+ * One group a member has to ask its host about when a link to that host comes up (M4 §4.4
+ * step 3, D3), and how far it has already caught up.
+ *
+ * Only groups somebody else hosts: a group of our own is where the backlog is kept, so there is
+ * nothing to ask.
+ */
+data class GroupCatchUp(
+    val conversationId: String,
+    /** The host, which is who to ask. */
+    val hostId: String,
+    /** The author's clock on the newest message we hold, or 0 for none. */
+    val since: Long,
+)

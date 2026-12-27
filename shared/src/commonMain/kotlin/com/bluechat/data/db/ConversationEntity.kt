@@ -44,6 +44,17 @@ data class ConversationEntity(
     val ownerId: String? = null,
     @ColumnInfo(defaultValue = "0")
     val createdAt: Long = 0,
+    /**
+     * M4 (D3): the author's clock on the newest group message we have for this conversation,
+     * and so what a catch-up asks the host for next time (`Envelope.Sync.since`). 0 when we
+     * have none.
+     *
+     * A watermark rather than a `MAX(sentAt)` over the messages, because `chat_messages` keeps
+     * when a message *reached* us, not when it was written -- see `GroupRelayEntity`. It only
+     * ever moves forward, so a message that arrives out of order cannot pull it back and make
+     * the host repeat what we already have.
+     */
+    val syncedUpTo: Long = 0,
 )
 
 /** M2: the *other* members of a topic or group. We are never listed; a direct chat has none. */
@@ -51,4 +62,16 @@ data class ConversationEntity(
 data class ConversationMemberEntity(
     val conversationId: String,
     val contactId: String,
+)
+
+/**
+ * One group a member must ask its host about when a link to that host comes up (M4, D3).
+ *
+ * Only groups somebody else hosts: this phone's own groups have nothing to catch up on, being
+ * where the backlog is kept.
+ */
+data class GroupCatchUpRow(
+    val conversationId: String,
+    val ownerId: String,
+    val syncedUpTo: Long,
 )

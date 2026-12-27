@@ -43,8 +43,10 @@ import androidx.room.RoomDatabaseConstructor
     // 13: M4. `group_relay`, what a group's host holds for a member that was away (D3). The
     //     author's envelope is kept whole, because its signature covers fields `chat_messages`
     //     does not keep -- `sentAt` is the author's clock, `timestamp` is our arrival time.
+    // 14: M4. `conversations.syncedUpTo`, the author's clock on the newest group message we
+    //     hold, which is what a member's catch-up asks the host for (D3).
     // No migrations -- see the schema policy above.
-    version = 13,
+    version = 14,
 )
 @ConstructedBy(ChatDatabaseConstructor::class)
 abstract class ChatDatabase : RoomDatabase() {

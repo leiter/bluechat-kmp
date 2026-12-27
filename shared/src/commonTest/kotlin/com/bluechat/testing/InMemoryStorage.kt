@@ -11,6 +11,7 @@ import com.bluechat.data.db.PendingMessageEntity
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.ConversationInfo
 import com.bluechat.domain.model.ConversationKind
+import com.bluechat.domain.model.GroupCatchUp
 import com.bluechat.domain.model.PeerProtocol
 import com.bluechat.domain.notification.MessageNotifier
 import com.bluechat.domain.repository.AppPreferences
@@ -296,7 +297,11 @@ class RecordingMessageNotifier : MessageNotifier {
  * [peers] mirrors the real directory's D9 guard: a topic is refused for a peer whose build
  * cannot receive one. `null` skips the check, for tests with no contacts.
  */
-class InMemoryConversationDirectory(private val peers: PeerDirectory? = null) : ConversationDirectory {
+class InMemoryConversationDirectory(
+    private val peers: PeerDirectory? = null,
+    /** Who *we* are, so a group of our own is not something to catch up on. */
+    private val localPeerId: String = "local",
+) : ConversationDirectory {
     val known = mutableMapOf<String, ConversationInfo>()
 
     override suspend fun find(conversationId: String): ConversationInfo? =
@@ -322,4 +327,21 @@ class InMemoryConversationDirectory(private val peers: PeerDirectory? = null) : 
             ConversationInfo(conversationId, ConversationKind.Topic, null, peerId, listOf(peerId))
         }
     }
+
+    /** A group hosted by [hostId] that this phone is a member of (M4). */
+    fun seedGroup(conversationId: String, hostId: String, members: List<String>) {
+        known[conversationId] = ConversationInfo(conversationId, ConversationKind.Group, "Team", hostId, members)
+    }
+
+    /** How far each conversation has caught up, as [advanceCatchUp] has moved it. */
+    val caughtUpTo = mutableMapOf<String, Long>()
+
+    override suspend fun advanceCatchUp(conversationId: String, sentAt: Long) {
+        val now = caughtUpTo[conversationId] ?: 0L
+        if (sentAt > now) caughtUpTo[conversationId] = sentAt
+    }
+
+    override suspend fun groupsToCatchUpOn(): List<GroupCatchUp> = known.values
+        .filter { it.kind == ConversationKind.Group && it.ownerId != null && it.ownerId != localPeerId }
+        .map { GroupCatchUp(it.conversationId, it.ownerId!!, caughtUpTo[it.conversationId] ?: 0L) }
 }
