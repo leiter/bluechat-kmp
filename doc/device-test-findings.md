@@ -2024,3 +2024,68 @@ throughout, so the stale-address theory does not hold. It is not the unification
 client-role peer the new `when` reduces exactly to the expression it replaced. Most likely a
 half-dropped link of the shape defect #23 describes, where one side still lists the other.
 Recorded rather than diagnosed; worth watching for.
+
+## Device session 2026-12-27 (fifth) — M4 §4.4, store-and-forward on the radio
+
+Three phones: the 7a hosting, the Pixel 2 and the tablet as members. Nothing in the app can
+create a group yet (§4.6's UI work), so the group was seeded straight into each stopped app's
+database with `seedgroup.sh`, each phone listing the *other* members.
+
+### #32 — no group message was ever signed
+
+**Where:** every transport. Found by asking what the device test would show, before running it.
+
+**Symptom:** none visible. The gate verified, the relay forwarded, the spool kept -- and nothing
+in the app called `AuthorSignature.sign`, so every group message went out unsigned and the
+second member's gate would have refused it. The whole of §4.4 was broken end to end.
+
+**Why the tests missed it:** the relay's unit tests build their envelopes already signed. They
+test the gate and the relay *given* a signed message, which is worth testing, and says nothing
+about whether one is ever produced.
+
+**Fix:** all three transports sign where they build the envelope -- not in `LinkGate.seal`,
+which runs again on every hop and would re-sign as the host. Covered by `GroupRelayE2eTest`,
+three phones in software, which is the smallest thing that can catch it: the point of a relay is
+a message reaching a member it was never sent to. Removing the signing fails two of its four
+tests while every relay unit test stays green.
+
+### #33 — the host handed a member its own messages back
+
+**Where:** `GroupRelayDao.since`. Found the same way.
+
+**Root cause:** a member's watermark moves only on messages it *receives*, never on its own
+sends, so its `since` never covers its own messages and every reconnection replayed everything
+it had ever written in the group.
+
+**Fix:** the backlog excludes the asker's own messages. Written as a failing test first.
+
+### Verified on hardware
+
+| Check | Result |
+|---|---|
+| Member asks on connect, host answers from its spool | PASS — `HOST-BACKLOG-OVER-THE-AIR` arrived |
+| The relayed envelope is admitted by the member's gate | PASS |
+| Filed under the group, under its author | PASS — `group-1`, sender `GuXdlxECHp7W…` |
+| Watermark advances to the **author's** clock | PASS — `syncedUpTo = 1798400000000` |
+| Reconnecting does not repeat it | PASS — host listed the member again, sent nothing, still one row |
+| A group appears in the chat list once it has a message | PASS — shown as "Team" |
+| Host re-advertises when Bluetooth comes back (#17) | PASS — incidental; it had been switched off |
+
+The backlog was seeded as a message the **host** wrote, which needs no signature: for a member
+the host *is* the link's peer. The author-signature path is covered in software only.
+
+**Not verified on hardware:** the relay fan-out to a second member, and a member authoring a
+group message at all. Neither is reachable: `Routes.forConversation` still sends every group to
+the legacy `BROADCAST` screen, so there is no way to send into a real group from the UI.
+
+### Two readings that were worth nothing, and why
+
+The first "the message was not repeated" check passed while the member had **never
+reconnected** -- the host showed no clients. A test that cannot fail proves nothing; it was only
+caught by reading the host's client list beside the member's database, and then redone properly.
+
+And `pushdb.sh` replaced `bluechat.db` while leaving the device's `-wal` and `-shm` beside it,
+so SQLite replayed the old write-ahead log over the edited file on open and the seed vanished --
+while `seedgroup.sh` printed its confirmation from the *local* copy, so it confirmed nothing.
+Both now delete the device's WAL and read the count back off the device. A seeding script that
+does not read back from the device is not evidence.
