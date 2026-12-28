@@ -240,7 +240,6 @@ real, interactions) are still proposals; do not describe them as existing.
   newcomer's relayed messages -- he is shouting from outside. Membership only grows; removing
   somebody is leaving, which is M6. The action sits on the chat top bar and only for a group we
   host (`ChatUiState.hostedGroupId`), because only an owner changes a conversation.
-  **Not yet run on phones** -- they were unplugged when this was built.
 - **A group reaches nobody until its host says so** (M4 §4.5). Making a group writes a row on
   the **host only**, so `Envelope.GroupInvite` tells each member it is in one -- on **every**
   connection, not once at creation, since a group is made from contacts who are mostly not

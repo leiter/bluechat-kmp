@@ -2266,7 +2266,6 @@ Carried here so it is in one place rather than spread across commit messages.
 |---|---|---|
 | A group's membership never shrinks | `rememberGroup` | Nobody is removed on the strength of a message; leaving a group is M6. |
 | iOS has run none of M4 | — | No Mac here. Compiled only, as for every milestone since M1. |
-| Adding people to a group has not run on phones | `AddMembersScreen` | Built 2026-12-28 with the devices unplugged. Tests only, including six against a real database. |
 
 ## De-duplication by `messageUuid` (2026-12-27)
 
@@ -2446,7 +2445,7 @@ a topic of ours nor reach a group through that door.
   so breaking the query leaves them green. The rule is written twice again, and only
   `TopicNamingDaoTest` covers the real one.
 
-## Adding people to a group (M4 §4.3, 2026-12-28) — not yet on hardware
+## Adding people to a group (M4 §4.3, 2026-12-28)
 
 The last functional piece of M4. **No new envelope was needed**, which was the surprise: a
 group's invite already carries its whole membership, and `insertMembers` ignores a conflict, so
@@ -2467,10 +2466,37 @@ outside the group he had just joined.
 | Negative: the chat screen forgets it hosts a group | the right 1 of 3 FAILED |
 | A newcomer can write and the others get it (three simulated phones) | PASS |
 | Full suite, iOS compile, APK | PASS — 517 tests, 0 failures |
-| **On phones** | **NOT RUN — all three devices were unplugged** |
+| **On phones** | **PASS — see the session below** |
 
 **A gap worth naming.** The e2e helper `add()` copies what `AddMembersViewModel.add` does
 rather than calling it, because the simulated phones have no screens. So the e2e tests prove
 the wire and not that the app uses it that way: mutating the ViewModel to tell only the
 newcomer left them green, and only the ViewModel test caught it. The announcement is the
 decision; the e2e is the mechanism.
+
+## Device session 2026-12-28 (eleventh) — adding people to a group, on three phones
+
+Group `43d9acc6` "add-test", hosted by the 7a, made with the Pixel 2 as its only member, then
+the **tablet added to it while the tablet was switched off**. That order is the point: it
+separates the two halves of the announcement, because the newcomer cannot be the one who tells
+the others.
+
+| Check | Result |
+|---|---|
+| "Add people" on the group's top bar, as its host | PASS |
+| The picker leaves out whoever is in already | PASS — only "Tablet" offered, with "1 already in this group." |
+| Add stays hidden until somebody is ticked | PASS |
+| The host's membership grows | PASS — Pixel 2 + Tablet |
+| **The member already in is told, while the newcomer is still offline** | **PASS — the Pixel 2 went from `[host]` to `[host, Tablet]`** |
+| The newcomer learns the group on connecting | PASS — with `[host, Pixel 2]`, the people already in, not just the host that invited it |
+| A member's copy offers no "Add people" | PASS — the tablet's `add-test` has no such action |
+| The newcomer writes and the earlier member gets it | PASS — `Hello-just-added` reached the host and was relayed to the Pixel 2, filed under the group and attributed to the tablet |
+
+The last row is the one that proves the announcement matters rather than merely happening: the
+Pixel 2 accepted a group message from a sender who was not in its membership until the add.
+
+**Two notes from the session, neither a defect in this work.** The tablet's BLE failed three
+connection attempts with "Disconnect detected" right after its radio was switched on, and
+connected on the first try after the app was restarted. And `settings get global bluetooth_on`
+reported `0` on the tablet while Bluetooth was in fact on -- on that Huawei build the global is
+not the truth; the Bluetooth settings screen is.
