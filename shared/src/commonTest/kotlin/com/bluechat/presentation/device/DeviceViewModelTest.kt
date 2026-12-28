@@ -1,5 +1,6 @@
 package com.bluechat.presentation.device
 
+import com.bluechat.domain.interaction.InteractionDraft
 import app.cash.turbine.test
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
@@ -459,6 +460,8 @@ class FakeBleController : BleController {
     override suspend fun send(messageId: String, body: String, conversationId: String?) {}
     /** M4: what this fake was asked to catch up on, as (conversationId, since). */
     val groupSyncs = mutableListOf<Pair<String, Long>>()
+
+    override suspend fun sendInteraction(draft: InteractionDraft): Boolean = true
 
     override suspend fun sendConversationUpdate(conversationId: String, title: String?) = Unit
 

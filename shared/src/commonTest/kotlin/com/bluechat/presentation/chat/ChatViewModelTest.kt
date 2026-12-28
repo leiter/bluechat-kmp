@@ -1,5 +1,6 @@
 package com.bluechat.presentation.chat
 
+import com.bluechat.domain.interaction.InteractionDraft
 import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.presentation.conversations.FakeConversationRepository
@@ -811,6 +812,14 @@ class FakeBleController : BleController {
 
     /** M4: what this fake was asked to catch up on, as (conversationId, since). */
     val groupSyncs = mutableListOf<Pair<String, Long>>()
+
+    /** M6: the events this phone sent as a client. */
+    val sentInteractions = mutableListOf<InteractionDraft>()
+
+    override suspend fun sendInteraction(draft: InteractionDraft): Boolean {
+        sentInteractions += draft
+        return true
+    }
 
     val namedTopics = mutableListOf<Pair<String, String?>>()
 

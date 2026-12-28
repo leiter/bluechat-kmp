@@ -1,5 +1,6 @@
 package com.bluechat.data.ble
 
+import com.bluechat.domain.interaction.InteractionDraft
 import com.bluechat.data.identity.AuthorSignature
 import com.bluechat.data.identity.LinkGate
 import com.bluechat.data.protocol.Envelope
@@ -900,6 +901,29 @@ class KableCentralController internal constructor(
                 ),
             )
         }
+    }
+
+    override suspend fun sendInteraction(draft: InteractionDraft): Boolean {
+        val link = handshakenLink() ?: return false
+        return runCatching { writeEnvelope(link, interactionEnvelope(draft)) }.isSuccess
+    }
+
+    /**
+     * Built and signed here, in the one place that knows this phone's clock and key. Signed
+     * when the event names a conversation of its own, because then the host may relay it -- and
+     * a relayed envelope is the only one whose sender the gate cannot vouch for (D10).
+     */
+    private fun interactionEnvelope(draft: InteractionDraft): Envelope.Interaction {
+        val event = Envelope.Interaction(
+            senderId = identity.peerId,
+            interactionId = draft.interactionId,
+            kind = draft.kind,
+            messageId = draft.messageId,
+            sentAt = draft.sentAt,
+            event = draft.event,
+            conversationId = draft.conversationId,
+        )
+        return if (draft.conversationId == null) event else AuthorSignature.sign(identity, event)
     }
 
     override suspend fun sendConversationUpdate(conversationId: String, title: String?) {

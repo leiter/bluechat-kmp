@@ -1,5 +1,6 @@
 package com.bluechat.presentation.conversations
 
+import com.bluechat.domain.interaction.InteractionDraft
 import kotlin.test.assertNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -561,6 +562,18 @@ class FakePeripheralServer : BlePeripheralServer {
     override suspend fun sendToGroup(conversationId: String, messageId: String, body: String): Int {
         groupSends += conversationId to body
         return 1
+    }
+
+    /** M6: events this phone sent as the server, as (peerId or null for a group, draft). */
+    val sentInteractions = mutableListOf<Pair<String?, InteractionDraft>>()
+
+    override suspend fun sendInteractionToGroup(draft: InteractionDraft): Int {
+        sentInteractions += null to draft
+        return 1
+    }
+
+    override suspend fun sendInteractionTo(peerId: String, draft: InteractionDraft) {
+        sentInteractions += peerId to draft
     }
 
     /** M4: invites sent from here, as (peerId, conversationId). */

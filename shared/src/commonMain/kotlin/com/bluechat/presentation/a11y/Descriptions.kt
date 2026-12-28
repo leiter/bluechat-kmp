@@ -93,3 +93,23 @@ fun signalStrengthLabel(strength: SignalStrength): String = when (strength) {
 }
 
 fun unreadLabel(count: Int): String = if (count == 1) "1 unread message" else "$count unread messages"
+
+/**
+ * A vote as one sentence (M6 step 1).
+ *
+ * The card's own words are a question and a score read as separate items, which says much less
+ * than a sentence; and the rule from #41 applies here too -- what is spoken has to match what is
+ * shown, so the tally and the closed state are both in it.
+ */
+fun describeVote(state: com.bluechat.domain.interaction.VoteState, mine: com.bluechat.domain.interaction.Choice?): String =
+    buildString {
+        append("Vote. ").append(state.question ?: "No question yet").append(". ")
+        if (state.voted == 0) {
+            append("No answers yet")
+        } else {
+            append(state.yes).append(" yes, ").append(state.no).append(" no")
+        }
+        mine?.let { append(". You voted ").append(if (it == com.bluechat.domain.interaction.Choice.Yes) "yes" else "no") }
+        if (state.isClosed) append(". Closed")
+        append(".")
+    }

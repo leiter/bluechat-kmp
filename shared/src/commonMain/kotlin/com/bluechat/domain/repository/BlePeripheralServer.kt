@@ -1,5 +1,6 @@
 package com.bluechat.domain.repository
 
+import com.bluechat.domain.interaction.InteractionDraft
 import com.bluechat.domain.model.ConnectedClient
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.ServerState
@@ -75,6 +76,15 @@ interface BlePeripheralServer {
     )
 
     /** M4 §4.3: tells [peerId] what a topic of ours it is in is called. */
+    /**
+     * M6 §7: one interaction event to every member of a group we host, kept for whoever is
+     * away, exactly as a message is. Returns how many links took it.
+     */
+    suspend fun sendInteractionToGroup(draft: InteractionDraft): Int
+
+    /** M6 §7: one interaction event to a single peer, for a topic or a direct chat. */
+    suspend fun sendInteractionTo(peerId: String, draft: InteractionDraft)
+
     suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?)
 
     suspend fun sendGroupInvite(peerId: String, conversationId: String, title: String?, members: List<String>)

@@ -252,6 +252,10 @@ private fun AppNavHost(
                 onSendMessage = viewModel::sendMessage,
                 // Shown only where the state says this phone hosts the group (M4 §4.3).
                 onAddMembers = { navController.navigate(Routes.addMembers(it)) },
+                // M6 §7: a vote can be started in any conversation, not only a group.
+                onStartVote = viewModel::startVote,
+                onAnswerVote = viewModel::answerVote,
+                onCloseVote = viewModel::closeVote,
                 onLeave = {
                     viewModel.disconnect()
                     navController.popBackStack()

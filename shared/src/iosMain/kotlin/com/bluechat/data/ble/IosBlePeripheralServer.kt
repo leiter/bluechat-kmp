@@ -1,5 +1,6 @@
 package com.bluechat.data.ble
 
+import com.bluechat.domain.interaction.InteractionDraft
 import com.bluechat.domain.model.ConnectedClient
 import com.bluechat.domain.model.PeerMessage
 import com.bluechat.domain.model.ServerState
@@ -404,6 +405,12 @@ class IosBlePeripheralServer(
         readers: Int,
         members: Int,
     ) = core.sendGroupRead(peerId, conversationId, messageId, readers, members)
+
+    override suspend fun sendInteractionToGroup(draft: InteractionDraft): Int =
+        core.sendInteractionToGroup(draft)
+
+    override suspend fun sendInteractionTo(peerId: String, draft: InteractionDraft) =
+        core.sendInteractionTo(peerId, draft)
 
     override suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) =
         core.sendConversationUpdate(peerId, conversationId, title)

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GppMaybe
+import androidx.compose.material.icons.outlined.HowToVote
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -55,6 +56,8 @@ fun ChatTopBar(
      * owner of a conversation changes it, so for anybody else there is no action to show.
      */
     onAddMembers: (() -> Unit)? = null,
+    /** M6 §7: asks a yes/no question here. Null where votes cannot be started. */
+    onStartVote: (() -> Unit)? = null,
 ) {
     TopAppBar(
         title = {
@@ -83,6 +86,11 @@ fun ChatTopBar(
             }
         },
         actions = {
+            onStartVote?.let {
+                IconButton(onClick = it) {
+                    Icon(Icons.Outlined.HowToVote, contentDescription = "Start a vote")
+                }
+            }
             onAddMembers?.let {
                 IconButton(onClick = it) {
                     Icon(Icons.Outlined.PersonAdd, contentDescription = "Add people")

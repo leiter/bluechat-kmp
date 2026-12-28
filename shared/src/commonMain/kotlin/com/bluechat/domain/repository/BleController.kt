@@ -1,5 +1,6 @@
 package com.bluechat.domain.repository
 
+import com.bluechat.domain.interaction.InteractionDraft
 import com.bluechat.domain.model.BleDevice
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.PeerMessage
@@ -103,6 +104,12 @@ interface BleController {
      * unlike a group, whose host is always the phone in Server Mode.
      */
     suspend fun sendConversationUpdate(conversationId: String, title: String?)
+
+    /**
+     * M6 §7: one interaction event to the server we are connected to -- the host, when the
+     * conversation is a group it hosts, which is who relays it on. `false` if it could not go.
+     */
+    suspend fun sendInteraction(draft: InteractionDraft): Boolean
 
     suspend fun sendGroupSync(conversationId: String, since: Long)
 

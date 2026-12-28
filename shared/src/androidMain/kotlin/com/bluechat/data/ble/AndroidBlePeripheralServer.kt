@@ -1,5 +1,6 @@
 package com.bluechat.data.ble
 
+import com.bluechat.domain.interaction.InteractionDraft
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -582,6 +583,12 @@ class AndroidBlePeripheralServer(
         readers: Int,
         members: Int,
     ) = core.sendGroupRead(peerId, conversationId, messageId, readers, members)
+
+    override suspend fun sendInteractionToGroup(draft: InteractionDraft): Int =
+        core.sendInteractionToGroup(draft)
+
+    override suspend fun sendInteractionTo(peerId: String, draft: InteractionDraft) =
+        core.sendInteractionTo(peerId, draft)
 
     override suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) =
         core.sendConversationUpdate(peerId, conversationId, title)

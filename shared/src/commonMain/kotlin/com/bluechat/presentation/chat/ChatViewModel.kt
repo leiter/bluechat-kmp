@@ -10,6 +10,11 @@ import com.bluechat.data.ble.bleLog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bluechat.domain.model.BleDevice
+import com.bluechat.domain.interaction.Choice
+import com.bluechat.domain.interaction.InteractionSender
+import com.bluechat.domain.interaction.InteractionStore
+import com.bluechat.domain.interaction.Votes
+import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.ConversationKind
@@ -67,6 +72,10 @@ class ChatViewModel(
     /** While Bluetooth cannot be used, that is the error to show, in the radio's words. */
     radio: BluetoothRadio? = null,
     private val sender: MessageSender,
+    /** M6 §7: the interaction log and the one place an event is sent. Null where votes are not offered. */
+    private val interactions: InteractionStore? = null,
+    private val interactionSender: InteractionSender? = null,
+    private val identity: LocalIdentity? = null,
 ) : ViewModel() {
 
     private val error: Flow<String?> = radio?.state
@@ -205,6 +214,25 @@ class ChatViewModel(
 
     private val messages = conversationKey.flatMapLatest(chatRepository::getMessagesForConversation)
 
+    /**
+     * The votes in this conversation, folded from its events (M6 §7).
+     *
+     * Each card is placed at the moment its question was asked -- the author's clock -- so a
+     * start that arrived late over a relay still lands where the conversation was at the time,
+     * rather than at the bottom as though it had just been asked.
+     */
+    private val votes: Flow<List<ChatItem.Vote>> = conversationKey.flatMapLatest { key ->
+        interactions?.observe(key)?.map { events ->
+            Votes.allIn(events).mapNotNull { state ->
+                val askedAt = events
+                    .filter { it.interactionId == state.interactionId }
+                    .minOfOrNull { it.sentAt }
+                    ?: return@mapNotNull null
+                ChatItem.Vote(state, askedAt)
+            }
+        } ?: flowOf(emptyList())
+    }
+
     val state = combine(
         combine(
             _uiState,
@@ -235,7 +263,36 @@ class ChatViewModel(
             signalStrength = SignalStrength.fromRssi(rssi),
             peerIdentity = peerIdentity,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
+    }
+        // Chained, not a sixth argument: `combine` is only typed to five flows, and an
+        // `Array<Any?>` overload would give up every one of these types.
+        .combine(votes) { base, votes ->
+            base.copy(votes = votes, localPeerId = identity?.peerId)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
+
+    /** M6 §7: asks a question in this conversation. */
+    fun startVote(question: String) {
+        val sender = interactionSender ?: return
+        viewModelScope.launch {
+            runCatching { sender.startVote(conversationKey.first(), question) }
+        }
+    }
+
+    /** M6 §7: answers one. Answering again replaces the earlier answer. */
+    fun answerVote(interactionId: String, choice: Choice) {
+        val sender = interactionSender ?: return
+        viewModelScope.launch {
+            runCatching { sender.answer(conversationKey.first(), interactionId, choice) }
+        }
+    }
+
+    /** M6 §7: closes one we started; nobody else's close counts. */
+    fun closeVote(interactionId: String) {
+        val sender = interactionSender ?: return
+        viewModelScope.launch {
+            runCatching { sender.close(conversationKey.first(), interactionId) }
+        }
+    }
 
     init {
         // Whether this screen hosts a group, which decides whether the top bar offers adding

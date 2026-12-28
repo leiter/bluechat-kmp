@@ -160,8 +160,8 @@ internal class LinkGate(
     }
 
     /**
-     * Who may speak on this link: its peer, or -- for a relayed group message only -- an author
-     * who signed it (M4, D10).
+     * Who may speak on this link: its peer, or -- for something a group's host relayed -- an
+     * author who signed it (M4, D10).
      *
      * The second case is the one place in the protocol where an envelope's own `senderId` is
      * believed over the link's. It is not a hole in the rule: [AuthorSignature.verifies] checks
@@ -170,13 +170,19 @@ internal class LinkGate(
      * always belongs to a conversation, so a foreign sender without one stays refused -- that
      * would be a host injecting a direct message in someone else's name.
      *
+     * `Relayable` and not `Text`: an interaction event (M6) is relayed by the host on exactly
+     * the same terms and carries the same signature. Anything that becomes relayable later is
+     * admitted here by being relayable, which is the point of the interface -- but note that
+     * makes `Relayable` a security boundary: adding an envelope to it grants its senders this
+     * exemption.
+     *
      * Whether the author is actually in that conversation is the coordinator's business, as it
      * already is for topics: this decides who wrote it, not who is entitled to be heard.
      */
     private fun fromPeer(envelope: Envelope): Admission = when {
         envelope.senderId == peerId -> Admission(deliver = envelope)
-        envelope is Envelope.Text && envelope.conversationId != null && AuthorSignature.verifies(envelope) ->
-            Admission(deliver = envelope)
+        envelope is Envelope.Relayable && envelope.conversationId != null &&
+            AuthorSignature.verifies(envelope) -> Admission(deliver = envelope)
         else -> refuse("${envelope.kind} naming ${envelope.senderId} on the link of $peerId")
     }
 

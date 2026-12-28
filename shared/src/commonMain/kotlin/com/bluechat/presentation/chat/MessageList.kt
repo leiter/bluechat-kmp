@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import com.bluechat.domain.interaction.Choice
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.presentation.components.ChatBubble
 import com.bluechat.presentation.components.DateSeparator
@@ -31,14 +32,20 @@ import com.bluechat.util.isSameDay
  */
 @Composable
 fun MessageList(
-    messages: List<ChatMessage>,
+    items: List<ChatItem>,
     peerName: String?,
     isRemoteTyping: Boolean,
     modifier: Modifier = Modifier,
+    /** M6: answers a vote shown here. Null where nothing can be answered (the server's chats). */
+    onAnswer: ((interactionId: String, choice: Choice) -> Unit)? = null,
+    /** M6: closes a vote of ours. Offered only on a vote this phone started. */
+    onCloseVote: ((interactionId: String) -> Unit)? = null,
+    /** Who we are, so a card can show which way we voted. */
+    localPeerId: String? = null,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size, isRemoteTyping) {
-        val last = messages.size + (if (isRemoteTyping) 1 else 0) - 1
+    LaunchedEffect(items.size, isRemoteTyping) {
+        val last = items.size + (if (isRemoteTyping) 1 else 0) - 1
         if (last >= 0) listState.animateScrollToItem(last)
     }
 
@@ -50,15 +57,27 @@ fun MessageList(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            itemsIndexed(messages) { index, message ->
+            itemsIndexed(items) { index, item ->
                 Column(Modifier.fillMaxWidth()) {
-                    val newDay = index == 0 || !isSameDay(messages[index - 1].timestamp, message.timestamp)
-                    if (newDay && message.timestamp > 0) DateSeparator(epochMillis = message.timestamp)
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = if (message.isFromLocalUser) Alignment.CenterEnd else Alignment.CenterStart,
-                    ) {
-                        ChatBubble(message = message, senderName = peerName, maxWidth = bubbleWidth)
+                    val newDay = index == 0 || !isSameDay(items[index - 1].at, item.at)
+                    if (newDay && item.at > 0) DateSeparator(epochMillis = item.at)
+                    when (item) {
+                        is ChatItem.Message -> Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment =
+                                if (item.message.isFromLocalUser) Alignment.CenterEnd else Alignment.CenterStart,
+                        ) {
+                            ChatBubble(message = item.message, senderName = peerName, maxWidth = bubbleWidth)
+                        }
+
+                        // Full width, unlike a bubble: a card is the conversation stopping to
+                        // ask something, not one side saying it.
+                        is ChatItem.Vote -> VoteCard(
+                            state = item.state,
+                            localPeerId = localPeerId,
+                            onAnswer = onAnswer?.let { answer -> { choice -> answer(item.state.interactionId, choice) } },
+                            onClose = onCloseVote?.let { close -> { close(item.state.interactionId) } },
+                        )
                     }
                 }
             }

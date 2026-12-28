@@ -1,11 +1,16 @@
 package com.bluechat.presentation.chat
 
+import com.bluechat.domain.interaction.Choice
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.repository.BleController
@@ -40,10 +45,27 @@ fun ChatScreen(
      * the state says this phone hosts one, so the caller may always pass it.
      */
     onAddMembers: ((String) -> Unit)? = null,
+    /** M6 §7: asks a yes/no question here. Null where votes cannot be started. */
+    onStartVote: ((String) -> Unit)? = null,
+    /** M6 §7: answers a vote in this conversation. */
+    onAnswerVote: ((String, Choice) -> Unit)? = null,
+    /** M6 §7: closes one we started. */
+    onCloseVote: ((String) -> Unit)? = null,
     /** The title when the state has no peer name, e.g. "Group chat". */
     fallbackTitle: String = "Chat",
     modifier: Modifier = Modifier,
 ) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    if (asking && onStartVote != null) {
+        AskVoteDialog(
+            onAsk = { question ->
+                asking = false
+                onStartVote(question)
+            },
+            onDismiss = { asking = false },
+        )
+    }
+
     Scaffold(
         topBar = {
             ChatTopBar(
@@ -59,6 +81,7 @@ fun ChatScreen(
                 peerIdentity = state.peerIdentity,
                 // Both or neither: a screen that hosts no group, or a caller with no handler,
                 // shows no action.
+                onStartVote = onStartVote?.let { { asking = true } },
                 onAddMembers = state.hostedGroupId?.let { id ->
                     onAddMembers?.let { open -> { open(id) } }
                 },
@@ -83,9 +106,12 @@ fun ChatScreen(
             }
 
             MessageList(
-                messages = state.messages,
+                items = state.items,
                 peerName = state.deviceName,
                 isRemoteTyping = state.isRemoteTyping,
+                onAnswer = onAnswerVote,
+                onCloseVote = onCloseVote,
+                localPeerId = state.localPeerId,
                 modifier = Modifier.weight(1f),
             )
 

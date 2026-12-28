@@ -1,5 +1,6 @@
 package com.bluechat.data.ble.simulated
 
+import com.bluechat.domain.interaction.InteractionDraft
 import com.bluechat.data.ble.InboundConnection
 import com.bluechat.data.ble.PeripheralServerCore
 import com.bluechat.data.ble.inboundMessages
@@ -190,6 +191,12 @@ class SimulatedPeripheralServer(
         members: Int,
     ) = core.sendGroupRead(peerId, conversationId, messageId, readers, members)
 
+    override suspend fun sendInteractionToGroup(draft: InteractionDraft): Int =
+        core.sendInteractionToGroup(draft)
+
+    override suspend fun sendInteractionTo(peerId: String, draft: InteractionDraft) =
+        core.sendInteractionTo(peerId, draft)
+
     override suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) =
         core.sendConversationUpdate(peerId, conversationId, title)
 
@@ -360,6 +367,24 @@ class SimulatedCentral(
                 conversationId = conversationId,
             ),
         )
+    }
+
+    override suspend fun sendInteraction(draft: InteractionDraft): Boolean {
+        val server = handshakenServer() ?: return false
+        val event = Envelope.Interaction(
+            senderId = identity.peerId,
+            interactionId = draft.interactionId,
+            kind = draft.kind,
+            messageId = draft.messageId,
+            sentAt = draft.sentAt,
+            event = draft.event,
+            conversationId = draft.conversationId,
+        )
+        writeEnvelope(
+            server,
+            if (draft.conversationId == null) event else AuthorSignature.sign(identity, event),
+        )
+        return true
     }
 
     override suspend fun sendConversationUpdate(conversationId: String, title: String?) {

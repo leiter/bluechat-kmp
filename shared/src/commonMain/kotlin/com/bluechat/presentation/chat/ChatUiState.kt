@@ -45,4 +45,18 @@ data class ChatUiState(
      * through the host and has no say in who else is in.
      */
     val hostedGroupId: String? = null,
-)
+    /** M6 §7: the votes in this conversation, each at the moment its question was asked. */
+    val votes: List<ChatItem.Vote> = emptyList(),
+    /** Who we are, so a vote card can show which way this phone went. */
+    val localPeerId: String? = null,
+) {
+    /**
+     * The history as one list: messages and vote cards in the order they belong, which is what
+     * the list draws and what the day separators split on.
+     *
+     * Derived here rather than in the ViewModel so it is a pure function of the state, and
+     * derived rather than stored so a vote whose events are still arriving cannot go stale.
+     */
+    val items: List<ChatItem>
+        get() = (messages.map(ChatItem::Message) + votes).sortedBy { it.at }
+}

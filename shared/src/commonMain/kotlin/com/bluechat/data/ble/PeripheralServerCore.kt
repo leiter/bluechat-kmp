@@ -2,6 +2,7 @@ package com.bluechat.data.ble
 
 import com.bluechat.data.identity.AuthorSignature
 import com.bluechat.data.identity.LinkGate
+import com.bluechat.domain.interaction.InteractionDraft
 import com.bluechat.data.protocol.Envelope
 import com.bluechat.data.protocol.ProtocolCodec
 import com.bluechat.data.protocol.toPeerMessage
@@ -418,6 +419,45 @@ internal class PeripheralServerCore<C : Any>(
         spoolGroupMessage(envelope)
         val links = withContext(confined) { members.mapNotNull { linkFor(it) } }
         return links.count { awaitHandshake(it) && send(it, envelope, Mode.BestEffort) }
+    }
+
+    /**
+     * One interaction event to a whole group we host (M6 §7), kept for whoever is away.
+     *
+     * The same shape as [sendToGroup] and for the same reason: built once, signed once, spooled
+     * once, then sent on each member's own link. A second copy built per link would carry a
+     * different `sentAt`, which the signature covers, so the backlog would hold a message the
+     * connected members never saw.
+     */
+    suspend fun sendInteractionToGroup(draft: InteractionDraft): Int {
+        val members = groupAudience(draft.conversationId ?: return 0, identity.peerId)
+        if (members.isEmpty()) return 0
+        val envelope = interactionEnvelope(draft)
+        spoolGroupMessage(envelope)
+        val links = withContext(confined) { members.mapNotNull { linkFor(it) } }
+        return links.count { awaitHandshake(it) && send(it, envelope, Mode.BestEffort) }
+    }
+
+    /** One interaction event to a single peer: a topic, or the direct chat with it. */
+    suspend fun sendInteractionTo(peerId: String, draft: InteractionDraft) {
+        val id = linkFor(peerId) ?: return
+        if (!awaitHandshake(id)) return
+        send(id, interactionEnvelope(draft), Mode.BestEffort)
+    }
+
+    private fun interactionEnvelope(draft: InteractionDraft): Envelope.Interaction {
+        val event = Envelope.Interaction(
+            senderId = identity.peerId,
+            interactionId = draft.interactionId,
+            kind = draft.kind,
+            messageId = draft.messageId,
+            sentAt = draft.sentAt,
+            event = draft.event,
+            conversationId = draft.conversationId,
+        )
+        // Signed exactly when a message would be: a conversation of its own means it may be
+        // relayed, and a relayed envelope is the only one whose sender the gate cannot vouch for.
+        return if (draft.conversationId == null) event else AuthorSignature.sign(identity, event)
     }
 
     /** Tells an author how many members have read its group message (M4 step 4). */

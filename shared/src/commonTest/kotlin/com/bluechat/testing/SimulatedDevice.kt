@@ -1,5 +1,6 @@
 package com.bluechat.testing
 
+import com.bluechat.domain.interaction.InteractionSender
 import com.bluechat.domain.messaging.MessageSender
 
 import com.bluechat.data.ble.simulated.SimulatedAir
@@ -92,6 +93,19 @@ class SimulatedDevice(
 
     /** Sending, as the app's single: the chat screens and notification replies share it. */
     val sender by lazy { MessageSender(chatRepository, queueRepository, client, server, conversations, conversationDirectory, peerDirectory) }
+
+    /** M6 §7: the one place this phone sends an interaction event. */
+    val votes by lazy {
+        InteractionSender(
+            interactions = interactions,
+            directory = conversationDirectory,
+            peers = peerDirectory,
+            client = client,
+            server = server,
+            identity = identity,
+            messages = sender,
+        )
+    }
 
     init {
         IncomingMessageCoordinator(

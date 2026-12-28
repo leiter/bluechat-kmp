@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 534 tests (commonTest + androidUnitTest), after any logic change
+./gradlew :shared:testDebugUnitTest                 # 542 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -240,6 +240,23 @@ real, interactions) are still proposals; do not describe them as existing.
   newcomer's relayed messages -- he is shouting from outside. Membership only grows; removing
   somebody is leaving, which is M6. The action sits on the chat top bar and only for a group we
   host (`ChatUiState.hostedGroupId`), because only an owner changes a conversation.
+- **A vote is events, not a message** (M6 step 1, `doc/design-m6-votes.md`). `Envelope.Interaction`
+  carries one event; `VoteState` is a pure function of the events received so far, so every
+  device reaches the same tally and none of the rules needs a radio to test. Anyone in a
+  conversation may ask; only the asker's `close` counts; the last answer from a voter wins, tied
+  on message id so two phones agree; an unknown event type or choice is kept and ignored.
+- **`Envelope.Relayable` is a security boundary.** `Text` and `Interaction` share it so the
+  host's relay and spool are written once -- and `LinkGate` admits a *foreign* `senderId` for
+  anything relayable that carries a verifying author signature, which is the one such exemption
+  in the protocol. Adding an envelope to that interface grants its senders the exemption, so do
+  it deliberately. The e2e test is what catches the other half: the gate refused relayed events
+  until this was widened, and no unit test could see it, because they build envelopes that never
+  pass a gate.
+- **An interaction event has no outbox.** A message queues; an event is small and idempotent,
+  and the host's spool already re-delivers it, so it is filed locally and sent best-effort.
+  `InteractionDraft` carries `sentAt` so our own copy and the one on the wire are the *same*
+  event -- the signature covers that field, and a transport stamping its own clock would put
+  our answer at a different moment from everyone else's view of it.
 - **A group reaches nobody until its host says so** (M4 §4.5). Making a group writes a row on
   the **host only**, so `Envelope.GroupInvite` tells each member it is in one -- on **every**
   connection, not once at creation, since a group is made from contacts who are mostly not
