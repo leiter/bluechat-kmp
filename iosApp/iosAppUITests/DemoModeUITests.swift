@@ -145,19 +145,20 @@ final class DemoModeUITests: XCTestCase {
 
         let banner = notificationBanner(containing: text)
         XCTAssertTrue(banner.waitForExistence(timeout: laterTimeout), "no notification to reply to")
-        // A long press expands the notification and shows its actions. Held for 2 s: on a busy
-        // machine a 1 s press was taken as a tap, which opens the chat instead.
-        banner.press(forDuration: 2.0)
-        let replyAction = springboard.buttons["Reply"]
-        if !replyAction.waitForExistence(timeout: 10) {
-            XCTAssertFalse(
-                app.state == .runningForeground,
-                "the long press was taken as a tap and opened the app; no actions were shown"
-            )
-            XCTFail("no Reply action on the notification")
-            return
-        }
-        replyAction.tap()
+        // Pulled down, not held: a synthesized long press reaches the banner on the simulator but
+        // does not expand it. By position, because looking the banner up again for the gesture
+        // can outlast it.
+        let frame = banner.frame
+        let start = springboard.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 250)))
+        // Reply is the only action, so iOS opens its text field at once, without a Reply button.
+        XCTAssertTrue(
+            springboard.buttons["Send"].waitForExistence(timeout: 10),
+            app.state == .runningForeground
+                ? "the drag was taken as a tap and opened the app"
+                : "the notification did not open its reply field"
+        )
 
         let reply = "on my way \(token())"
         springboard.typeText(reply)
