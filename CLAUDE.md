@@ -16,7 +16,7 @@ F0 (durability and real migrations) is the release gate and is deliberately *not
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 566 tests (commonTest + androidUnitTest), after any logic change
+./gradlew :shared:testDebugUnitTest                 # 569 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -360,7 +360,10 @@ F0 (durability and real migrations) is the release gate and is deliberately *not
 ## Database rule
 
 **No migrations.** A schema change is a version bump in `ChatDatabase`, and Room wipes and
-recreates the database. Do not write `Migration` objects. Tests seed their own data. This
+recreates the database. **A release build refuses to open the database at all** -- the F0
+tripwire in `createDatabase` (2026-12-28). It is inert today, because every build is a debug
+build; it exists so that deferring the migration chain cannot be forgotten, rather than relying
+on a TODO. Do not get past it by passing `isDebug = true` from anything that ships. Do not write `Migration` objects. Tests seed their own data. This
 is a deliberate decision with a **release gate** (F0): before any install outside the two
 test phones, the current schema becomes v1 and a real migration chain starts. See
 `ChatDatabase.kt` and the roadmap.

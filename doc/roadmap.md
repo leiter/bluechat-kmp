@@ -446,9 +446,16 @@ This is what makes the app *feel* like a chat app rather than a demo.
 ## Phase F — Hardening
 
 - **F0. Database durability.** Migrations, a schema snapshot per version, populated `.db`
-  fixtures, and a build-variant split so the destructive wipe is debug-only. **Starts when
-  release builds and intensive testing start — not before** (decided 2026-11-17). Full
-  description under *F0 — database durability* in Decisions.
+  fixtures, and a build-variant split so the destructive wipe is debug-only. **Still starts when
+  release builds start — not before** (2026-11-17, reaffirmed 2026-12-28). Full description
+  under *F0 — database durability* in Decisions.
+  **The tripwire is in, and only the tripwire** (2026-12-28): `createDatabase` refuses to open
+  the database at all in a non-debug build, naming F0. Nothing changes today -- there is no
+  release configuration -- and the reason the rest waits is that it is not merely early but
+  *valueless*: a migration from 16 to 17 can only run on a device that was once on 16, and none
+  outside the three test phones ever will be. The schema moved 15 -> 16 -> 17 in two days.
+  What could not safely wait was remembering, since "before release" is not a date, so the
+  deferral is now enforced rather than noted in a TODO.
 
 - **F1. Trust and encryption.** The GATT service is unauthenticated: any app that knows the
   service UUID can connect and write into a conversation. A pairing handshake plus end-to-end
