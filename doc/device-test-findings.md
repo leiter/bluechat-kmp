@@ -2500,3 +2500,46 @@ connection attempts with "Disconnect detected" right after its radio was switche
 connected on the first try after the app was restarted. And `settings get global bluetooth_on`
 reported `0` on the tablet while Bluetooth was in fact on -- on that Huawei build the global is
 not the truth; the Bluetooth settings screen is.
+
+## Device session 2026-12-28 (twelfth) — votes on three phones (M6 step 1)
+
+Group `04aa270a` "vote-test" hosted by the 7a with both the Pixel 2 and the tablet in it.
+Schema 15 -> 16 wiped every database first, so contacts, the group and the vote were all made
+fresh. Worth noting the wipe happens on the first database *open*, not at install: the 7a was
+empty straight away and the Pixel 2 still had six conversations until its app was launched.
+
+| Check | Result |
+|---|---|
+| "Start a vote" on the chat's top bar, beside "Add people" | PASS |
+| The question reaches both members | PASS — same `interactionId` and author on all three |
+| A member's answer reaches the **other member** through the host | PASS — the whole point of a vote in a group |
+| Every phone reaches the same tally | PASS — 2 yes 1 no, then 1 yes 2 no |
+| Each phone shows its own answer | PASS — "You voted yes" / "You voted no" on the same tally |
+| Changing your mind replaces your answer everywhere | PASS — and the log keeps **both** answers; the rules pick the later one |
+| Only the starter is offered Close | PASS — the host's card had it, neither member's did |
+| Closing reaches everybody | PASS — "Closed." everywhere, and the buttons gone |
+| A member away is given the vote when it comes back | PASS — the tablet was handed the question *and* the answer it missed, through the spool |
+
+### #44 — a vote could be heard but not answered
+
+**Where:** `VoteCard`. The one-sentence accessibility label sat on the whole `Card` with
+`clearAndSetSemantics`, which clears **descendants** -- so the Yes and No buttons were not in
+the accessibility tree at all. A screen-reader user could hear "Vote. Pizza tonight? No answers
+yet." and had nothing to answer with.
+
+**Found by** reading the accessibility tree on the device: the card was one node, not
+clickable, with no children. The screenshot looked perfect. Same lesson as #41 -- the tree is
+where this class of defect lives.
+
+**Fix:** the sentence covers only what the card *says* (question, tally, closed), and the
+buttons sit outside that scope with their own labels. Re-verified on all three phones: the
+label and `Yes`/`No` are now all present, and `Close` only on the starter's.
+
+**Not reachable from the UI, so only the simulation covers it:** a member closing somebody
+else's vote. Members are not offered the button, so the rule that their `close` is ignored can
+only be exercised where an event can be sent directly -- `GroupVoteE2eTest` does that.
+
+**The tablet's BLE needed an app restart twice more** before it would connect, the same as the
+previous session. Not a defect in this work, but it is now three sessions running: something
+about that Huawei's central is unreliable after a disconnect, and restarting the app clears it
+every time.

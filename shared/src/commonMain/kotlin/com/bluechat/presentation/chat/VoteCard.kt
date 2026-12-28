@@ -50,31 +50,37 @@ fun VoteCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .testTag("voteCard")
-            // One element, one sentence. The buttons below keep their own labels.
-            .clearAndSetSemantics { contentDescription = describeVote(state, mine) },
+            .testTag("voteCard"),
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text(
-                text = question,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = tally(state),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-
-            if (state.isClosed) {
+            // The sentence covers what the card *says*, and stops there: putting it on the
+            // whole card cleared the buttons out of the accessibility tree, so the vote could
+            // be heard and not answered (defect #44, found on a device).
+            Column(
+                Modifier.clearAndSetSemantics { contentDescription = describeVote(state, mine) }
+            ) {
                 Text(
-                    text = "Closed",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
+                    text = question,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
-            } else if (onAnswer != null) {
+                Text(
+                    text = tally(state),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                if (state.isClosed) {
+                    Text(
+                        text = "Closed",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+
+            if (!state.isClosed && onAnswer != null) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
