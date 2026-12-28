@@ -174,13 +174,22 @@ Start destination: `conversations`.
 ```
 conversations                     # home: chat list
 ├── devices                       # "New chat": scan + connect (central)
-│   └── chat/{deviceId}?topic=…   # 1:1 chat, central role (or a topic with that peer, M2)
+├── chat/{deviceId}?topic=…       # THE chat screen: either BLE role, direct, topic or group
+│   └── conversations/{groupId}/add-members   # add people to a group we host (M4 §4.3)
+├── conversations/new-topic       # start a topic (M4 §4.3)
+├── conversations/new-group       # start a group (M4 §4.5)
 ├── contacts                      # contacts list
 ├── server                        # Server Mode control panel (peripheral)
-│   ├── server/chat/{clientId}?topic=…  # 1:1 chat with a client (or a topic with it, M2)
-│   └── server/broadcast          # group chat to all clients
+│   └── server/broadcast          # the pre-M4 group thread, to whoever is connected
 └── settings                      # display name, theme
+    └── settings/backup           # export and import (M5)
 ```
+
+**There is one 1:1 chat route, not two** (M4 §4.6). `server/chat/{clientId}` is **gone**:
+`ChatViewModel` serves a peer we dialled and a peer that dialled us alike, and who the peer is
+comes from `ChatPeer` while which role reaches it comes from the contact. Three screens with
+three ideas of who the peer was is exactly what defects #19, #26 and #27 were -- one bug per
+screen. Do not add a second chat screen or a second copy of the role rule.
 
 A **client chat works while disconnected**: the top bar shows Disconnect only while there is
 a link of ours to drop and a back arrow otherwise, and an `OfflineNotice` above the composer
@@ -188,15 +197,22 @@ names what is queued and offers **Connect**, which re-arms auto-reconnect, holds
 until the peer advertises (up to 12 s, then dials anyway) and dials the address recorded on
 the contact (`lastTransportId`), never the conversation id.
 
-The chat list chooses between `chat/…` and `server/chat/…` from the role recorded on the
-contact (`Routes.forConversation`, defect #19). A conversation can only be answered through
-the role that owns the connection. Route names live in `presentation/navigation/Routes.kt`.
+`Routes.forConversation` decides what a row in the chat list opens: a direct chat or topic by
+its person, a group we host by its own id, a group we are a member of by its host. The role
+recorded on the contact is what resolves the address (defect #19) -- a conversation can only be
+answered through the role that owns the connection. Route names live in
+`presentation/navigation/Routes.kt`.
 
 **Topics (M2)** open the same screen as the direct chat with their person, with `?topic=<id>`.
 The screen then reads and writes that topic's messages and sends them with its id. The
-connection, outbox and read receipts are still the peer's. The two chat ViewModels stay
-separate: the client chat is opened from the picker by Bluetooth address, before the peer's
-id is known.
+connection, outbox and read receipts are still the peer's.
+
+**A group opens that screen too, and the role decides how** (M4 §4.4/§4.6). As a **member** a
+group is mechanically a topic whose person is the host, so it opens
+`chat/<host address>?topic=<groupId>`. As its **host** there is no one person behind it, so the
+route is `chat/<groupId>` and sending fans out through `MessageSender.sendToGroup`. A group we
+host also offers **Add people** on the top bar; a member's copy does not, because only an owner
+changes a conversation. Every conversation offers **Start a vote** (M6 step 1).
 
 **Two panes from 700 dp** (`App.kt`): the chat list becomes a fixed pane on the left and the
 NavHost fills the right; `conversations` then draws a "No chat open" placeholder. It is the
@@ -232,8 +248,20 @@ All traffic goes over one GATT characteristic. In both directions a payload is:
    | `sealed` | `senderId`, `seq`, `box` | F1: any envelope but `hello`/`profile`, ChaCha20-Poly1305-sealed for this link; `seq` is the associated data and is checked against a 64-wide replay window. Only to peers announcing `sealed` |
    | `text` | `senderId`, `messageId`, `sentAt`, `body` | chat message |
    | `profile` | `senderId`, `displayName`, `protocol`, `capabilities`, `signature` | identity exchange, sent by both sides on connect. `protocol` and `capabilities` (M1) say what the sender's build can receive; absent from builds before M1, read as version 1 with none. `signature` (M3): Ed25519 over the handshake transcript with the *receiver's* nonce; left out when answering a pre-M3 build |
-   | `read` | `senderId`, `messageId` | read receipt |
+   | `read` | `senderId`, `messageId`, `conversationId` | read receipt. In a group it names the group, and the host tallies it rather than relaying it |
    | `typing` | `senderId`, `isTyping` | typing indicator, never persisted |
+   | `group-invite` | `senderId`, `conversationId`, `title`, `members` | M4 §4.5: tells a member it is in a group, carrying the **whole** membership. Sent on *every* connection, not once -- and a fresh invite naming somebody new is also how a member learns of an addition (§4.3) |
+   | `sync` | `senderId`, `conversationId`, `since` | M4 §4.4: a member asks its host for what it missed. Answered only for a group this phone hosts, and only to a member of it |
+   | `conversation-update` | `senderId`, `conversationId`, `title` | M4 §4.3 (#43): an owner names its own conversation. Matched on `ownerId` *and* `kind`, so it can neither rename somebody else's topic nor reach a group |
+   | `group-read` | `senderId`, `conversationId`, `messageId`, `readers`, `of` | M4 §4.4: the host's tally back to an author -- who has read it, out of how many. The host counts rather than forwarding receipts, because only `text` is signed by its author |
+   | `interaction` | `senderId`, `conversationId`, `messageId`, `sentAt`, `interactionId`, `kind`, `event`, `authorSignature` | M6 step 1: one event of a vote (`start`/`answer`/`close`). Relayed by a group's host exactly as `text` is |
+
+   **`Relayable` (`text` and `interaction`)** is the one exemption in the protocol: these two
+   carry an `authorSignature` over the author's own bytes, so a group's host may forward one
+   and the receiving `LinkGate` admits a `senderId` that is *not* the link's peer. That makes
+   the interface a security boundary -- adding an envelope to it grants its senders the
+   exemption. The signature context is `bluechat-group-message-v2`; a v1 build and a v2 build
+   cannot verify each other's group messages, which F0 has to handle properly.
 
    `senderId` is the stable per-install peer id: since M3 the install's Ed25519 public key,
    base64url (43 characters); a UUID for a build before M3. `PeerDirectory` maps transport
@@ -252,10 +280,12 @@ All traffic goes over one GATT characteristic. In both directions a payload is:
    ignores a field it does not know, both silently. So nothing newer than version 1 is sent to
    a peer unless its contact `supports()` the capability; otherwise send a readable fallback
    or offer nothing. Add a capability to `PeerProtocol.CAPABILITIES` in the same change that
-   teaches this build to receive it. Announced: `sealed` (F1) and `conversations` (M2). A
-   topic for a peer without `conversations` is refused rather than sent plain, in
-   `ConversationDirectory.createTopic` and again in `MessageSender`, which resolves the
-   topic's member and reads that contact (D9).
+   teaches this build to receive it. Announced: `sealed` (F1), `conversations` (M2), `groups`
+   (M4) and `interaction.vote` (M6). A topic for a peer without `conversations` is refused
+   rather than sent plain, in `ConversationDirectory.createTopic` and again in `MessageSender`,
+   which resolves the topic's member and reads that contact (D9); a group leaves out a contact
+   without `groups` at the picker. A vote falls back for a peer without `interaction.vote`, but
+   only its **question**, sent as ordinary text -- an answer would arrive as noise mid-chat.
 
 2. **Split into frames** (`Frame`, `Reassembler`) sized to the negotiated MTU (`MTU − 3`
    bytes per write). Each frame has a 10-byte big-endian header:
@@ -295,8 +325,8 @@ and the app never renames the adapter (defect #7, B4).
 
 ## Database
 
-Room KMP with the bundled SQLite driver, **schema version 12** (12 changed no table: it wiped
-contacts keyed on pre-M3 UUIDs):
+Room KMP with the bundled SQLite driver, **schema version 16** (16 added M6's
+`interaction_events`):
 
 | Table | Holds |
 |---|---|
@@ -304,12 +334,17 @@ contacts keyed on pre-M3 UUIDs):
 | `pending_messages` | outbox keyed on `conversationId`, drained on reconnect |
 | `contacts` | one row per peer id: `announcedName` (sent by the peer, untrusted), `nickname` (local, takes precedence), favourite, blocked, `lastTransportId`, `lastReachedAsServer` (which BLE role last reached the peer, defect #19) and the peer's announced `protocolVersion` + `capabilities` (M1, one text column, see `CapabilityColumn`). Looked up by **either** key: `contactId` or `lastTransportId`, because a chat's route argument is whichever was known when it was opened (defect #25) |
 | `conversations` | pinned/muted/archived flags, plus (M2) `kind` (`Direct`, `Topic`, `Group`), `title` and `ownerId`. A direct chat's row is created when a flag is first set; a topic's when the topic is. Last message, preview and unread count are computed in `ConversationDao.observeSummaries` (decision C1) |
-| `conversation_members` | a topic's *other* member (M2). We are never listed |
+| `conversation_members` | a topic's *other* member (M2), or a group's members (M4). We are never listed. Membership only ever **grows**: a fresh invite adds, and nothing removes (leaving is M6's later work) |
+| `group_relay` | M4 §4.4: a host's spool of what a member may have missed, keeping each author's envelope **whole** -- a rebuilt copy would not verify, since the signature covers the author's own `sentAt`. Relay state, not history: an export does not carry it |
+| `group_read` | M4 §4.4: who has read which group message, so the host can tally and tell the author |
+| `interaction_events` | M6 step 1: one row per interaction event, unique on `(conversationId, messageId)`. Append-only -- a voter who changes their mind leaves **both** answers here and `VoteState` picks the later one |
 
-**Conversation ids (M2):** a direct chat's id is the peer's id, locally, and goes over the
+**Conversation ids (M2, M4):** a direct chat's id is the peer's id, locally, and goes over the
 air as *no* id. A topic's id is a UUID chosen by its creator and travels in
-`Envelope.Text.conversationId`. The server's group thread is still `broadcast`; groups get
-real ids in M4.
+`Envelope.Text.conversationId`; since M4 a **group** has a real id of the same shape, with its
+host in `ownerId` and its members in `conversation_members`. The pre-M4 `broadcast` thread
+still exists beside them -- it has no membership and no host to resolve, which is why it keeps
+its own screen.
 
 `DeliveryStatus`: `Queued, Sending, Sent, Delivered, Read, Failed` (`Delivered` is not set
 yet). `ConnectionState`: `Disconnected, Connecting, Connected, Disconnecting, Reconnecting`.

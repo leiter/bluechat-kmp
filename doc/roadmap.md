@@ -1,24 +1,29 @@
 # Bluechat-KMP — Roadmap to a Standard Chat Application
 
-**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-26, `m3-identity-keys`
+**Started:** 2026-11-17 on `dev` (at `8f85e6a`) · **Last updated:** 2026-12-28, `m3-identity-keys`
 (`dev` was merged into `main` on 2026-11-18; documentation re-checked against the code on
-2026-12-18)
+2026-12-18 and again on 2026-12-28)
 
 **Branches:** `dev` and `m3-identity-keys` are the same commit and both are pushed; they have
 been kept in step since M4 began. Between them they carry M2, M3, F1, E4, the Bluetooth error
-pass, the iOS work, M5 and M4 §4.3–§4.6. Much of M4 **has** now run on phones — see
-`device-test-findings.md`, sessions five to nine — though F2 (iOS on a device) has not, and
-cannot here.
+pass, the iOS work, M5, the whole of M4 and M6 step 1. **M4 is complete and M6 step 1 is done,
+both verified on three phones** — see `device-test-findings.md`, sessions five to twelve.
+F2 (iOS on a device) has not run and cannot here; **iOS has run none of M4 or M6 at all**,
+since there is no Mac on this machine, so every bit of it is compile-verified only.
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
 B2, C1, C2, C3, C5, E4, B5, the code side of F2 (2026-12-02), the code side of M1 and
 connect-from-a-disconnected-chat (2026-12-04); on 2026-12-07, in code only: iOS server state
 restoration and the unread badge (F2), and the
 Bluetooth error pass (see Deferred), and **F1, end-to-end encryption of each link**
-(`design-f1-encryption.md`; unit-tested on both crypto providers, not device-verified), and
+(`design-f1-encryption.md`; unit-tested on both crypto providers, and exercised on phones in
+every session since, though never tested as its own subject -- see F1), and
 E4's direct reply from a notification; on 2026-12-26, the
 `conversations` capability and the topic guard (D9, code only), E4's reply from a notification
-**device-verified** in both roles, reconnect by identity, and defects #23 and #25.
+**device-verified** in both roles, reconnect by identity, and defects #23 and #25; on
+2026-12-27, M5 (export and import, §6.3 included) and M4 §4.3–§4.6, both verified on phones;
+on **2026-12-28, the rest of M4** (adding people to a group) **and M6 step 1** (yes/no votes),
+each verified on three phones, with defect #44 found and fixed there.
 
 **#15 and #16 are both fixed and device-verified** (`device-test-findings.md`). #15
 (server→client messaging broken because the GATT server never receives `onMtuChanged`) was
@@ -449,7 +454,16 @@ This is what makes the app *feel* like a chat app rather than a demo.
   service UUID can connect and write into a conversation. A pairing handshake plus end-to-end
   encryption (X25519 + ChaCha20-Poly1305) is table stakes before this carries real
   conversations.
-  **CODE DONE (2026-12-07), not device-verified.** The handshake half was M3. F1 adds an
+  **CODE DONE (2026-12-07). Exercised on hardware ever since, though never the subject of a
+  test of its own.** The claim "not device-verified" stood here far too long: once two F1 builds
+  are talking, `LinkGate.admit` refuses plaintext on a sealed link, and both sides seal
+  everything after the handshake -- so if sealing were broken between two such builds, nothing
+  would cross at all. Messages have crossed in every device session since, three phones
+  included, which means the seal/open path ran each time. What has *not* been done is a test
+  aimed at F1 itself: no capture confirming the bytes on the air are ciphertext, no downgrade
+  attempt by a real peer, and the replay window is unit-tested only. The chat's "Encrypted"
+  badge is not the evidence -- it follows the contact's announced capability, and is shown only
+  while connected precisely because of that (see `PeerIdentity`). The handshake half was M3. F1 adds an
   ephemeral X25519 key to each `Hello`, signs both keys into the profiles (transcript v2),
   derives two directional keys with HKDF-SHA256, and seals everything after the handshake as
   `Envelope.Sealed` (ChaCha20-Poly1305, a 64-wide replay window). Capability `sealed`; a
@@ -502,8 +516,10 @@ This is what makes the app *feel* like a chat app rather than a demo.
   2026-12-07: the iOS `bleLog` passed Kotlin strings to `NSLog`'s `%@` through C varargs, which
   crashed the process (SIGSEGV) whenever it logged; it now logs one preformatted string. Found
   by the first run of the unit tests on the iOS simulator; the app may have hit it too.
-- **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-26).**
-  `shared/src/commonTest` has **542 tests in 51 files**, all passing, run with
+- **F3. Tests.** **PARTLY DONE (2026-12-02, counts re-checked 2026-12-28).**
+  **542 tests in 49 files**, all passing: 45 files in `shared/src/commonTest` and 4 of
+  Robolectric DAO tests in `shared/src/androidUnitTest`, which are the only ones that open a
+  real Room database and run the real SQL. Run with
   `./gradlew :shared:testDebugUnitTest`: the protocol (framing, reassembly, envelope codec),
   `ChatRepositoryImpl`, `Contact`, `IncomingMessageCoordinator`, `PresenceTracker`,
   `ConversationVisibility`, the client inbound stream (`InboundMessagesTest`), the server
@@ -559,7 +575,7 @@ Tracked in claude-mem work state as `deferred-debts`, so it resurfaces at sessio
 |------|------------------|-----------------------|
 | **Database durability: migrations, schemas, snapshots** | Not a concern while the only installs are the two test phones. | **F0 — release preparation.** See below; deliberately not touched before then. |
 | **C4 pagination** | A whole-history `Flow<List<…>>` into a `LazyColumn` is fine at 30 messages. | Histories in the hundreds, or a visible scroll stutter. |
-| **Seeded database fixtures** | Parked indefinitely (user, 2026-11-18). Every test builds its world from fakes; no test opens a real Room database. | No date. Revisit only if something a fixture would have caught actually bites — the `ConversationDao` summary join is the exposed surface. |
+| **Seeded database fixtures** | Parked indefinitely (user, 2026-11-18), and **no longer true as written**: four Robolectric classes in `androidUnitTest` now open a real Room database and run the real SQL (`ConversationDaoTest`, `GroupMembersDaoTest` and the others). What is still parked is a *shared fixture* — each of those builds its own world. | No date. Revisit only if something a fixture would have caught actually bites — the `ConversationDao` summary join is the exposed surface. |
 | **`DeliveryStatus.Delivered`** | Never set; the status jumps `Sent` → `Read`. | Needs a transport-level ack distinct from the read receipt. |
 | **Read receipts from the server's Group Chat** | A message mirrored into `broadcast` does not record which client sent it, so there is no one to address a receipt to. | If group chat gets real use: store the sender's peer id on mirrored rows. |
 | **Typing indicator on server screens** | Wired client-side only. | Cheap; fold into B/C when touching those screens. |
@@ -896,6 +912,24 @@ Verified on the devices: the chat that read `Chat · Not connected` now reads
 and filed under the peer instead of `Failed` under a dead address. The group thread is
 unaffected — it is keyed on `broadcast`, and `sendToAll` needs no identity.
 
+### M4 — complete 2026-12-28, verified on three phones
+
+All of §4.3–§4.6 is built and has run on hardware: topics and groups started from the app, a
+group's name and a topic's name travelling (`conversation-update`, #43), the host's relay and
+backlog, read counts tallied by the host, one chat screen for both BLE roles, and adding people
+to a group that already exists.
+
+**Adding people needed no new envelope**, which is the part worth remembering: a group's invite
+already carries the whole membership and `insertMembers` ignores a conflict, so a member's copy
+*grows* when a fresh invite names somebody new. The host guard lives in SQL beside
+`nameTopicOwnedBy`'s. Everyone is told, not only the newcomer -- a group message is accepted
+from a member and nobody else, so a member who never hears the new membership treats the
+newcomer as somebody shouting from outside. Membership only grows; removing somebody is
+leaving, which belongs to M6.
+
+**Open and deliberate:** a member added to a group that already has an audience is given what
+was said before they joined. That falls out of the spool and nobody has decided it is right.
+
 ### M5 — export and import — DONE 2026-12-27, verified on hardware (§6.3 included)
 
 Both bundle kinds, as decided: **Identity** (key pair and display name) and **Full** (that plus
@@ -920,3 +954,26 @@ refusal to import into an app that already has an identity or a history, and 19 
 **What is not:** any UI, the platform file I/O (share sheet, document picker), import at first
 launch, and "Remove this identity from this phone" (§6.3). Nothing calls `BackupService` yet,
 so none of this has run on a device.
+
+### M6 step 1 — yes/no votes — DONE 2026-12-28, verified on three phones
+
+Design: `doc/design-m6-votes.md`. Schema 15 → 16 for `interaction_events`; capability
+`interaction.vote`; envelope `interaction`.
+
+**A vote is events, not a message.** `VoteState` is a pure function of the events received so
+far, so every device reaches the same tally and none of the rules needs a radio to test. Anyone
+in a conversation may ask; only the asker's `close` counts; the last answer from a voter wins,
+tied on message id so two phones agree; an unknown event type or choice is kept and ignored.
+On the phones a voter changing their mind left **both** answers in the log with every device
+picking the later one, which is the design working rather than a tidy special case.
+
+Two things this cost, both recorded where they bite: `Envelope.Relayable` is now a **security
+boundary** (`LinkGate` admits a foreign `senderId` for anything relayable that is properly
+signed, so adding an envelope to that interface grants its senders the exemption), and the
+author-signature context moved to `bluechat-group-message-v2`, so v1 and v2 builds cannot
+verify each other's group messages -- F0 has to handle that properly.
+
+**Open and deliberate:** hidden answers (D7) are deferred to estimation, where they are the
+point; a vote has no closing time, because every device would have to agree on when it had
+passed and the only clocks here are each author's own; and a member closing somebody else's
+vote cannot be reached from the UI at all, so that rule is covered only in the simulation.

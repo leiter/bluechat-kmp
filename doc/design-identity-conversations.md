@@ -1,8 +1,10 @@
 # Design: identity, conversations and protocol versions
 
-**Status:** proposal of 2026-12-03. **M1–M3 are implemented** (2026-12-04 to 2026-12-07; each
-has an "As built" note), M4–M6 are not. Open questions are marked **Decide** and collected at
-the end.
+**Status:** proposal of 2026-12-03. **M1–M5 are implemented** (2026-12-04 to 2026-12-28; each
+has an "As built" note), and so is **M6 step 1**, yes/no votes, which has its own design in
+`doc/design-m6-votes.md`. The rest of M6 -- estimation, games, leaving a group -- is not.
+M4 and M5 are hardware-verified on three phones; none of M4 or M6 has run on iOS. Open
+questions are marked **Decide** and collected at the end.
 
 **Why now:** three things the app wants next all rest on the same foundations:
 - moving to a new phone (identity and data portability);
@@ -131,6 +133,20 @@ data class Typing(senderId, isTyping, val conversationId: String? = null)
   which is what de-duplication uses.
 
 ### 4.3 A new envelope for conversation changes
+
+> **As built (M4, 2026-12-27/28).** The envelope shipped as `@SerialName("conversation-update")`
+> carrying only `conversationId` and `title`: naming is the only change it makes. **Only an
+> owner names its own conversation** -- the owner is the link's peer, never a name off the
+> envelope, and `nameTopicOwnedBy` matches on `ownerId` *and* `kind = 'Topic'`, so a peer can
+> neither rename a topic of ours nor reach a group through that door. An update for a topic we
+> have not heard of creates it, so a name can arrive before the first message.
+>
+> **Membership changes needed no envelope at all.** A group's `GroupInvite` already carries the
+> whole membership and `insertMembers` ignores a conflict, so a member's copy *grows* when a
+> fresh invite names somebody new, and the host announces to **everyone** rather than only the
+> newcomer -- a group message is accepted from a member and nobody else, so a member who never
+> hears the new membership treats the newcomer as an outsider. Membership only grows; removing
+> somebody is leaving, which M6 has not built.
 
 ```kotlin
 @SerialName("conversation")
@@ -457,6 +473,17 @@ an import — ends in a screen state that offers nothing but a restart (`AppRest
 Only the part that §3–§5 must make room for. Each feature gets its own short design when it
 is built.
 
+> **As built (M6 step 1, 2026-12-28): yes/no votes.** See `doc/design-m6-votes.md`. The
+> envelope below gained two fields it could not do without: **`sentAt`**, because the relay and
+> the ordering rules both need the author's own clock, and **`authorSignature`**, because a
+> host relays an event exactly as it relays a message, so the receiver must be able to check
+> who wrote it. With those it became `Envelope.Relayable` alongside `Text` -- which makes that
+> interface a security boundary, since `LinkGate` admits a foreign `senderId` for anything in
+> it that verifies. Events are kept append-only in `interaction_events` and folded by
+> `VoteState`, a pure function, so every device reaches the same tally; a voter who changes
+> their mind leaves both answers on record. `reveal` is not implemented: hiding answers is
+> D7's question and belongs to estimation.
+
 ```kotlin
 @SerialName("interaction")
 data class Interaction(
@@ -496,15 +523,15 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 
 | | Step | Contains | Why here |
 |---|---|---|---|
-| **M1** | Protocol versions | §3: `protocol` and `capabilities` in `Profile`, stored per contact, fallback rule, e2e "old build" case | Small, and every later step depends on it |
-| **M2** ✅ | Conversation ids, plumbing only | §4.2, §4.5, §4.6: schema, `conversationId` on the wire, topics received, stored and answered. **No new UI**; the app looks the same. *As built:* the group keeps `broadcast` and the chat ViewModels stay two (topics via `?topic=`); the `conversations` capability waits for M4 | The biggest refactor; it is easiest while behaviour does not change. The e2e tests prove it |
+| **M1** ✅ | Protocol versions | §3: `protocol` and `capabilities` in `Profile`, stored per contact, fallback rule, e2e "old build" case | Small, and every later step depends on it |
+| **M2** ✅ | Conversation ids, plumbing only | §4.2, §4.5, §4.6: schema, `conversationId` on the wire, topics received, stored and answered. **No new UI**; the app looks the same. *As built:* the group keeps `broadcast` and the chat ViewModels stay two (topics via `?topic=`); the `conversations` capability waits for M4. **Both were superseded by M4**: there is one chat screen now (§4.6), and the capability is announced | The biggest refactor; it is easiest while behaviour does not change. The e2e tests prove it |
 | **M3** ✅ | Keys and handshake | §5: spike and library choice, key per install, the id is the public key, signed `Profile`, fingerprint on the contact screen. *As built:* see §5.5 | Changes every stored peer id. That is free under the wipe rule, and must happen before F0 |
-| **M4** | Topics and groups for real | §4.3, §4.4: announce `conversations`, `ConversationUpdate`, topics created by either side, groups with real ids, relay through the host, signed relayed messages, several groups, the host holding messages for offline members (D3), UI to create topics and groups and manage members | Needs M2 (ids) and M3 (signatures for relayed messages) |
-| **M5** | Export and import | §6: Identity and Full bundles, passphrase, import at first launch | Needs M3 (there is a key to move) and M2 (the shape of the data is final) |
-| **M6** | Interactions | §7, with yes/no votes as the first kind; then estimation, then a game | Needs M1 (capabilities) and M2 (conversation ids); groups (M4) are where votes are most useful |
+| **M4** ✅ | Topics and groups for real | §4.3, §4.4: announce `conversations`, `ConversationUpdate`, topics created by either side, groups with real ids, relay through the host, signed relayed messages, several groups, the host holding messages for offline members (D3), UI to create topics and groups and manage members | Needs M2 (ids) and M3 (signatures for relayed messages) |
+| **M5** ✅ | Export and import | §6: Identity and Full bundles, passphrase, import at first launch | Needs M3 (there is a key to move) and M2 (the shape of the data is final) |
+| **M6** ◐ | Interactions | §7, with yes/no votes as the first kind; then estimation, then a game. *Step 1 (votes) is built and hardware-verified*, `doc/design-m6-votes.md`; estimation and games are not, and neither is leaving a group | Needs M1 (capabilities) and M2 (conversation ids); groups (M4) are where votes are most useful |
 
-- **F0 comes after M5.** The schema is then the one that stays, and a migration chain starts
-  from it.
+- **F0 comes after M5** -- in practice after M6's schema work too, since step 1 took the schema
+  to 16. It is then the one that stays, and a migration chain starts from it.
 - **F1** (encryption) can start once M3 is in; it continues the handshake.
 - **The two-phone retest of the robustness batch comes before M1.** All of this runs on that
   transport.
@@ -531,8 +558,10 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 
 ## 10. Decisions
 
-D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07, D9 on 2026-12-26 (marked
-**Decided** below). D5 and D7 are still open, and D8 (F1) is proposed.
+D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07, D9 on 2026-12-26, D10 on
+2026-12-27 (marked **Decided** below). D5 was decided in the building of M5 (both bundle kinds
+shipped). **D7 is still open** and is now the thing standing in front of estimation. D8 (F1) is
+proposed and implemented that way.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -540,9 +569,10 @@ D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07, D9 on 2026-12-26 (m
 | D2 | Peer id = the public key, or a hash of it? | **Decided: the key itself** |
 | D3 | Group messages to members who are offline: host stores and forwards, or connected members only? | **Decided: the host holds them** and sends them on reconnect; in M4 |
 | D4 | Unverified peers (old builds): allowed with a label until F0, or refused now? | **Decided: allowed until F0**, labelled "Unverified" |
-| D5 | Export bundles: Identity and Full, or Full only? | Both |
+| D5 | Export bundles: Identity and Full, or Full only? | **Decided: both**, and both shipped in M5 |
 | D6 | Crypto library | **Decided: `cryptography-kotlin` 0.6.0** (BouncyCastle provider on Android, CryptoKit on iOS). It needed Kotlin 2.3, so M3 moved the project to Kotlin 2.3.21. See §5.5 |
-| D7 | Hidden votes: held by the host, or commit-reveal? | Decide when designing estimation (M6) |
+| D7 | Hidden votes: held by the host, or commit-reveal? | Still open, and now **the blocker in front of estimation**. M6 step 1 deliberately did not touch it: a yes/no vote is open, so nothing had to be hidden, and `reveal` was left out of the event kinds rather than guessed at. Note the host is already trusted to count read receipts honestly, which is the weaker of the two arguments for holding answers |
 | D8 | F1: verified M3 builds (no `sealed`): allowed unsealed until F0, or refused? | Allowed until F0, labelled "Verified, not encrypted", as D4. Implemented that way; open to confirm. See `design-f1-encryption.md` |
 | M5-1 | Argon2id and XChaCha20-Poly1305 are not available on both platforms. Take a new dependency, or use what is there? | **Decided: use what is there** — PBKDF2-HMAC-SHA512 at 210 000 iterations and ChaCha20-Poly1305. `cryptography-kotlin` 0.6.0 offers PBKDF2, HKDF and ChaCha20-Poly1305; CryptoKit has no Argon2id, so no JVM-side provider could have fixed iOS. PBKDF2 resists custom hardware less well than Argon2id, and that is the real cost; a hand-rolled or thinly-maintained Argon2id guarding a private key was judged the worse trade. The KDF is named in the header, so a later format can move to Argon2id without orphaning old files |
 | D9 | A topic with a peer whose build predates M2: send it anyway, send it as prefixed plain text, or do not offer it? | **Decided: do not offer it.** M2 shipped topics on the wire without announcing or checking a capability, which §3's rule forbids. `conversations` is now in `PeerProtocol.CAPABILITIES`, `ConversationDirectory.createTopic` returns `null` for a peer that lacks it, and `MessageSender` refuses a topic send outright (the peer may have *downgraded* since the topic was made). A prefixed plain-text fallback was rejected: the peer's reply would come back with no id and land in the direct chat, so the thread would only half exist. M4's UI must hide the affordance for such a contact |
+| D10 | A relayed group message: can the host be stopped from rewriting it? | **Decided: no, but it can be stopped from forging one.** §4.4 claimed the host "forwards the unchanged envelope" and "cannot rewrite it"; both are false under F1, because the host holds a separate session with each member and must open and re-seal. A hosted group therefore means **the host reads every message**, which follows from the topology and no signature changes. What was added is `authorSignature` on `Envelope.Text` (now on `Relayable`, so on `Interaction` too), signed over the author's own bytes and checked by the receiver against the key that *is* the `senderId` -- so the host cannot put words in a member's mouth, though it can still drop them. See the roadmap's M4 entry |

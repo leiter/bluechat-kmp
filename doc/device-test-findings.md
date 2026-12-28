@@ -2262,10 +2262,17 @@ real query reads the `conversations` table.
 
 Carried here so it is in one place rather than spread across commit messages.
 
+**Kept current** -- last reviewed 2026-12-28, after M6 step 1.
+
 | What | Where | Why it is left |
 |---|---|---|
-| A group's membership never shrinks | `rememberGroup` | Nobody is removed on the strength of a message; leaving a group is M6. |
-| iOS has run none of M4 | — | No Mac here. Compiled only, as for every milestone since M1. |
+| A group's membership never shrinks | `rememberGroup`, `addMembersToGroupWeHost` | Nobody is removed on the strength of a message; leaving a group is M6's later work, not built. |
+| iOS has run none of M4 or M6 | — | No Mac here. Compiled only, as for every milestone since M1. |
+| A member added to a group that already has an audience is given what was said before they joined | `PeripheralServerCore.groupBacklog` | Falls out of the spool, which is keyed on the group and not on when anybody joined. **Nobody has decided this is right**; it is the one open question M4 §4.3 left behind. Untested on phones. |
+| `Routes.selectedConversationId` resolves the legacy `BROADCAST` route with `conversations.firstOrNull { it.isGroup }` | `Routes.kt` | Now also matches a real M4 group, so on a two-pane tablet the wrong row can be highlighted while the `broadcast` thread is open. A one-line fix (`it.isGroup && it.hostId == null`); cosmetic, and nothing else reads it. |
+| A member closing somebody else's vote cannot be reached from the UI | `VoteCard` | Members are not offered the button, so the rule that their `close` is ignored is covered only in `GroupVoteE2eTest`, where an event can be sent directly. The rule is enforced on every device, not by whoever receives it first. |
+| A v1 build and a v2 build cannot verify each other's group messages | `AuthorSignature.CONTEXT` | M6 step 1 moved the signing context to `bluechat-group-message-v2` when `Interaction` joined `Relayable`. Harmless while every phone is rebuilt together; **F0 has to handle it properly.** |
+| The Huawei tablet's BLE will not reconnect after a disconnect until its app is restarted | — | Three device sessions running (2026-12-27, and twice on 2026-12-28). Not provoked by any of our code that we can see, and it clears every time with `am force-stop` plus a relaunch. Worth a look if it ever happens on the Pixels. |
 
 ## De-duplication by `messageUuid` (2026-12-27)
 

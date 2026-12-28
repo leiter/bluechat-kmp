@@ -4,10 +4,13 @@ BLE peer-to-peer chat app. Kotlin Multiplatform with Compose Multiplatform UI, f
 (primary) and iOS. Read `README.md` for setup. For status and decisions, `doc/roadmap.md`
 is the source of truth. `doc/plan.md` Part 1 is the architecture reference (routes, wire
 protocol, GATT, schema). Its Part 2 is history.
-`doc/design-identity-conversations.md` is the identity/conversations phase. M1–M3 are
-implemented (protocol versions, conversation ids, identity keys; see each "As built" note).
-M5 (export and import) is implemented and hardware-verified. M4 and M6 (topics and groups for
-real, interactions) are still proposals; do not describe them as existing.
+`doc/design-identity-conversations.md` is the identity/conversations phase; M6's votes have
+their own short design in `doc/design-m6-votes.md`. **M1–M5 are implemented** (protocol
+versions, conversation ids, identity keys, topics and groups, export and import; see each
+"As built" note), and M4 and M5 are hardware-verified on three phones. **M6 step 1 (yes/no
+votes) is implemented and hardware-verified**; the rest of M6 -- estimation, games, leaving a
+group -- is still a proposal. F1 (sealing) is implemented and has run on phones throughout,
+F0 (durability and real migrations) is the release gate and is deliberately *not* done.
 
 ## Build and verify
 
@@ -117,12 +120,15 @@ real, interactions) are still proposals; do not describe them as existing.
   `capabilities` (M1), stored on the contact. Check `Contact.supports(...)` before sending
   anything newer than version 1, and fall back otherwise. Add a capability to
   `PeerProtocol.CAPABILITIES` in the same change that teaches this build to receive it.
-  Announced so far: `sealed` (F1) and `conversations` (M2). A topic is refused for a peer
+  Announced so far: `sealed` (F1), `conversations` (M2), `groups` (M4) and
+  `interaction.vote` (M6). A topic is refused for a peer
   without `conversations` in two places (D9) — `ConversationDirectory.createTopic` returns
   `null`, and `MessageSender` drops a topic send for a peer that has since *downgraded*,
   because `recordProtocol` replaces a contact's capabilities rather than merging them.
-- **Wire protocol** (`data/protocol/`): payload = JSON `Envelope` (`hello`, `text`, `profile`,
-  `read`, `typing`, and F1's `sealed` around the last three), split into frames with a 10-byte header (`Frame.kt` documents the layout),
+- **Wire protocol** (`data/protocol/`): payload = JSON `Envelope` -- `hello`, `profile`,
+  `text`, `read`, `typing`, `group-invite`, `sync`, `conversation-update`, `group-read`,
+  `interaction` (M6), and F1's `sealed` around everything but the first two -- split into
+  frames with a 10-byte header (`Frame.kt` documents the layout),
   reassembled by `Reassembler`. Decode UTF-8 only after reassembly. Writes use
   `WriteType.WithResponse`, because the characteristic has no write-without-response.
 - **The server addresses a client by identity.** `BlePeripheralServer.sendTo` and
@@ -301,8 +307,9 @@ real, interactions) are still proposals; do not describe them as existing.
   tested through a fake that has them.** `MessageSender.reply` sent every group through
   `broadcast` (to whoever is connected, naming no conversation) until M4 step 4; it now mirrors
   `Routes.forConversation`. No test could catch it, because `InMemoryConversationFlags` marked
-  `isGroup` only for the literal id `broadcast`. `doc/device-test-findings.md` ends with a table
-  of what is knowingly left unfixed -- read it before assuming a gap is news.
+  `isGroup` only for the literal id `broadcast`. `doc/device-test-findings.md` has a table under
+  **"Open, and deliberately not fixed"** -- it is kept current, and it is not at the end of the
+  file, since device sessions are appended after it. Read it before assuming a gap is news.
 - **A group's read receipts go to the host, which counts** (M4 §4.4 step 4). A member's
   `ReadReceipt` carries the group, and the host records it in `group_read`, counts, and sends
   the author an `Envelope.GroupRead` with readers and a denominator. It does **not** relay the
@@ -559,3 +566,23 @@ wire format or platform boundaries changed, and add an
 entry to the Decisions log if a design choice was made. Record defects found on a device in
 `doc/device-test-findings.md` with the same structure as the existing entries: where, root
 cause, fix, re-verified.
+
+**The things that actually went stale** (found in a doc pass on 2026-12-28, after four
+milestones' worth of drift), so check these by name rather than trusting that a commit
+remembered them:
+
+| When you… | Also update |
+|---|---|
+| finish or start a milestone | **the status paragraph at the top of this file** — it said "M4 and M6 are still proposals; do not describe them as existing" while both were built and on phones, which misinforms every session that reads it first |
+| add an envelope | the table in `plan.md` §Wire protocol *and* the envelope list in this file. Five had accumulated unlisted |
+| add a capability | the "Announced so far" list in both files. Two were missing |
+| bump the schema | the version **and** the table list in `plan.md` §Database (it said 12 at schema 16, and four tables were missing) |
+| add or remove a route | the tree in `plan.md` §Navigation routes. It still documented `server/chat/{clientId}`, which M4 deleted |
+| leave something knowingly unfixed | the table under "Open, and deliberately not fixed" in `device-test-findings.md`. It is **not** at the end of that file — sessions are appended after it |
+| change the test count | this file's build line *and* roadmap F3, which also names how many files and which source sets |
+
+A status line is worse than no line when it is wrong: "not device-verified" sat on F1 long
+after every device session had been exercising it, and "no test opens a real Room database"
+sat in the roadmap after four Robolectric DAO classes began doing exactly that. When a claim
+like that is found to be stale, say what *is* true and what is still genuinely untested,
+rather than deleting the caveat.
