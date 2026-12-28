@@ -111,6 +111,9 @@ interface BleController {
      */
     suspend fun sendInteraction(draft: InteractionDraft): Boolean
 
+    /** M6: tells this link's peer -- our host -- that we have left [conversationId]. */
+    suspend fun sendGroupLeave(conversationId: String, memberId: String): Boolean
+
     suspend fun sendGroupSync(conversationId: String, since: Long)
 
     fun release()

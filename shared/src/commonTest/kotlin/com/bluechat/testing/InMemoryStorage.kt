@@ -175,8 +175,40 @@ class InMemoryContactDao : ContactDao {
     override suspend fun setFavourite(contactId: String, favourite: Boolean) =
         updateRow(contactId) { it.copy(isFavourite = favourite) }
 
-    override suspend fun setBlocked(contactId: String, blocked: Boolean) =
+    override suspend fun setBlocked(contactId: String, blocked: Boolean): Int {
+        val present = rows.value.containsKey(contactId)
         updateRow(contactId) { it.copy(isBlocked = blocked) }
+        return if (present) 1 else 0
+    }
+
+    override suspend fun insertIfNew(contact: ContactEntity): Long {
+        if (rows.value.containsKey(contact.contactId)) return -1
+        rows.update { it + (contact.contactId to contact) }
+        return 1
+    }
+
+    /**
+     * The same rule as `ContactDao.block`'s SQL, written a second time on purpose -- the e2e
+     * tests run through this fake, so a fake that only updated an existing row would have let
+     * the defect it was written for pass.
+     */
+    override suspend fun block(contactId: String, blocked: Boolean, now: Long) {
+        if (setBlocked(contactId, blocked) == 0 && blocked) {
+            insertIfNew(
+                ContactEntity(
+                    contactId = contactId,
+                    announcedName = null,
+                    nickname = null,
+                    lastTransportId = contactId,
+                    firstSeenAt = now,
+                    lastSeenAt = now,
+                    isFavourite = false,
+                    isBlocked = true,
+                )
+            )
+            setBlocked(contactId, true)
+        }
+    }
 
     override suspend fun setNickname(contactId: String, nickname: String?) =
         updateRow(contactId) { it.copy(nickname = nickname) }
@@ -361,6 +393,24 @@ class InMemoryConversationDirectory(
         seedGroup(id, hostId = localPeerId, members = members, title = title)
         return known[id]
     }
+
+    override suspend fun removeMember(conversationId: String, memberId: String) {
+        val existing = known[conversationId] ?: return
+        known[conversationId] = existing.copy(members = existing.members - memberId)
+    }
+
+    private val left = mutableMapOf<String, Long>()
+
+    /** The same rule as `ConversationDao.markLeft`: a group, and not one we had already left. */
+    override suspend fun markLeft(conversationId: String): Boolean {
+        val existing = known[conversationId] ?: return false
+        if (existing.kind != ConversationKind.Group) return false
+        if (left.containsKey(conversationId)) return false
+        left[conversationId] = 1L
+        return true
+    }
+
+    override suspend fun leftAt(conversationId: String): Long? = left[conversationId]
 
     override suspend fun addToGroup(conversationId: String, members: List<String>): ConversationInfo? {
         val existing = known[conversationId] ?: return null

@@ -92,6 +92,14 @@ sealed interface PeerMessage {
         val title: String?,
     ) : PeerMessage
 
+    /** M6: [memberId] has left [conversationId]. [peerId] is who said so -- the link's peer. */
+    data class GroupLeave(
+        override val transportId: String,
+        override val peerId: String,
+        val conversationId: String,
+        val memberId: String,
+    ) : PeerMessage
+
     data class GroupInvite(
         override val transportId: String,
         override val peerId: String,

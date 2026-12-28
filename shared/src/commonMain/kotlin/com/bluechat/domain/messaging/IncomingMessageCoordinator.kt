@@ -3,6 +3,7 @@ package com.bluechat.domain.messaging
 import kotlin.uuid.Uuid
 import com.bluechat.data.ble.bleLog
 import com.bluechat.data.conversation.GroupReadTally
+import com.bluechat.domain.group.GroupDeparture
 import com.bluechat.domain.conversation.GroupInvites
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.ConversationDirectory
@@ -174,6 +175,27 @@ class IncomingMessageCoordinator(
                     ownerId = message.peerId,
                     title = message.title,
                 )
+            }
+
+            is PeerMessage.GroupLeave -> {
+                // The rules live in `GroupDeparture`, not here: who may say this differs by
+                // whether we host the group, and getting it wrong lets one member evict
+                // another. `message.peerId` is the gate's peer, never a name off the envelope.
+                val info = conversationDirectory.find(message.conversationId)
+                when (val verdict = GroupDeparture.verdict(info, message.peerId, message.memberId, identity.peerId)) {
+                    is GroupDeparture.Verdict.Refuse ->
+                        bleLog("Intake", "dropped a departure: ${verdict.because}")
+
+                    is GroupDeparture.Verdict.Remove -> {
+                        conversationDirectory.removeMember(message.conversationId, verdict.memberId)
+                        // As the host we are the only one who can tell the rest, and they need
+                        // telling or they keep accepting the leaver as a member -- and keep
+                        // being told a read count out of a denominator that counts them.
+                        if (info?.ownerId == identity.peerId) {
+                            server.announceDeparture(message.conversationId, verdict.memberId)
+                        }
+                    }
+                }
             }
 
             is PeerMessage.GroupInvite -> {

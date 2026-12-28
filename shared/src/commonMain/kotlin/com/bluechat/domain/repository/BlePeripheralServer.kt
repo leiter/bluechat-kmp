@@ -89,6 +89,15 @@ interface BlePeripheralServer {
 
     suspend fun sendGroupInvite(peerId: String, conversationId: String, title: String?, members: List<String>)
 
+    /**
+     * M6: tells every remaining member of a group **we host** that [memberId] has left.
+     *
+     * Not sent to the leaver: they know, and their copy is already marked. Skipped for a member
+     * whose build lacks `groups.leave`, which keeps a stale membership list -- harmless, because
+     * the host has stopped relaying the leaver either way.
+     */
+    suspend fun announceDeparture(conversationId: String, memberId: String)
+
     suspend fun sendReadReceipt(peerId: String, messageId: String, conversationId: String? = null)
 
     fun release()

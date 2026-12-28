@@ -142,6 +142,15 @@ class ConversationDirectoryImpl(
         return groupsWeHost().firstOrNull { it.conversationId == conversationId }
     }
 
+    override suspend fun removeMember(conversationId: String, memberId: String) {
+        dao.deleteMember(conversationId, memberId)
+    }
+
+    override suspend fun markLeft(conversationId: String): Boolean =
+        dao.markLeft(conversationId, Clock.System.now().toEpochMilliseconds()) > 0
+
+    override suspend fun leftAt(conversationId: String): Long? = dao.leftAt(conversationId)
+
     override suspend fun groupsWeHost(): List<ConversationInfo> =
         dao.groupsWeHost(identity.peerId).map {
             ConversationInfo(

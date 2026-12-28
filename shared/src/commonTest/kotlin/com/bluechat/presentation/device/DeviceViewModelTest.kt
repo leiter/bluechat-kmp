@@ -461,6 +461,8 @@ class FakeBleController : BleController {
     /** M4: what this fake was asked to catch up on, as (conversationId, since). */
     val groupSyncs = mutableListOf<Pair<String, Long>>()
 
+    override suspend fun sendGroupLeave(conversationId: String, memberId: String): Boolean = true
+
     override suspend fun sendInteraction(draft: InteractionDraft): Boolean = true
 
     override suspend fun sendConversationUpdate(conversationId: String, title: String?) = Unit

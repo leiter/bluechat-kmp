@@ -14,6 +14,7 @@ import com.bluechat.domain.interaction.Choice
 import com.bluechat.domain.interaction.InteractionSender
 import com.bluechat.domain.interaction.InteractionStore
 import com.bluechat.domain.interaction.Votes
+import com.bluechat.domain.group.GroupLeaving
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.model.ConnectionState
 import com.bluechat.domain.model.Conversation
@@ -76,6 +77,8 @@ class ChatViewModel(
     private val interactions: InteractionStore? = null,
     private val interactionSender: InteractionSender? = null,
     private val identity: LocalIdentity? = null,
+    /** M6: leaving a group. Null where the action is not offered. */
+    private val groupLeaving: GroupLeaving? = null,
 ) : ViewModel() {
 
     private val error: Flow<String?> = radio?.state
@@ -299,6 +302,20 @@ class ChatViewModel(
         // people to it (M4 §4.3). Looked up once: a group's host never changes.
         viewModelScope.launch {
             hostedGroup()?.let { id -> _uiState.value = _uiState.value.copy(hostedGroupId = id) }
+        }
+
+        // Whether this screen is a group we could leave (M6). Not the same question as hosting
+        // it: a host may not leave, so the two are mutually exclusive by construction.
+        viewModelScope.launch {
+            val id = topicId ?: transportId
+            val info = conversationDirectory?.find(id)
+            if (info?.kind == ConversationKind.Group && info.ownerId != identity?.peerId) {
+                val left = conversationDirectory.leftAt(id) != null
+                _uiState.value = _uiState.value.copy(
+                    leavableGroupId = id.takeUnless { left },
+                    hasLeft = left,
+                )
+            }
         }
 
         // NOTE: this screen deliberately does NOT subscribe to inbound chat messages.
@@ -575,6 +592,24 @@ class ChatViewModel(
         // In the controller's own scope, not viewModelScope: leaving the chat clears this
         // ViewModel, and the disconnect must not be cancelled with it (#16).
         bleController.disconnectIntentionally()
+    }
+
+    /**
+     * M6: leaves this group. The screen stays open on the history, with the composer gone --
+     * closing it as well would make a mis-tap unrecoverable, and the messages are still ours.
+     */
+    fun leaveGroup() {
+        val id = _uiState.value.leavableGroupId ?: return
+        viewModelScope.launch {
+            when (groupLeaving?.leave(id)) {
+                is GroupLeaving.Outcome.Left ->
+                    _uiState.value = _uiState.value.copy(leavableGroupId = null, hasLeft = true)
+                // Both refusals leave the screen as it is. `HostCannotLeave` cannot be reached
+                // from here -- `leavableGroupId` is null for a group we host -- and is handled
+                // rather than ignored so that a future caller is not silently wrong.
+                else -> Unit
+            }
+        }
     }
 
     override fun onCleared() {

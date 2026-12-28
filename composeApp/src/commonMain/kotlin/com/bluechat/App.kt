@@ -256,6 +256,9 @@ private fun AppNavHost(
                 onStartVote = viewModel::startVote,
                 onAnswerVote = viewModel::answerVote,
                 onCloseVote = viewModel::closeVote,
+                // M6: offered only for a group we are a member of -- the ViewModel decides, and
+                // a group we host has no such id.
+                onLeaveGroup = viewModel::leaveGroup,
                 onLeave = {
                     viewModel.disconnect()
                     navController.popBackStack()

@@ -567,6 +567,8 @@ class FakePeripheralServer : BlePeripheralServer {
     /** M6: events this phone sent as the server, as (peerId or null for a group, draft). */
     val sentInteractions = mutableListOf<Pair<String?, InteractionDraft>>()
 
+    override suspend fun announceDeparture(conversationId: String, memberId: String) = Unit
+
     override suspend fun sendInteractionToGroup(draft: InteractionDraft): Int {
         sentInteractions += null to draft
         return 1

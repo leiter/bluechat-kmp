@@ -2605,3 +2605,43 @@ Nothing about leaving a group was tested: the envelope, intake and UI are not bu
 **A false alarm worth recording:** a vote appeared not to be created, and nothing was wrong --
 rotating the phone and pressing Back had dropped the app to the home screen, so the taps went
 nowhere. Check what is on screen before concluding a feature is broken.
+
+## Device session 2026-12-28 (fourteenth) — leaving a group, on three phones (M6)
+
+Group `exit-test`, hosted by the 7a with the Pixel 2 and the tablet. No schema change since the
+thirteenth session, so the earlier `leave-test` group survived alongside it -- worth knowing
+when a `group_concat` over `conversation_members` looks as if it has duplicates.
+
+| Check | Result |
+|---|---|
+| The **host** is not offered "Leave group" | PASS — it has "Add people" and "Start a vote" only |
+| A **member** is offered it, and not "Add people" | PASS |
+| The confirmation says what survives | PASS — "What has been said stays on this phone. Only the group's host can add you back." |
+| The leaver's composer is replaced | PASS — `You have left this group. You cannot write in it.` |
+| The leaver is no longer offered leaving again | PASS |
+| The **host** drops the leaver | PASS — members went from `[PU0ffeIURh, -mTIIXTMrX]` to `[-mTIIXTMrX]` |
+| The **other member** is told, by the host | PASS — the tablet dropped `PU0ffeIURh`, and the Pixel 2 never sent the tablet anything |
+| The leaver's own copy is marked | PASS — `leftAt = 1798475942589`, history intact |
+| The host no longer sends to the leaver | PASS — `after-she-left` reached the tablet and not the Pixel 2 |
+
+The third row from the bottom is the one only three phones can show: a departure reaching the
+member who was never told directly. Two would have passed with the host doing nothing.
+
+### Blocking a group member: narrower than first described
+
+The defect found by probe earlier today -- `setBlocked` is a silent no-op for somebody who is
+not a contact, which in a group is anybody you have never dialled -- is real, and the fix
+(`ContactDao.block` creates the row) is in with an e2e test that fails without it.
+
+**But the hardware did not reproduce it, and here is why.** Intake calls
+`peerDirectory.remember(message.peerId, ...)` *before* the block check, and for a relayed group
+message `message.peerId` is the **author**. So a member's first relayed message creates a
+contact row for them, after which blocking works as it always did. All three phones had
+exchanged messages long before this was checked, and every one of them had a row for every
+other -- the tablet had one for the Pixel 2 without ever having dialled it.
+
+So the defect bites in one window: blocking somebody in a group **before they have ever said
+anything** -- you are added to a group, you look at who is in it, and you shut one of them out
+pre-emptively. It then fails silently, which is the worst shape, and it is exactly the case the
+simulated test covers (Bob blocks Alice before Alice speaks). My earlier description of it as
+"broken in exactly the case that matters" was too strong.

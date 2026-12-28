@@ -85,6 +85,24 @@ interface ConversationDirectory {
      * reason as [createGroup]'s (D9). Membership only grows: nobody is removed here, and
      * adding somebody already in is not an error -- a host may well re-send an invite.
      */
+    /**
+     * M6: takes [memberId] out of [conversationId], whoever hosts it.
+     *
+     * The caller has already decided this is allowed (`GroupDeparture`). Unlike `addToGroup`
+     * there is no host guard here, because a *member* must apply a departure its host announced
+     * to a group it does not own -- that is the normal case, not the exception.
+     */
+    suspend fun removeMember(conversationId: String, memberId: String)
+
+    /**
+     * M6: records that *we* have left [conversationId], keeping its history. False if it is not
+     * a group or we had already left, so the timestamp stays the moment we went.
+     */
+    suspend fun markLeft(conversationId: String): Boolean
+
+    /** M6: when we left [conversationId], or null while we are still in it. */
+    suspend fun leftAt(conversationId: String): Long?
+
     suspend fun addToGroup(conversationId: String, members: List<String>): ConversationInfo?
 
     /** M4 §4.5: the groups this phone hosts, to tell their members about. */

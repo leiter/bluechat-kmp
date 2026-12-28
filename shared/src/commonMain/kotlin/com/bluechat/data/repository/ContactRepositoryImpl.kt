@@ -1,5 +1,6 @@
 package com.bluechat.data.repository
 
+import kotlin.time.Clock
 import com.bluechat.data.identity.PeerIds
 import com.bluechat.data.db.CapabilityColumn
 import com.bluechat.domain.model.PeerProtocol
@@ -36,7 +37,9 @@ class ContactRepositoryImpl(
     }
 
     override suspend fun setBlocked(contactId: String, blocked: Boolean) {
-        dao.setBlocked(contactId, blocked)
+        // `block`, not `setBlocked`: blocking somebody we have never met must work, and that is
+        // the whole point of it in a group. See `ContactDao.block`.
+        dao.block(contactId, blocked, Clock.System.now().toEpochMilliseconds())
     }
 
     override suspend fun isBlocked(contactId: String): Boolean = dao.isBlocked(contactId) == true

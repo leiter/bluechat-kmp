@@ -1,5 +1,7 @@
 package com.bluechat.presentation.chat
 
+import com.bluechat.domain.identity.LocalIdentity
+import com.bluechat.domain.group.GroupLeaving
 import com.bluechat.domain.interaction.InteractionDraft
 import com.bluechat.testing.InMemoryConversationDirectory
 import com.bluechat.domain.messaging.MessageSender
@@ -145,6 +147,8 @@ class ChatViewModelTest {
             topicId = topicId,
             conversationDirectory = directory,
             sender = MessageSender(fakeChatRepository, queue, fakeBleController, fakeServer, FakeConversationRepository(), directory, peers),
+            identity = NamedIdentity("local"),
+            groupLeaving = GroupLeaving(directory, peers, fakeBleController, NamedIdentity("local")),
         )
     }
 
@@ -183,6 +187,62 @@ class ChatViewModelTest {
         }
     }
 
+
+    @Test
+    fun `a group we are a member of offers leaving - M6`() = runTest {
+        val viewModel = createViewModel(contact = peerSupporting(), topicId = GROUP_ID, group = true)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            val state = expectMostRecentItem()
+            assertEquals(GROUP_ID, state.leavableGroupId)
+            assertFalse(state.hasLeft)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a group we host does not offer leaving - M6`() = runTest {
+        // The rule that needed deciding: a host may not leave, because it is the relay, the
+        // spool and the tally -- and on a member's copy the host is in `members`, so announcing
+        // its departure would make everyone drop the peer the group is reached through.
+        val viewModel = createViewModel(contact = peerSupporting(), hostsGroup = true)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            val state = expectMostRecentItem()
+            assertNull(state.leavableGroupId, "a host is not offered the action")
+            assertEquals(GROUP_ID, state.hostedGroupId, "it is still our group to add people to")
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a topic does not offer leaving - M6`() = runTest {
+        // A topic has two people in it: leaving one is deleting it, which is another action.
+        val viewModel = createViewModel(contact = peerSupporting(), topicId = "topic-1")
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            assertNull(expectMostRecentItem().leavableGroupId)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `leaving takes the composer away and keeps the screen - M6`() = runTest {
+        val viewModel = createViewModel(contact = peerSupporting(), topicId = GROUP_ID, group = true)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            viewModel.leaveGroup()
+            advanceUntilIdle()
+            val state = expectMostRecentItem()
+            assertTrue(state.hasLeft, "the composer is replaced")
+            assertNull(state.leavableGroupId, "and it cannot be left twice")
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
     @Test
     fun `one screen reaches a peer through whichever role its contact records - M4`() = runTest {
         // A peer that dialled us: there is no link of ours to it, and the reply has to go out
@@ -706,6 +766,12 @@ class ChatViewModelTest {
 
 // Test doubles
 
+/** M6: the ViewModel only reads `peerId`, so this is all a leaving test needs. */
+private class NamedIdentity(override val peerId: String) : LocalIdentity {
+    override val fingerprint: String = peerId
+    override fun sign(message: ByteArray): ByteArray = ByteArray(64)
+}
+
 class FakeBleController : BleController {
     private val _scannedDevices = MutableStateFlow<List<BleDevice>>(emptyList())
     override val scannedDevices: StateFlow<List<BleDevice>> = _scannedDevices
@@ -822,6 +888,8 @@ class FakeBleController : BleController {
     }
 
     val namedTopics = mutableListOf<Pair<String, String?>>()
+
+    override suspend fun sendGroupLeave(conversationId: String, memberId: String): Boolean = true
 
     override suspend fun sendConversationUpdate(conversationId: String, title: String?) {
         namedTopics += conversationId to title

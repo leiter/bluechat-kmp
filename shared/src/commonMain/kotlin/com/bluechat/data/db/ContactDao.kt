@@ -1,8 +1,11 @@
 package com.bluechat.data.db
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Upsert
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -82,7 +85,45 @@ interface ContactDao {
     suspend fun setFavourite(contactId: String, favourite: Boolean)
 
     @Query("UPDATE contacts SET isBlocked = :blocked WHERE contactId = :contactId")
-    suspend fun setBlocked(contactId: String, blocked: Boolean)
+    suspend fun setBlocked(contactId: String, blocked: Boolean): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfNew(contact: ContactEntity): Long
+
+    /**
+     * Blocks [contactId] **whether or not we have ever met them** (M6).
+     *
+     * The plain `UPDATE` above matches no rows for somebody who is not a contact, so blocking
+     * them did nothing and said nothing -- and in a group the people you most want to shut out
+     * are exactly the ones you have never dialled, because a member reaches the others only
+     * through the host. Found by probing the relay on 2026-12-28.
+     *
+     * A row is therefore created for a stranger we are blocking: a block is something we know
+     * about a peer, and the contacts table is where what we know about a peer lives. It carries
+     * no transport address, because we have never had one -- `lastTransportId` is the peer id
+     * itself, which is what the rest of the app already does for a contact known by identity
+     * alone, and it is never dialled because [isBlocked] stops that first.
+     */
+    @Transaction
+    suspend fun block(contactId: String, blocked: Boolean, now: Long) {
+        if (setBlocked(contactId, blocked) == 0 && blocked) {
+            insertIfNew(
+                ContactEntity(
+                    contactId = contactId,
+                    announcedName = null,
+                    nickname = null,
+                    lastTransportId = contactId,
+                    firstSeenAt = now,
+                    lastSeenAt = now,
+                    isFavourite = false,
+                    isBlocked = true,
+                )
+            )
+            // A row may have appeared between the update and the insert -- the peer's profile
+            // arriving on another link. The insert then ignored the conflict, so set the flag.
+            setBlocked(contactId, true)
+        }
+    }
 
     /** A blank nickname is stored as `NULL`, so clearing an override falls back to the announced name. */
     @Query("UPDATE contacts SET nickname = :nickname WHERE contactId = :contactId")

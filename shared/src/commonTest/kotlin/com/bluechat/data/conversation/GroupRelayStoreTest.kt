@@ -32,6 +32,12 @@ class GroupRelayStoreTest {
         override suspend fun topicsWeOwnWith(peerId: String): List<ConversationInfo> = emptyList()
 
         override suspend fun rememberGroup(conversationId: String, hostId: String, title: String?, members: List<String>) = Unit
+        override suspend fun markLeft(conversationId: String): Boolean = false
+
+        override suspend fun leftAt(conversationId: String): Long? = null
+
+        override suspend fun removeMember(conversationId: String, memberId: String) = Unit
+
         override suspend fun addToGroup(conversationId: String, members: List<String>): ConversationInfo? = null
 
         override suspend fun groupsWeHost(): List<ConversationInfo> = emptyList()

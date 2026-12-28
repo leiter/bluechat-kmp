@@ -589,6 +589,49 @@ class GroupRelayE2eTest {
         assertEquals(2, mine.groupMembers)
     }
 
+    @Test
+    fun `blocking a member stops their relayed messages - M6`() = runTest {
+        // The case this was broken in: Bob and Alice have never dialled each other, so Alice is
+        // not one of Bob's contacts, and `UPDATE contacts ... WHERE contactId` matched no rows.
+        // Blocking her did nothing and said nothing. In a group that is the only kind of person
+        // there is to block, since members reach each other only through the host.
+        val g = group()
+        g.bob.contactRepository.setBlocked(g.alice.peerId, true)
+        advanceUntilIdle()
+
+        g.alice.sender.sendToPeer(
+            conversationId = GROUP, peerId = g.host.peerId, text = "from-alice",
+            topicId = GROUP, peerAddress = g.host.address,
+        )
+        advanceUntilIdle()
+
+        assertEquals(
+            emptyList(), g.bob.messagesIn(GROUP).map { it.message },
+            "Bob blocked Alice, so her relayed message must not be filed",
+        )
+        // The host is not blocked and still files it: a block is one member's decision, not a
+        // change to the group.
+        assertEquals(listOf("from-alice"), g.host.messagesIn(GROUP).map { it.message })
+    }
+
+    @Test
+    fun `blocking the host does not silence the other members - M6`() = runTest {
+        val g = group()
+        g.bob.contactRepository.setBlocked(g.host.peerId, true)
+        advanceUntilIdle()
+
+        g.alice.sender.sendToPeer(
+            conversationId = GROUP, peerId = g.host.peerId, text = "from-alice",
+            topicId = GROUP, peerAddress = g.host.address,
+        )
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("from-alice"), g.bob.messagesIn(GROUP).map { it.message },
+            "blocking the host must not drop a message the host merely carried",
+        )
+    }
+
     private companion object {
         const val GROUP = "group-1"
     }

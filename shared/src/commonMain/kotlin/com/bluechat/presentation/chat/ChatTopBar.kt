@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GppMaybe
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.HowToVote
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Lock
@@ -58,6 +59,8 @@ fun ChatTopBar(
     onAddMembers: (() -> Unit)? = null,
     /** M6 §7: asks a yes/no question here. Null where votes cannot be started. */
     onStartVote: (() -> Unit)? = null,
+    /** M6: leaves this group. Null unless it is a group we are a member of. */
+    onLeaveGroup: (() -> Unit)? = null,
 ) {
     TopAppBar(
         title = {
@@ -89,6 +92,11 @@ fun ChatTopBar(
             onStartVote?.let {
                 IconButton(onClick = it) {
                     Icon(Icons.Outlined.HowToVote, contentDescription = "Start a vote")
+                }
+            }
+            onLeaveGroup?.let {
+                IconButton(onClick = it) {
+                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = "Leave group")
                 }
             }
             onAddMembers?.let {

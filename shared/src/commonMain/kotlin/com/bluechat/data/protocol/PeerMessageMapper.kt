@@ -53,6 +53,13 @@ internal fun Envelope.toPeerMessage(transportId: String): PeerMessage? = when (t
         members = members,
     )
 
+    is Envelope.GroupLeave -> PeerMessage.GroupLeave(
+        transportId = transportId,
+        peerId = senderId,
+        conversationId = conversationId,
+        memberId = memberId,
+    )
+
     is Envelope.Text -> PeerMessage.Text(
         transportId = transportId,
         peerId = senderId,

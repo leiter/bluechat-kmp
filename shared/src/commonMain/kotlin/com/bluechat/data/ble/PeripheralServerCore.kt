@@ -519,6 +519,33 @@ internal class PeripheralServerCore<C : Any>(
         )
     }
 
+    /**
+     * M6: tells the group's remaining members that [memberId] has gone.
+     *
+     * Read back from the directory rather than taken from the caller, so it names exactly who
+     * is in the group *now* -- the member has already been removed by the time this runs, which
+     * is also why the leaver is not in the list and needs no excluding.
+     */
+    suspend fun announceDeparture(conversationId: String, memberId: String) {
+        // `groupAudience` with ourselves as the author: everyone else in a group we host. The
+        // leaver has already been removed by the time this runs, so they are not in it and need
+        // no excluding -- and it returns empty for anything we do not host, which is the host
+        // guard this path needs.
+        for (member in groupAudience(conversationId, identity.peerId)) {
+            val id = withContext(confined) { linkFor(member) } ?: continue
+            if (!awaitHandshake(id)) continue
+            send(
+                id,
+                Envelope.GroupLeave(
+                    senderId = identity.peerId,
+                    conversationId = conversationId,
+                    memberId = memberId,
+                ),
+                Mode.BestEffort,
+            )
+        }
+    }
+
     /** Best effort: does nothing if [peerId] is no longer connected. Addressed as [sendTo]. */
     suspend fun sendReadReceipt(peerId: String, messageId: String, conversationId: String? = null) {
         val id = withContext(confined) { linkFor(peerId) } ?: return

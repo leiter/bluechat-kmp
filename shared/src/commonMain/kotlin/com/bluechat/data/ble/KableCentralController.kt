@@ -940,6 +940,20 @@ class KableCentralController internal constructor(
         }
     }
 
+    override suspend fun sendGroupLeave(conversationId: String, memberId: String): Boolean {
+        val link = handshakenLink() ?: return false
+        return runCatching {
+            writeEnvelope(
+                link,
+                Envelope.GroupLeave(
+                    senderId = identity.peerId,
+                    conversationId = conversationId,
+                    memberId = memberId,
+                ),
+            )
+        }.isSuccess
+    }
+
     override suspend fun sendGroupSync(conversationId: String, since: Long) {
         val link = handshakenLink() ?: return
         runCatching {

@@ -593,6 +593,11 @@ class AndroidBlePeripheralServer(
     override suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) =
         core.sendConversationUpdate(peerId, conversationId, title)
 
+    override suspend fun announceDeparture(conversationId: String, memberId: String) =
+
+        core.announceDeparture(conversationId, memberId)
+
+
     override suspend fun sendGroupInvite(
         peerId: String,
         conversationId: String,

@@ -16,7 +16,7 @@ F0 (durability and real migrations) is the release gate and is deliberately *not
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 542 tests (commonTest + androidUnitTest), after any logic change
+./gradlew :shared:testDebugUnitTest                 # 566 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -246,6 +246,25 @@ F0 (durability and real migrations) is the release gate and is deliberately *not
   newcomer's relayed messages -- he is shouting from outside. Membership only grows; removing
   somebody is leaving, which is M6. The action sits on the chat top bar and only for a group we
   host (`ChatUiState.hostedGroupId`), because only an owner changes a conversation.
+- **Leaving a group: membership changes come from the host, always** (M6). A leaver tells its
+  host, the host tells the rest (`Envelope.GroupLeave`, capability `groups.leave`), exactly as a
+  group's read counts are tallied rather than relayed. No new concession: a host wanting somebody
+  gone could already stop relaying them, and it is the only arrangement where members agree who
+  is in the group. It cannot ride on `GroupInvite` -- `rememberGroup` only ever *widens*, so an
+  invite cannot express a departure however it is phrased. `GroupDeparture.verdict` holds the
+  rules: as a host, a member may only leave *itself* (else one member evicts another); as a
+  member, only our host may say so. **A host may not leave its own group** -- it is the relay,
+  the spool and the tally, and on a member's copy the host is listed in `members`, so announcing
+  its departure makes every member drop the peer the group is reached through and then refuse the
+  host's own messages as an outsider's. The group would break, not end. The leaver keeps its
+  history and loses the composer (`leftAt`); deleting the conversation is a separate act.
+- **Blocking must work for somebody who is not a contact** (M6). `setBlocked` was
+  `UPDATE contacts ... WHERE contactId`, which matches no rows for a stranger, so it did nothing
+  and said nothing -- and in a group the people to block are the ones you have never dialled.
+  `ContactDao.block` creates the row. Note intake calls `peerDirectory.remember` *before* the
+  block check, and for a relayed message that records the **author**, so the window is only
+  before a member has ever spoken; `InMemoryContactDao.block` repeats the rule, because the e2e
+  tests run through it and a fake that only updated would have let this pass.
 - **A vote is events, not a message** (M6 step 1, `doc/design-m6-votes.md`). `Envelope.Interaction`
   carries one event; `VoteState` is a pure function of the events received so far, so every
   device reaches the same tally and none of the rules needs a radio to test. Anyone in a

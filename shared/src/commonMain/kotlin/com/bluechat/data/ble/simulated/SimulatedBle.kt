@@ -200,6 +200,11 @@ class SimulatedPeripheralServer(
     override suspend fun sendConversationUpdate(peerId: String, conversationId: String, title: String?) =
         core.sendConversationUpdate(peerId, conversationId, title)
 
+    override suspend fun announceDeparture(conversationId: String, memberId: String) =
+
+        core.announceDeparture(conversationId, memberId)
+
+
     override suspend fun sendGroupInvite(
         peerId: String,
         conversationId: String,
@@ -393,6 +398,15 @@ class SimulatedCentral(
             server,
             Envelope.ConversationUpdate(identity.peerId, conversationId = conversationId, title = title),
         )
+    }
+
+    override suspend fun sendGroupLeave(conversationId: String, memberId: String): Boolean {
+        val server = handshakenServer() ?: return false
+        writeEnvelope(
+            server,
+            Envelope.GroupLeave(identity.peerId, conversationId = conversationId, memberId = memberId),
+        )
+        return true
     }
 
     override suspend fun sendGroupSync(conversationId: String, since: Long) {

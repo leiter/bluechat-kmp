@@ -45,6 +45,14 @@ data class ChatUiState(
      * through the host and has no say in who else is in.
      */
     val hostedGroupId: String? = null,
+    /**
+     * M6: a group we are a member of and could leave, or null. Null for a group we *host*,
+     * because a host may not leave its own group (`GroupLeaving.Outcome.HostCannotLeave`), and
+     * null once we have left, because leaving twice is not a thing.
+     */
+    val leavableGroupId: String? = null,
+    /** M6: set once we have left this group. The history stays; what goes is the composer. */
+    val hasLeft: Boolean = false,
     /** M6 §7: the votes in this conversation, each at the moment its question was asked. */
     val votes: List<ChatItem.Vote> = emptyList(),
     /** Who we are, so a vote card can show which way this phone went. */

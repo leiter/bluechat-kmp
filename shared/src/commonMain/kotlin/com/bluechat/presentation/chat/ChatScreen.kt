@@ -47,6 +47,8 @@ fun ChatScreen(
     onAddMembers: ((String) -> Unit)? = null,
     /** M6 §7: asks a yes/no question here. Null where votes cannot be started. */
     onStartVote: ((String) -> Unit)? = null,
+    /** M6: leaves this group. Null unless it is a group we are a member of. */
+    onLeaveGroup: (() -> Unit)? = null,
     /** M6 §7: answers a vote in this conversation. */
     onAnswerVote: ((String, Choice) -> Unit)? = null,
     /** M6 §7: closes one we started. */
@@ -55,6 +57,15 @@ fun ChatScreen(
     fallbackTitle: String = "Chat",
     modifier: Modifier = Modifier,
 ) {
+    var leaving by rememberSaveable { mutableStateOf(false) }
+    if (leaving && onLeaveGroup != null) {
+        LeaveGroupDialog(
+            groupTitle = state.deviceName,
+            onLeave = { leaving = false; onLeaveGroup() },
+            onDismiss = { leaving = false },
+        )
+    }
+
     var asking by rememberSaveable { mutableStateOf(false) }
     if (asking && onStartVote != null) {
         AskVoteDialog(
@@ -82,6 +93,7 @@ fun ChatScreen(
                 // Both or neither: a screen that hosts no group, or a caller with no handler,
                 // shows no action.
                 onStartVote = onStartVote?.let { { asking = true } },
+                onLeaveGroup = state.leavableGroupId?.let { onLeaveGroup?.let { { leaving = true } } },
                 onAddMembers = state.hostedGroupId?.let { id ->
                     onAddMembers?.let { open -> { open(id) } }
                 },
@@ -125,7 +137,13 @@ fun ChatScreen(
                 )
             }
 
-            MessageComposer(onSend = onSendMessage, onTextChanged = onTextChanged)
+            // M6: once we have left, the history stays and the composer goes. A disabled
+            // composer would be worse -- it invites typing into something that cannot be sent.
+            if (state.hasLeft) {
+                LeftGroupNotice()
+            } else {
+                MessageComposer(onSend = onSendMessage, onTextChanged = onTextChanged)
+            }
         }
     }
 }

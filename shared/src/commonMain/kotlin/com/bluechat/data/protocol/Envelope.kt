@@ -192,6 +192,22 @@ sealed interface Envelope {
         val title: String?,
     ) : Envelope
 
+    /**
+     * M6: [memberId] is no longer in [conversationId].
+     *
+     * Sent by a member to its host to announce its *own* departure, and by a host to the rest
+     * so they agree about who is in the group. Not relayed with an author's signature like a
+     * message: membership is the host's word in either direction (`GroupDeparture`), and a host
+     * that wanted somebody gone could already achieve it by not relaying them.
+     */
+    @Serializable
+    @SerialName("group-leave")
+    data class GroupLeave(
+        override val senderId: String,
+        val conversationId: String,
+        val memberId: String,
+    ) : Envelope
+
     @Serializable
     @SerialName("group-invite")
     data class GroupInvite(

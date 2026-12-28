@@ -49,6 +49,13 @@ data class PeerProtocol(
          */
         const val VOTES = "interaction.vote"
 
+        /**
+         * M6: understands `group-leave`, so a departure reaches it rather than leaving it with a
+         * membership that still lists somebody gone. A build without it keeps a stale list; the
+         * person has still left, because the host stops relaying them either way.
+         */
+        const val LEAVING = "groups.leave"
+
         /** The protocol version this build speaks. */
         const val VERSION = 1
 
@@ -56,7 +63,7 @@ data class PeerProtocol(
          * What this build announces. M6 adds `interaction.<kind>`. Add the name here in the
          * same change that teaches this build to *receive* the feature, never before.
          */
-        val CAPABILITIES: Set<String> = setOf(SEALED, CONVERSATIONS, GROUPS, VOTES)
+        val CAPABILITIES: Set<String> = setOf(SEALED, CONVERSATIONS, GROUPS, VOTES, LEAVING)
 
         val LOCAL = PeerProtocol(VERSION, CAPABILITIES)
 
