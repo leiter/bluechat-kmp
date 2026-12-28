@@ -8,9 +8,12 @@ protocol, GATT, schema). Its Part 2 is history.
 their own short design in `doc/design-m6-votes.md`. **M1–M5 are implemented** (protocol
 versions, conversation ids, identity keys, topics and groups, export and import; see each
 "As built" note), and M4 and M5 are hardware-verified on three phones. **M6 step 1 (yes/no
-votes) is implemented and hardware-verified**; the rest of M6 -- estimation, games, leaving a
-group -- is still a proposal. F1 (sealing) is implemented and has run on phones throughout,
-F0 (durability and real migrations) is the release gate and is deliberately *not* done.
+votes) and leaving a group are implemented and hardware-verified**; a newcomer's backlog is
+clamped at joining (built 2026-12-28, **not yet on a phone**). The rest of M6 -- estimation,
+games -- is still a proposal, and estimation's reveal mode is decided (D7) but unbuilt. F1
+(sealing) is implemented and has run on phones throughout. F0 (durability and real migrations)
+is the release gate and is deliberately *not* done, but its **tripwire is in**: a release build
+refuses to open the database at all.
 
 ## Build and verify
 

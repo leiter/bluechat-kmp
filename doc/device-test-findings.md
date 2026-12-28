@@ -2645,3 +2645,52 @@ anything** -- you are added to a group, you look at who is in it, and you shut o
 pre-emptively. It then fails silently, which is the worst shape, and it is exactly the case the
 simulated test covers (Bob blocks Alice before Alice speaks). My earlier description of it as
 "broken in exactly the case that matters" was too strong.
+
+## Device session 2026-12-28 (fifteenth) — a newcomer's backlog, schema 18 (M6)
+
+Three phones: SevenB (Pixel 7a) hosting in Server Mode, Pixel 2 and tablet as clients. Schema 18
+wiped all three, so this began from re-pairing. Group `ffa6a7d3` "joinclamp".
+
+The question: a member added to a group that already has history gets **nothing from before they
+joined** (decided today). The founding member must not lose anything to the same rule.
+
+| Check | Result |
+|---|---|
+| The F0 tripwire is inert in a debug build | **PASS** — all three launched, no crash, no "F0 is not done" in logcat |
+| Schema 18 on all three | PASS — `user_version` 18 |
+| `conversation_members.joinedAt` on the host | **PASS** — founding member `PU0ffeIURh` = `0`, newcomer `-mTIIXTMrX` = `1798485836996` |
+| Group of host + Pixel 2, two messages sent | PASS — both on the host and the Pixel 2 |
+| The tablet is added to the group | PASS — it learns the group, and its thread reads **"No messages yet"** |
+| The two pre-join messages on the tablet | **PASS — absent.** Zero occurrences of `SECRET` anywhere in its UI |
+| A message sent after it joined | PASS — reaches the tablet |
+| **The catch-up path, which is where the clamp lives** | **PASS** — see below |
+| The founding member keeps its whole history | **PASS** — the Pixel 2 holds all four |
+
+**The reconnect is the test that counts, and the add is not.** Adding somebody proves nothing by
+itself: an invite carries no history anyway, so the newcomer's empty thread could have meant the
+clamp worked *or* that nothing had been tried. So the tablet was disconnected, a message
+(`WHILE-TABLET-AWAY`) was sent while it was away, and it reconnected — which is what asks the
+host for a backlog through `Envelope.Sync`, the one path `GroupRelayDao.since` is on.
+
+It came back with `WHILE-TABLET-AWAY` **and neither SECRET**. So the catch-up ran, fetched what
+the tablet was owed, and withheld what predated it.
+
+| Phone | Role | Messages held at the end |
+|---|---|---|
+| SevenB | host | all four |
+| Pixel 2 | founding member | all four |
+| Tablet | added later | `AFTER-tablet-joined`, `WHILE-TABLET-AWAY` |
+
+The host's spool still held all four (`sentAt` 1798485762178, 1798485772342, 1798485884706 and
+the fourth), and the tablet's join time 1798485836996 falls between the second and third. So the
+host **had** the withheld messages and chose not to send them — this was not a delivery that
+failed.
+
+### Not a defect: stray messages during setup
+
+Early in the session `vzz x x`, `xbx x` and `ahsbzv` appeared as messages. These were mine:
+`input text` landing in a composer on a phone I thought was showing something else, because I
+read a **stale** `uiautomator` dump — `cat /sdcard/u.xml` without re-running the dump first — and
+twice pressed Back past the app's root onto the home screen. Nothing to fix in the app. The
+lesson is the one the thirteenth session already recorded in weaker form: a screenshot is the
+instrument, a dump is a convenience, and `cat`ting the dump file is not the same as taking one.
