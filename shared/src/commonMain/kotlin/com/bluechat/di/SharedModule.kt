@@ -29,6 +29,8 @@ import com.bluechat.domain.repository.ConversationRepository
 import com.bluechat.domain.repository.MessageQueueRepository
 import com.bluechat.domain.repository.PeerDirectory
 import com.bluechat.domain.session.BleSessionMonitor
+import com.bluechat.data.interaction.InteractionStoreImpl
+import com.bluechat.domain.interaction.InteractionStore
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.contacts.ContactsViewModel
 import com.bluechat.presentation.group.AddMembersViewModel
@@ -69,6 +71,7 @@ val sharedModule = module {
     singleOf(::GroupInvites)
     singleOf(::TopicNames)
     single { get<ChatDatabase>().groupRelayDao() }
+    single { get<ChatDatabase>().interactionEventDao() }
     single { get<ChatDatabase>().groupReadDao() }
     singleOf(::GroupRelayStore)
     single { KableCentralController(get(), get(), get()) } bind BleController::class
@@ -92,9 +95,11 @@ val sharedModule = module {
             conversationDirectory = get(),
             groupReads = get(),
             groupInvites = get(),
+            interactions = get(),
             identity = get(),
         )
     } bind MessageIntake::class
+    single<InteractionStore> { InteractionStoreImpl(get()) }
     singleOf(::ConversationVisibility)
     // Spelled out: singleOf would also try to inject the clock and tick parameters.
     single { PresenceTracker(bleController = get(), server = get(), contactRepository = get()) }

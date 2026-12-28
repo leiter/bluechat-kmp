@@ -1,6 +1,8 @@
 package com.bluechat.data.identity
 
 import com.bluechat.data.protocol.Envelope
+import com.bluechat.data.protocol.ProtocolCodec
+import kotlinx.serialization.json.JsonObject
 import com.bluechat.domain.identity.LocalIdentity
 import kotlin.io.encoding.Base64
 
@@ -42,7 +44,18 @@ internal fun lengthPrefixed(vararg parts: ByteArray): ByteArray {
  * inside the transcript.
  */
 internal object AuthorSignature {
-    private const val CONTEXT = "bluechat-group-message-v1"
+    /**
+     * **v2 since M6.** The transcript now names which kind of envelope the payload is, so a
+     * message's body can never produce the same bytes as an event's. That changes the bytes for
+     * a *message* too, so a v1 build and a v2 build cannot verify each other's group messages.
+     * Acceptable only because no build has left the test phones (the F0 release gate): after
+     * F0, a change here needs both versions accepted for a while.
+     */
+    private const val CONTEXT = "bluechat-group-message-v2"
+
+    /** Which kind of envelope the payload belongs to, so neither can be read as the other. */
+    private const val TEXT = "text"
+    private const val INTERACTION = "interaction"
 
     private val base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
 
@@ -50,31 +63,63 @@ internal object AuthorSignature {
     fun sign(identity: LocalIdentity, text: Envelope.Text): Envelope.Text =
         text.copy(authorSignature = base64.encode(identity.sign(transcriptOf(text))))
 
+    /** The same for an interaction event (M6), which a group's host relays exactly as it does a message. */
+    fun sign(identity: LocalIdentity, event: Envelope.Interaction): Envelope.Interaction =
+        event.copy(authorSignature = base64.encode(identity.sign(transcriptOf(event))))
+
     /**
      * Whether [text] carries a signature that verifies against its own `senderId`.
      *
      * False when there is no signature, when the `senderId` is not a key (a build before M3
      * cannot sign, so it can never be relayed) or when the bytes do not check out.
      */
-    fun verifies(text: Envelope.Text): Boolean {
-        val signature = text.authorSignature
+    fun verifies(envelope: Envelope.Relayable): Boolean {
+        val signature = envelope.authorSignature
             ?.let { runCatching { base64.decode(it) }.getOrNull() }
             ?: return false
-        val publicKey = PeerIds.publicKeyOf(text.senderId) ?: return false
-        return Ed25519.verify(publicKey, transcriptOf(text), signature)
+        val publicKey = PeerIds.publicKeyOf(envelope.senderId) ?: return false
+        return Ed25519.verify(publicKey, transcriptOf(envelope), signature)
     }
 
     /**
      * Everything a receiver must be sure of, and nothing that changes in the relay. The
      * signature is not part of it, so [sign] and [verifies] build the same bytes.
      */
-    private fun transcriptOf(text: Envelope.Text): ByteArray = lengthPrefixed(
+    private fun transcriptOf(envelope: Envelope.Relayable): ByteArray = lengthPrefixed(
         CONTEXT.encodeToByteArray(),
         // A group message always carries one; the empty string keeps the shape total.
-        (text.conversationId ?: "").encodeToByteArray(),
-        text.senderId.encodeToByteArray(),
-        text.messageId.encodeToByteArray(),
-        text.sentAt.toString().encodeToByteArray(),
-        text.body.encodeToByteArray(),
+        (envelope.conversationId ?: "").encodeToByteArray(),
+        envelope.senderId.encodeToByteArray(),
+        envelope.messageId.encodeToByteArray(),
+        envelope.sentAt.toString().encodeToByteArray(),
+        // The kind-specific part, length-prefixed like the rest, so a message's body can never
+        // produce the same bytes as an event's -- the `kind` field is what separates them, and
+        // `lengthPrefixed` is what stops one field from reading as two.
+        *payloadOf(envelope),
     )
+
+    /**
+     * What each kind of relayed envelope puts its own weight on.
+     *
+     * An event's body is signed as its **re-encoded JSON**. That holds because `JsonObject`
+     * keeps document order and the codec writes no whitespace, so a decoded body re-encodes to
+     * the bytes it arrived as. It would stop holding for a body whose numbers could be written
+     * two ways (`1` and `1.0`); every event this build sends has string fields only, and an
+     * event that fails to verify is dropped rather than mis-attributed, so the failure mode is
+     * safe either way.
+     */
+    private fun payloadOf(envelope: Envelope.Relayable): Array<ByteArray> = when (envelope) {
+        is Envelope.Text -> arrayOf(
+            TEXT.encodeToByteArray(),
+            envelope.body.encodeToByteArray(),
+        )
+
+        is Envelope.Interaction -> arrayOf(
+            INTERACTION.encodeToByteArray(),
+            envelope.interactionId.encodeToByteArray(),
+            envelope.kind.encodeToByteArray(),
+            ProtocolCodec.json.encodeToString(JsonObject.serializer(), envelope.event)
+                .encodeToByteArray(),
+        )
+    }
 }

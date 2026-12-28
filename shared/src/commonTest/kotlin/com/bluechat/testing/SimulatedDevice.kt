@@ -56,6 +56,9 @@ class SimulatedDevice(
     val contactRepository = ContactRepositoryImpl(contactDao)
     val queueRepository = MessageQueueRepositoryImpl(pendingDao)
     val conversationDirectory = InMemoryConversationDirectory(peerDirectory, localPeerId = identity.peerId)
+
+    /** M6 §7: the interaction log this phone files events into. */
+    val interactions = InMemoryInteractionStore()
     val conversations = InMemoryConversationFlags(chatDao, contactDao, conversationDirectory)
 
     /** M4: a host's relay policy and its store-and-forward spool. */
@@ -102,6 +105,7 @@ class SimulatedDevice(
             conversationDirectory = conversationDirectory,
         groupReads = groupReads,
         groupInvites = GroupInvites(server, conversationDirectory),
+            interactions = interactions,
         identity = identity,
             scope = scope,
         ).start()

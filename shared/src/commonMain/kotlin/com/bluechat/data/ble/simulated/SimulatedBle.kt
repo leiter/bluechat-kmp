@@ -102,9 +102,9 @@ class SimulatedPeripheralServer(
     /** M4: who else a group message reaches. No relay unless a test or the app wires one in. */
     private val groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
     /** M4 (D3): holds a hosted group message for members that were away. */
-    private val spoolGroupMessage: suspend (Envelope.Text) -> Unit = {},
+    private val spoolGroupMessage: suspend (Envelope.Relayable) -> Unit = {},
     /** M4 (D3): what a member asking to catch up is owed. */
-    private val groupBacklog: suspend (String, String, Long) -> List<Envelope.Text> = { _, _, _ -> emptyList() },
+    private val groupBacklog: suspend (String, String, Long) -> List<Envelope.Relayable> = { _, _, _ -> emptyList() },
 ) : BlePeripheralServer {
 
     private val _serverState = MutableStateFlow(ServerState.Idle)

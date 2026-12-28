@@ -42,6 +42,13 @@ data class PeerProtocol(
          */
         const val GROUPS = "groups"
 
+        /**
+         * M6 §7: this build can receive a yes/no vote's events and fold them into state. A peer
+         * without it is sent the question as a plain text message instead, so it can still
+         * answer in words.
+         */
+        const val VOTES = "interaction.vote"
+
         /** The protocol version this build speaks. */
         const val VERSION = 1
 
@@ -49,7 +56,7 @@ data class PeerProtocol(
          * What this build announces. M6 adds `interaction.<kind>`. Add the name here in the
          * same change that teaches this build to *receive* the feature, never before.
          */
-        val CAPABILITIES: Set<String> = setOf(SEALED, CONVERSATIONS, GROUPS)
+        val CAPABILITIES: Set<String> = setOf(SEALED, CONVERSATIONS, GROUPS, VOTES)
 
         val LOCAL = PeerProtocol(VERSION, CAPABILITIES)
 

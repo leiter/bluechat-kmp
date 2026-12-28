@@ -15,6 +15,20 @@ internal fun Envelope.toPeerMessage(transportId: String): PeerMessage? = when (t
 
     // Answered by the server core, which holds the group's backlog; the app never sees one.
     is Envelope.Sync -> null
+    is Envelope.Interaction -> PeerMessage.Interaction(
+        transportId = transportId,
+        // The author, not the peer this arrived from: for a relayed event the gate proved only
+        // who passed it on, and `authorSignature` is what settles who wrote it (checked before
+        // this, where the relay is admitted).
+        peerId = senderId,
+        conversationId = conversationId,
+        interactionId = interactionId,
+        kind = kind,
+        messageId = messageId,
+        sentAt = sentAt,
+        event = event,
+    )
+
     is Envelope.ConversationUpdate -> PeerMessage.ConversationUpdate(
         transportId = transportId,
         peerId = senderId,

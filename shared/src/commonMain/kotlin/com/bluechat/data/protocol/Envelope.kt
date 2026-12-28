@@ -4,6 +4,7 @@ import com.bluechat.domain.model.PeerProtocol
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.Serializable
 
 /**
@@ -22,15 +23,31 @@ sealed interface Envelope {
     /** Stable per-install identity of the sender. Survives Bluetooth address randomisation. */
     val senderId: String
 
+    /**
+     * What a group's **host relays** to the other members and holds for whoever was away.
+     *
+     * A chat message and an interaction event travel the same road and need the same four
+     * things of it: which conversation they are in, an id so a re-delivery is dropped, the
+     * author's clock for the spool to compare against `Sync.since`, and a signature, because
+     * the host could otherwise rewrite or invent one (D10). One interface, so the relay is
+     * written once rather than once per kind.
+     */
+    sealed interface Relayable : Envelope {
+        val conversationId: String?
+        val messageId: String
+        val sentAt: Long
+        val authorSignature: String?
+    }
+
     /** A chat message. */
     @Serializable
     @SerialName("text")
     data class Text(
         override val senderId: String,
         /** Sender-assigned id, so the receiver can de-duplicate and later acknowledge it. */
-        val messageId: String,
+        override val messageId: String,
         /** Sender's clock, epoch millis. */
-        val sentAt: Long,
+        override val sentAt: Long,
         val body: String,
         /**
          * M2: the topic or group this belongs to; `null` for the direct chat with the sender.
@@ -39,7 +56,7 @@ sealed interface Envelope {
          * direct chat, which is why it is only sent to peers that announce `conversations`.
          */
         @EncodeDefault(EncodeDefault.Mode.NEVER)
-        val conversationId: String? = null,
+        override val conversationId: String? = null,
         /**
          * M4 (D10): the author's signature over this message, for a **group** message only,
          * where the host relays it and so could otherwise rewrite it or invent one. Made by
@@ -48,8 +65,8 @@ sealed interface Envelope {
          * send; only a peer announcing `groups` is sent one.
          */
         @EncodeDefault(EncodeDefault.Mode.NEVER)
-        val authorSignature: String? = null,
-    ) : Envelope
+        override val authorSignature: String? = null,
+    ) : Relayable
 
     /**
      * Sent on connect so the peer learns who we are. This is what lets conversations be keyed
@@ -140,6 +157,33 @@ sealed interface Envelope {
      * called X". It carries no owner, because the owner is the sender; and the receiving side
      * applies it only to a topic that peer owns, so nobody can rename a topic of ours.
      */
+    /**
+     * M6 §7: one event in an interaction -- a vote, later an estimate or a move in a game.
+     *
+     * [event] stays JSON here on purpose: a build that does not know [kind], or a newer event
+     * within a kind it does know, keeps it rather than failing to read the conversation.
+     * [sentAt] and [authorSignature] are not in §7's sketch and follow from the relay, exactly
+     * as `Text`'s do -- see `doc/design-m6-votes.md`.
+     */
+    @Serializable
+    @SerialName("interaction")
+    data class Interaction(
+        override val senderId: String,
+        val interactionId: String,
+        val kind: String,
+        /** Sender-assigned, so a re-delivered event is dropped. As for `Text`. */
+        override val messageId: String,
+        /** The author's clock. What the spool compares against `Sync.since`. */
+        override val sentAt: Long,
+        val event: JsonObject,
+        /** Absent for the direct chat with the sender, as for `Text`. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        override val conversationId: String? = null,
+        /** The author's signature, for a group's events, which the host relays (D10). */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        override val authorSignature: String? = null,
+    ) : Relayable
+
     @Serializable
     @SerialName("conversation-update")
     data class ConversationUpdate(

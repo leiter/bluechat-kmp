@@ -62,7 +62,7 @@ class GroupRelayStoreTest {
         // Carol wrote none of them, so all three are hers to catch up on.
         val owed = store.backlogFor(GROUP, requester = carol.peerId, since = 10)
 
-        assertEquals(listOf("second", "third"), owed.map { it.body }, "strictly newer than `since`")
+        assertEquals(listOf("second", "third"), owed.filterIsInstance<Envelope.Text>().map { it.body }, "strictly newer than `since`")
     }
 
     @Test
@@ -99,7 +99,7 @@ class GroupRelayStoreTest {
 
         val owed = store.backlogFor(GROUP, requester = alice.peerId, since = 0)
 
-        assertEquals(listOf("theirs"), owed.map { it.body })
+        assertEquals(listOf("theirs"), owed.filterIsInstance<Envelope.Text>().map { it.body })
     }
 
     @Test

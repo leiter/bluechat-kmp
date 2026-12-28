@@ -8,6 +8,7 @@ import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.testing.InMemoryGroupReadDao
 import com.bluechat.testing.InMemoryGroupRelayDao
 import com.bluechat.testing.InMemoryConversationDirectory
+import com.bluechat.testing.InMemoryInteractionStore
 import com.bluechat.domain.model.Contact
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.PeerMessage
@@ -49,6 +50,7 @@ class IncomingMessageCoordinatorTest {
     private val groupRelayDao = InMemoryGroupRelayDao()
     private val groupReads = GroupReadTally(groupReadDao, groupRelayDao, directory, identity)
     private val groupInvites = GroupInvites(server, directory)
+    private val interactions = InMemoryInteractionStore()
 
     private fun TestScope.startCoordinator() =
         IncomingMessageCoordinator(
@@ -62,6 +64,7 @@ class IncomingMessageCoordinatorTest {
             conversationDirectory = directory,
             groupReads = groupReads,
             groupInvites = groupInvites,
+            interactions = interactions,
             identity = identity,
             scope = backgroundScope,
         ).start()
@@ -326,6 +329,7 @@ class IncomingMessageCoordinatorTest {
                 conversationDirectory = directory,
                 groupReads = groupReads,
                 groupInvites = groupInvites,
+            interactions = interactions,
                 identity = identity,
                 scope = backgroundScope,
             ).also { coordinator ->

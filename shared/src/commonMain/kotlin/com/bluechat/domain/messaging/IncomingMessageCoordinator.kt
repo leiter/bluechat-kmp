@@ -6,6 +6,9 @@ import com.bluechat.data.conversation.GroupReadTally
 import com.bluechat.domain.conversation.GroupInvites
 import com.bluechat.domain.identity.LocalIdentity
 import com.bluechat.domain.repository.ConversationDirectory
+import com.bluechat.domain.interaction.InteractionEvent
+import com.bluechat.domain.interaction.InteractionStore
+import com.bluechat.domain.model.ConversationInfo
 import com.bluechat.domain.model.ConversationKind
 import com.bluechat.domain.model.ChatMessage
 import com.bluechat.domain.model.DeliveryStatus
@@ -61,6 +64,8 @@ class IncomingMessageCoordinator(
     /** M4 step 4: the host's tally of who has read what in the groups it hosts. */
     private val groupReads: GroupReadTally,
     private val groupInvites: GroupInvites,
+    /** M6 §7: where an interaction's events are filed. */
+    private val interactions: InteractionStore,
     private val identity: LocalIdentity,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : MessageIntake {
@@ -141,6 +146,23 @@ class IncomingMessageCoordinator(
                     // once, when the read arrives, so an author that was away then kept a
                     // tally that was wrong until it sent something else.
                     resendGroupReadCounts(message.peerId)
+                }
+            }
+
+            is PeerMessage.Interaction -> {
+                val conversationId = conversationFor(message)
+                if (conversationId != null) {
+                    interactions.record(
+                        conversationId = conversationId,
+                        event = InteractionEvent(
+                            interactionId = message.interactionId,
+                            kind = message.kind,
+                            senderId = message.peerId,
+                            messageId = message.messageId,
+                            sentAt = message.sentAt,
+                            event = message.event,
+                        ),
+                    )
                 }
             }
 
@@ -285,6 +307,39 @@ class IncomingMessageCoordinator(
      * into our direct chat with *them* (and, with no row there yet, turn it into a topic).
      * So it must be a UUID, as every topic id is, and must not name a contact.
      */
+    /**
+     * Whether [author] may put something into the conversation [info] describes.
+     *
+     * Membership is settled here, not in the gate: the gate proved who *wrote* it, which for a
+     * relayed group message is not the peer it arrived from (M4, D10). This is the only thing
+     * standing between a group and a stranger. One rule, because a text and an interaction
+     * event are the same question -- two copies of it would be one copy to get wrong.
+     */
+    private fun mayWriteTo(info: ConversationInfo, author: String): Boolean =
+        author in info.members &&
+            (info.kind == ConversationKind.Topic || info.kind == ConversationKind.Group)
+
+    /**
+     * Which conversation an interaction event belongs to, or null if it may not be filed.
+     *
+     * Unlike a text, an event **cannot create a conversation**. A vote is a view over a
+     * conversation that already exists; a build that let one conjure a topic would let a
+     * stranger start a chat by voting in it.
+     */
+    private suspend fun conversationFor(message: PeerMessage.Interaction): String? {
+        val id = message.conversationId ?: return message.peerId
+        val info = conversationDirectory.find(id)
+        if (info == null) {
+            bleLog("Intake", "dropped an interaction event for unknown conversation $id")
+            return null
+        }
+        if (!mayWriteTo(info, message.peerId)) {
+            bleLog("Intake", "dropped an interaction event for ${info.kind} $id from a non-member")
+            return null
+        }
+        return id
+    }
+
     private suspend fun conversationFor(message: PeerMessage.Text): String? {
         val id = message.conversationId ?: return message.peerId
         val info = conversationDirectory.find(id)
@@ -292,10 +347,7 @@ class IncomingMessageCoordinator(
             // Membership is settled here, not in the gate: the gate proved who *wrote* a
             // message, which for a relayed group message is not the peer it arrived from (M4,
             // D10). This is the only thing standing between a group and a stranger's message.
-            val fromMember = message.peerId in info.members
-            if (fromMember && (info.kind == ConversationKind.Topic || info.kind == ConversationKind.Group)) {
-                return id
-            }
+            if (mayWriteTo(info, message.peerId)) return id
             bleLog("Intake", "dropped a message for ${info.kind} $id from a non-member")
             return null
         }

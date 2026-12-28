@@ -110,8 +110,8 @@ class PeripheralServerCoreTest {
         scope: CoroutineScope,
         memory: LinkMemory?,
         groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
-        spoolGroupMessage: suspend (Envelope.Text) -> Unit = {},
-        groupBacklog: suspend (String, String, Long) -> List<Envelope.Text> = { _, _, _ -> emptyList() },
+        spoolGroupMessage: suspend (Envelope.Relayable) -> Unit = {},
+        groupBacklog: suspend (String, String, Long) -> List<Envelope.Relayable> = { _, _, _ -> emptyList() },
     ): Setup {
         val transport = RecordingTransport().also { t ->
             t.open = { id, sealed -> (listOf(aliceApp, bobApp) + others).firstOrNull { it.id == id }?.open(sealed) }
@@ -140,8 +140,8 @@ class PeripheralServerCoreTest {
     private fun runCore(
         memory: LinkMemory? = null,
         groupAudience: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
-        spoolGroupMessage: suspend (Envelope.Text) -> Unit = {},
-        groupBacklog: suspend (String, String, Long) -> List<Envelope.Text> = { _, _, _ -> emptyList() },
+        spoolGroupMessage: suspend (Envelope.Relayable) -> Unit = {},
+        groupBacklog: suspend (String, String, Long) -> List<Envelope.Relayable> = { _, _, _ -> emptyList() },
         block: suspend TestScope.(Setup) -> Unit,
     ) = runTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
@@ -836,7 +836,7 @@ class PeripheralServerCoreTest {
 
     @Test
     fun `a hosted group message is kept - so a member who was away can be given it - D3`() {
-        val kept = mutableListOf<Envelope.Text>()
+        val kept = mutableListOf<Envelope.Relayable>()
         runCore(
             groupAudience = { _, author -> listOf(aliceApp, bobApp).map { it.identity.peerId } - author },
             spoolGroupMessage = { kept += it },
@@ -850,7 +850,7 @@ class PeripheralServerCoreTest {
             // The whole envelope, signature included: the author's clock is in the signature and
             // the app's own message table keeps the arrival time instead, so nothing could
             // rebuild this later.
-            val held = kept.single()
+            val held = kept.filterIsInstance<Envelope.Text>().single()
             assertEquals("hello group", held.body)
             assertTrue(AuthorSignature.verifies(held))
         }
@@ -858,7 +858,7 @@ class PeripheralServerCoreTest {
 
     @Test
     fun `nothing is kept for a conversation this phone does not host`() {
-        val kept = mutableListOf<Envelope.Text>()
+        val kept = mutableListOf<Envelope.Relayable>()
         runCore(groupAudience = { _, _ -> emptyList() }, spoolGroupMessage = { kept += it }) { s ->
             with(aliceApp) { join(s) }
 

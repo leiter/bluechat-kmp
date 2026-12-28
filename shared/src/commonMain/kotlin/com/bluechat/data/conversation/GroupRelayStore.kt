@@ -21,16 +21,19 @@ class GroupRelayStore(
     private val conversations: ConversationDirectory,
     private val identity: LocalIdentity,
 ) {
-    /** Holds one group message. Ignored if it is already held, so a replay adds nothing. */
-    suspend fun keep(text: Envelope.Text) {
-        val conversationId = text.conversationId ?: return
+    /**
+     * Holds one of a group's relayed envelopes -- a message, or an interaction event (M6).
+     * Ignored if it is already held, so a replay adds nothing.
+     */
+    suspend fun keep(envelope: Envelope.Relayable) {
+        val conversationId = envelope.conversationId ?: return
         relay.keep(
             GroupRelayEntity(
                 conversationId = conversationId,
-                senderId = text.senderId,
-                messageUuid = text.messageId,
-                sentAt = text.sentAt,
-                envelope = ProtocolCodec.json.encodeToString<Envelope>(text),
+                senderId = envelope.senderId,
+                messageUuid = envelope.messageId,
+                sentAt = envelope.sentAt,
+                envelope = ProtocolCodec.json.encodeToString<Envelope>(envelope),
             )
         )
     }
@@ -47,7 +50,7 @@ class GroupRelayStore(
      * [requester] is the link's own peer, settled by the handshake, never what an envelope
      * claimed -- `PeripheralServerCore` passes the gate's `peerId`.
      */
-    suspend fun backlogFor(conversationId: String, requester: String, since: Long): List<Envelope.Text> {
+    suspend fun backlogFor(conversationId: String, requester: String, since: Long): List<Envelope.Relayable> {
         val info = conversations.find(conversationId) ?: return emptyList()
         if (info.kind != ConversationKind.Group) return emptyList()
         if (info.ownerId != identity.peerId) return emptyList()
@@ -56,7 +59,7 @@ class GroupRelayStore(
             // A row that cannot be read is skipped rather than failing the whole catch-up: the
             // rest of the group's history is still worth having.
             runCatching { ProtocolCodec.json.decodeFromString<Envelope>(row.envelope) }
-                .getOrNull() as? Envelope.Text
+                .getOrNull() as? Envelope.Relayable
         }
     }
 }

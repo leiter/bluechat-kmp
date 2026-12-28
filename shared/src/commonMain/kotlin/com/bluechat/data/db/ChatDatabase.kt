@@ -29,6 +29,7 @@ import androidx.room.RoomDatabaseConstructor
         ConversationMemberEntity::class,
         GroupRelayEntity::class,
         GroupReadEntity::class,
+        InteractionEventEntity::class,
     ],
     // 7: B1. `peers` grew into `contacts` and `favorite_devices` was dropped into it.
     // 8: C1. `conversations`, holding only per-conversation flags.
@@ -48,8 +49,11 @@ import androidx.room.RoomDatabaseConstructor
     //     hold, which is what a member's catch-up asks the host for (D3).
     // 15: M4. `group_read`, who has read which group message, which only a host writes; and
     //     `chat_messages.groupReaders/groupMembers`, the count a host sends the author back.
+    // 16: M6. `interaction_events`, one append-only log for every interaction kind (§7). A
+    //     voter changing their mind writes a second answer rather than updating the first:
+    //     state is a pure function of the events, so nothing in this table is ever rewritten.
     // No migrations -- see the schema policy above.
-    version = 15,
+    version = 16,
 )
 @ConstructedBy(ChatDatabaseConstructor::class)
 abstract class ChatDatabase : RoomDatabase() {
@@ -58,6 +62,7 @@ abstract class ChatDatabase : RoomDatabase() {
     abstract fun contactDao(): ContactDao
     abstract fun conversationDao(): ConversationDao
     abstract fun groupRelayDao(): GroupRelayDao
+    abstract fun interactionEventDao(): InteractionEventDao
     abstract fun groupReadDao(): GroupReadDao
 }
 

@@ -1,5 +1,7 @@
 package com.bluechat.domain.model
 
+import kotlinx.serialization.json.JsonObject
+
 /**
  * Something a peer sent us, already decoded from the wire format.
  *
@@ -67,6 +69,21 @@ sealed interface PeerMessage {
      * [peerId] is the host, which the gate has already proved is the peer on this link, so an
      * invite can only ever enrol us in a group of the sender's own.
      */
+    /**
+     * M6 §7: one event in an interaction. [peerId] is the **author**, which on an event the
+     * host relayed is not the peer it arrived from -- the signature is what proves it.
+     */
+    data class Interaction(
+        override val transportId: String,
+        override val peerId: String,
+        val conversationId: String?,
+        val interactionId: String,
+        val kind: String,
+        val messageId: String,
+        val sentAt: Long,
+        val event: JsonObject,
+    ) : PeerMessage
+
     /** M4 §4.3: what a topic of theirs, which we are in, is called. */
     data class ConversationUpdate(
         override val transportId: String,
