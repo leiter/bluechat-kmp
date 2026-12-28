@@ -145,10 +145,18 @@ final class DemoModeUITests: XCTestCase {
 
         let banner = notificationBanner(containing: text)
         XCTAssertTrue(banner.waitForExistence(timeout: laterTimeout), "no notification to reply to")
-        // A long press expands the notification and shows its actions.
-        banner.press(forDuration: 1.0)
+        // A long press expands the notification and shows its actions. Held for 2 s: on a busy
+        // machine a 1 s press was taken as a tap, which opens the chat instead.
+        banner.press(forDuration: 2.0)
         let replyAction = springboard.buttons["Reply"]
-        XCTAssertTrue(replyAction.waitForExistence(timeout: 5), "no Reply action on the notification")
+        if !replyAction.waitForExistence(timeout: 10) {
+            XCTAssertFalse(
+                app.state == .runningForeground,
+                "the long press was taken as a tap and opened the app; no actions were shown"
+            )
+            XCTFail("no Reply action on the notification")
+            return
+        }
         replyAction.tap()
 
         let reply = "on my way \(token())"
