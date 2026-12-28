@@ -118,6 +118,11 @@ class ChatViewModelTest {
         keys: Flow<String>? = null,
         /** M4: seed [topicId] as a group rather than a topic. */
         group: Boolean = false,
+        /**
+         * M4 §4.3: a group this phone **hosts**, keyed on the group itself -- which is how a
+         * host's screen is reached, a member's being keyed on the host as its person.
+         */
+        hostsGroup: Boolean = false,
     ): ChatViewModel {
         // One directory for the ViewModel and the sender: a topic send checks the same contact
         // the top bar reads (D9).
@@ -125,9 +130,11 @@ class ChatViewModelTest {
         // The topic's member is the peer: that is whose build the sender checks (D9).
         val directory = InMemoryConversationDirectory(peers).apply {
             topicId?.let { if (group) seedGroup(it, hostId = key, members = listOf(key), title = null) else seedTopic(it, key) }
+            // "local" is the in-memory directory's own id: a group of ours, not the peer's.
+            if (hostsGroup) seedGroup(GROUP_ID, hostId = "local", members = listOf(key), title = null)
         }
         return ChatViewModel(
-            transportId = testDeviceId,
+            transportId = if (hostsGroup) GROUP_ID else testDeviceId,
             bleController = fakeBleController,
             chatRepository = fakeChatRepository,
             peerDirectory = peers,
@@ -138,6 +145,41 @@ class ChatViewModelTest {
             conversationDirectory = directory,
             sender = MessageSender(fakeChatRepository, queue, fakeBleController, fakeServer, FakeConversationRepository(), directory, peers),
         )
+    }
+
+    @Test
+    fun `the host of a group is offered adding people to it - M4`() = runTest {
+        val viewModel = createViewModel(contact = peerSupporting(), hostsGroup = true)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            assertEquals(GROUP_ID, expectMostRecentItem().hostedGroupId)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a member of a group is not offered adding people to it - M4`() = runTest {
+        // Only the owner changes a conversation. A member's screen is keyed on the host, and
+        // the group it carries belongs to that host, so there is nothing here to offer.
+        val viewModel = createViewModel(contact = peerSupporting(), topicId = GROUP_ID, group = true)
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            assertNull(expectMostRecentItem().hostedGroupId)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a direct chat is not offered adding people to it - M4`() = runTest {
+        val viewModel = createViewModel(contact = peerSupporting())
+
+        viewModel.state.test {
+            advanceUntilIdle()
+            assertNull(expectMostRecentItem().hostedGroupId)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test

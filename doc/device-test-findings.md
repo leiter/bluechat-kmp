@@ -2266,6 +2266,7 @@ Carried here so it is in one place rather than spread across commit messages.
 |---|---|---|
 | A group's membership never shrinks | `rememberGroup` | Nobody is removed on the strength of a message; leaving a group is M6. |
 | iOS has run none of M4 | — | No Mac here. Compiled only, as for every milestone since M1. |
+| Adding people to a group has not run on phones | `AddMembersScreen` | Built 2026-12-28 with the devices unplugged. Tests only, including six against a real database. |
 
 ## De-duplication by `messageUuid` (2026-12-27)
 
@@ -2444,3 +2445,32 @@ a topic of ours nor reach a group through that door.
 - The e2e tests exercise `InMemoryConversationDirectory`'s copy of the owner rule, not the SQL,
   so breaking the query leaves them green. The rule is written twice again, and only
   `TopicNamingDaoTest` covers the real one.
+
+## Adding people to a group (M4 §4.3, 2026-12-28) — not yet on hardware
+
+The last functional piece of M4. **No new envelope was needed**, which was the surprise: a
+group's invite already carries its whole membership, and `insertMembers` ignores a conflict, so
+a member's copy of a group *grows* when a fresh invite names somebody new. `GroupInvites`
+already told every member on `announce`, and whoever was away on their next connection. So the
+work was a host-guarded write and a screen.
+
+**Everyone is told, not only the newcomer.** This is the half that is easy to get wrong: a
+group message is accepted from a member and from nobody else, so a member who never hears of
+the new membership refuses the newcomer's relayed messages — he would be shouting from
+outside the group he had just joined.
+
+| Check | Result |
+|---|---|
+| Only a host adds to its own group (real database) | PASS — 6 in `GroupMembersDaoTest` |
+| Negative: the host guard lets anybody through | 3 of those 6 FAILED, as intended |
+| Negative: tell only the newcomer | `AddMembersViewModelTest` FAILED, as intended |
+| Negative: the chat screen forgets it hosts a group | the right 1 of 3 FAILED |
+| A newcomer can write and the others get it (three simulated phones) | PASS |
+| Full suite, iOS compile, APK | PASS — 517 tests, 0 failures |
+| **On phones** | **NOT RUN — all three devices were unplugged** |
+
+**A gap worth naming.** The e2e helper `add()` copies what `AddMembersViewModel.add` does
+rather than calling it, because the simulated phones have no screens. So the e2e tests prove
+the wire and not that the app uses it that way: mutating the ViewModel to tell only the
+newcomer left them green, and only the ViewModel test caught it. The announcement is the
+decision; the e2e is the mechanism.

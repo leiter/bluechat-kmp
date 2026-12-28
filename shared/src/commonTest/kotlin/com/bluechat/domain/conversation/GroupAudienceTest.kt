@@ -28,6 +28,8 @@ class GroupAudienceTest {
         override suspend fun topicsWeOwnWith(peerId: String): List<ConversationInfo> = emptyList()
 
         override suspend fun rememberGroup(conversationId: String, hostId: String, title: String?, members: List<String>) = Unit
+        override suspend fun addToGroup(conversationId: String, members: List<String>): ConversationInfo? = null
+
         override suspend fun groupsWeHost(): List<ConversationInfo> = emptyList()
 
         override suspend fun rememberTopic(conversationId: String, peerId: String) = Unit

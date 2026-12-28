@@ -76,6 +76,17 @@ interface ConversationDirectory {
      */
     suspend fun rememberGroup(conversationId: String, hostId: String, title: String?, members: List<String>)
 
+    /**
+     * M4 §4.3: adds [members] to a group this phone **hosts**, and returns it with its new
+     * membership, for the caller to announce. `null` if we do not host it, or if nobody named
+     * can be added.
+     *
+     * Members whose build cannot receive a group are left out, the same rule and for the same
+     * reason as [createGroup]'s (D9). Membership only grows: nobody is removed here, and
+     * adding somebody already in is not an error -- a host may well re-send an invite.
+     */
+    suspend fun addToGroup(conversationId: String, members: List<String>): ConversationInfo?
+
     /** M4 §4.5: the groups this phone hosts, to tell their members about. */
     suspend fun groupsWeHost(): List<ConversationInfo>
 

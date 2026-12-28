@@ -131,6 +131,17 @@ class ConversationDirectoryImpl(
         )
     }
 
+    override suspend fun addToGroup(conversationId: String, members: List<String>): ConversationInfo? {
+        // Never send a peer what its build cannot receive (D9).
+        val able = members.distinct()
+            .filter { peers.contactFor(it)?.supports(PeerProtocol.GROUPS) == true }
+        if (able.isEmpty()) return null
+        if (!dao.addMembersToGroupWeHost(conversationId, identity.peerId, able)) return null
+        // Read the membership back rather than adding to what the caller passed: whoever was
+        // already in is in the group once, and the announcement must name all of them.
+        return groupsWeHost().firstOrNull { it.conversationId == conversationId }
+    }
+
     override suspend fun groupsWeHost(): List<ConversationInfo> =
         dao.groupsWeHost(identity.peerId).map {
             ConversationInfo(

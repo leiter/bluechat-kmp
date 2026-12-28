@@ -2,6 +2,7 @@ package com.bluechat.e2e
 
 import com.bluechat.data.ble.simulated.SimulatedAir
 import com.bluechat.data.identity.AuthorSignature
+import com.bluechat.domain.conversation.GroupInvites
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.model.ConversationKind
@@ -17,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -72,6 +74,109 @@ class GroupRelayE2eTest {
         bob.client.connect(host.address)
         advanceUntilIdle()
         return Group(host, alice, bob)
+    }
+
+    /**
+     * The same three phones, but with Bob **not** in the group yet: what adding him has to fix.
+     */
+    private suspend fun TestScope.groupWithoutBob(): Group {
+        val air = SimulatedAir(frameSize = 20)
+        val host = SimulatedDevice(air, "Host", deviceScope())
+        val alice = SimulatedDevice(air, "Alice", deviceScope())
+        val bob = SimulatedDevice(air, "Bob", deviceScope())
+        host.server.startAdvertising()
+        advanceUntilIdle()
+
+        host.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(alice.peerId))
+        alice.conversationDirectory.seedGroup(GROUP, host.peerId, listOf(host.peerId))
+
+        alice.client.connect(host.address)
+        advanceUntilIdle()
+        bob.client.connect(host.address)
+        advanceUntilIdle()
+        return Group(host, alice, bob)
+    }
+
+    /**
+     * What the app does when the host taps Add: grow the membership, then tell everyone.
+     *
+     * A copy of `AddMembersViewModel.add`, not a call to it -- these phones have no screens.
+     * So these tests prove the wire works and not that the app uses it that way: breaking the
+     * ViewModel into telling only the newcomer leaves them green, and
+     * `AddMembersViewModelTest` is what fails. The announcement is the decision; this is the
+     * mechanism.
+     */
+    private suspend fun add(g: Group, member: String) {
+        g.host.conversationDirectory.addToGroup(GROUP, listOf(member))
+        GroupInvites(g.host.server, g.host.conversationDirectory).announce(GROUP)
+    }
+
+    @Test
+    fun `somebody added to a group learns of it - M4`() = runTest {
+        val g = groupWithoutBob()
+
+        add(g, g.bob.peerId)
+        advanceUntilIdle()
+
+        val onBob = assertNotNull(g.bob.conversationDirectory.find(GROUP))
+        assertEquals(ConversationKind.Group, onBob.kind)
+        assertEquals(g.host.peerId, onBob.ownerId, "the host hosts it, whoever added whom")
+        assertEquals(
+            listOf(g.alice.peerId, g.host.peerId).sorted(),
+            onBob.members.sorted(),
+            "the people already in, not just the host that invited him",
+        )
+    }
+
+    @Test
+    fun `the members already in are told about the new one - M4`() = runTest {
+        // The half that is easy to forget. A member who never hears of the new membership
+        // refuses the newcomer's relayed messages, because a group message is accepted from a
+        // member and from nobody else -- so Bob would be shouting from outside.
+        val g = groupWithoutBob()
+
+        add(g, g.bob.peerId)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(g.bob.peerId, g.host.peerId).sorted(),
+            assertNotNull(g.alice.conversationDirectory.find(GROUP)).members.sorted(),
+        )
+    }
+
+    @Test
+    fun `a newcomer can write to the group and the others get it - M4`() = runTest {
+        val g = groupWithoutBob()
+        add(g, g.bob.peerId)
+        advanceUntilIdle()
+
+        g.bob.sender.sendToPeer(
+            conversationId = GROUP,
+            peerId = g.host.peerId,
+            text = "hello, just joined",
+            topicId = GROUP,
+            peerAddress = g.host.address,
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("hello, just joined"), g.host.messagesIn(GROUP).map { it.message })
+        assertEquals(
+            listOf("hello, just joined"),
+            g.alice.messagesIn(GROUP).map { it.message },
+            "relayed to the member who was in before him",
+        )
+    }
+
+    @Test
+    fun `a member cannot add somebody to a group it does not host - M4`() = runTest {
+        // Only the owner changes a conversation. Alice is in the group; it is still not hers.
+        val g = groupWithoutBob()
+
+        assertNull(g.alice.conversationDirectory.addToGroup(GROUP, listOf(g.bob.peerId)))
+        assertEquals(
+            listOf(g.host.peerId),
+            assertNotNull(g.alice.conversationDirectory.find(GROUP)).members,
+        )
     }
 
     @Test

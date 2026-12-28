@@ -35,6 +35,11 @@ fun ChatScreen(
      * True where leaving drops the link (a client chat): the top bar then says "Disconnect".
      * False for the server's chats, whose clients stay connected: a plain back arrow.
      */
+    /**
+     * M4 §4.3: opens the picker for adding people to this group, by its id. Called only where
+     * the state says this phone hosts one, so the caller may always pass it.
+     */
+    onAddMembers: ((String) -> Unit)? = null,
     /** The title when the state has no peer name, e.g. "Group chat". */
     fallbackTitle: String = "Chat",
     modifier: Modifier = Modifier,
@@ -52,6 +57,11 @@ fun ChatScreen(
                 onDisconnect = onLeave,
                 onBack = onBack ?: onLeave,
                 peerIdentity = state.peerIdentity,
+                // Both or neither: a screen that hosts no group, or a caller with no handler,
+                // shows no action.
+                onAddMembers = state.hostedGroupId?.let { id ->
+                    onAddMembers?.let { open -> { open(id) } }
+                },
             )
         },
         modifier = modifier,

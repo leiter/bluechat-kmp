@@ -13,7 +13,7 @@ real, interactions) are still proposals; do not describe them as existing.
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 497 tests (commonTest + androidUnitTest), after any logic change
+./gradlew :shared:testDebugUnitTest                 # 517 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -231,6 +231,16 @@ real, interactions) are still proposals; do not describe them as existing.
   topic we have not heard of creates it, so a name can arrive before the first message. Both
   transports implement it, unlike a group's invite: a group's host is always the phone in
   Server Mode, but a topic belongs to whoever made it, which may be the phone that dialled.
+- **Adding people to a group** (M4 §4.3) needed no new envelope: a group's invite already
+  carries its whole membership, and `insertMembers` ignores a conflict, so a member's copy of a
+  group *grows* when a fresh invite names somebody new. `addMembersToGroupWeHost` keeps the
+  host guard in SQL, beside `nameTopicOwnedBy`'s, and refuses a topic as well as a group of
+  somebody else's. **Everyone is told, not only the newcomer**: a group message is accepted
+  from a member and nobody else, so a member who never hears the new membership refuses the
+  newcomer's relayed messages -- he is shouting from outside. Membership only grows; removing
+  somebody is leaving, which is M6. The action sits on the chat top bar and only for a group we
+  host (`ChatUiState.hostedGroupId`), because only an owner changes a conversation.
+  **Not yet run on phones** -- they were unplugged when this was built.
 - **A group reaches nobody until its host says so** (M4 §4.5). Making a group writes a row on
   the **host only**, so `Envelope.GroupInvite` tells each member it is in one -- on **every**
   connection, not once at creation, since a group is made from contacts who are mostly not

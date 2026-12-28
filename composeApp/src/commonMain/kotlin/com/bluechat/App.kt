@@ -31,6 +31,8 @@ import com.bluechat.domain.repository.ThemePreference
 import com.bluechat.presentation.chat.ChatScreen
 import com.bluechat.presentation.chat.ChatViewModel
 import com.bluechat.presentation.contacts.ContactsScreen
+import com.bluechat.presentation.group.AddMembersScreen
+import com.bluechat.presentation.group.AddMembersViewModel
 import com.bluechat.presentation.group.NewGroupScreen
 import com.bluechat.presentation.topic.NewTopicScreen
 import com.bluechat.presentation.group.NewGroupViewModel
@@ -248,6 +250,8 @@ private fun AppNavHost(
             ChatScreen(
                 state = state,
                 onSendMessage = viewModel::sendMessage,
+                // Shown only where the state says this phone hosts the group (M4 §4.3).
+                onAddMembers = { navController.navigate(Routes.addMembers(it)) },
                 onLeave = {
                     viewModel.disconnect()
                     navController.popBackStack()
@@ -309,6 +313,26 @@ private fun AppNavHost(
                 onTitleChanged = viewModel::onTitleChanged,
                 onSelect = viewModel::onSelect,
                 onCreate = viewModel::create,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(Routes.ADD_MEMBERS) { backStackEntry ->
+            val groupId = backStackEntry.arguments?.read { getStringOrNull(Routes.GROUP_ARG) }
+                ?: return@composable
+            val viewModel = koinViewModel<AddMembersViewModel>(parameters = { parametersOf(groupId) })
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            // Back to the group's chat once they are in. The screen stays open while nothing
+            // has been added, so an error has somewhere to be read.
+            LaunchedEffect(state.added) {
+                state.added?.let { navController.popBackStack() }
+            }
+
+            AddMembersScreen(
+                state = state,
+                onToggle = viewModel::onToggle,
+                onAdd = viewModel::add,
                 onBack = { navController.popBackStack() },
             )
         }

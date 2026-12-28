@@ -362,6 +362,16 @@ class InMemoryConversationDirectory(
         return known[id]
     }
 
+    override suspend fun addToGroup(conversationId: String, members: List<String>): ConversationInfo? {
+        val existing = known[conversationId] ?: return null
+        // Only a host adds to its own group -- the rule the real one keeps in SQL.
+        if (existing.kind != ConversationKind.Group || existing.ownerId != localPeerId) return null
+        val able = members.filter { peers == null || peers.contactFor(it)?.supports(PeerProtocol.GROUPS) == true }
+        if (able.isEmpty()) return null
+        return existing.copy(members = (existing.members + able).distinct())
+            .also { known[conversationId] = it }
+    }
+
     override suspend fun nameTopic(conversationId: String, ownerId: String, title: String?): Boolean {
         val clean = title?.trim()?.takeIf { it.isNotEmpty() }
         val existing = known[conversationId]

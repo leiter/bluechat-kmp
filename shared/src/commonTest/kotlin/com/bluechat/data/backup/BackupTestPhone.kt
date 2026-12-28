@@ -140,6 +140,8 @@ class RecordingConversationDao : ConversationDao {
 
     override suspend fun nameTopicOwnedBy(conversationId: String, ownerId: String, title: String?): Int = 0
 
+    override suspend fun countGroupsWeHost(conversationId: String, localPeerId: String): Int = 0
+
     override suspend fun groupsWeHost(localPeerId: String): List<ConversationEntity> = emptyList()
 
     override suspend fun membersOf(conversationId: String): List<String> = unsupported()

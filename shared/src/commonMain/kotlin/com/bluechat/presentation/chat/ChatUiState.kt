@@ -36,4 +36,13 @@ data class ChatUiState(
      * host -- so it keeps the button.
      */
     val canConnect: Boolean = true,
+    /**
+     * The group this screen **hosts**, when it hosts one, so the top bar can offer adding
+     * people to it (M4 §4.3).
+     *
+     * Null for everything else, which is what keeps the action off a screen that cannot use
+     * it: only the owner of a conversation changes it, and as a member this screen is reached
+     * through the host and has no say in who else is in.
+     */
+    val hostedGroupId: String? = null,
 )

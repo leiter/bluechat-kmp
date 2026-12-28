@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GppMaybe
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +50,11 @@ fun ChatTopBar(
     onBack: () -> Unit,
     /** M3: said in words beside the status, never colour alone; nothing when unknown. */
     peerIdentity: PeerIdentity? = null,
+    /**
+     * M4 §4.3: adds people to the group on screen. Null unless this phone hosts it -- only the
+     * owner of a conversation changes it, so for anybody else there is no action to show.
+     */
+    onAddMembers: (() -> Unit)? = null,
 ) {
     TopAppBar(
         title = {
@@ -72,6 +79,13 @@ fun ChatTopBar(
                         Spacer(Modifier.width(8.dp))
                         PeerIdentityLabel(peerIdentity)
                     }
+                }
+            }
+        },
+        actions = {
+            onAddMembers?.let {
+                IconButton(onClick = it) {
+                    Icon(Icons.Outlined.PersonAdd, contentDescription = "Add people")
                 }
             }
         },

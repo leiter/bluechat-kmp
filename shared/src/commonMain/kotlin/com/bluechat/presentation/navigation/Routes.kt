@@ -29,12 +29,17 @@ object Routes {
     const val BROADCAST = "server/broadcast"
     const val NEW_GROUP = "conversations/new-group"
     const val NEW_TOPIC = "conversations/new-topic"
+    /** M4 §4.3: adding people to a group we host. The argument is the group's id. */
+    const val ADD_MEMBERS = "conversations/{groupId}/add-members"
     const val CONTACTS = "contacts"
     const val SETTINGS = "settings"
     const val BACKUP = "settings/backup"
 
     const val CHAT_ARG = "deviceId"
+    const val GROUP_ARG = "groupId"
     const val TOPIC_ARG = "topic"
+
+    fun addMembers(groupId: String) = "conversations/$groupId/add-members"
 
     fun chat(deviceId: String, topic: String? = null) = "chat/$deviceId" + topicQuery(topic)
 

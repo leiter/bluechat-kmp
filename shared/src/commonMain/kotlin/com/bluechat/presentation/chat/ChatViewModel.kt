@@ -238,6 +238,12 @@ class ChatViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
 
     init {
+        // Whether this screen hosts a group, which decides whether the top bar offers adding
+        // people to it (M4 §4.3). Looked up once: a group's host never changes.
+        viewModelScope.launch {
+            hostedGroup()?.let { id -> _uiState.value = _uiState.value.copy(hostedGroupId = id) }
+        }
+
         // NOTE: this screen deliberately does NOT subscribe to inbound chat messages.
         // IncomingMessageCoordinator owns the only such subscription, for the whole process,
         // because a per-screen collector drops anything that arrives while the screen is

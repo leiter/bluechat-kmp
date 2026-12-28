@@ -186,6 +186,32 @@ interface ConversationDao {
     )
     suspend fun groupsToCatchUpOn(localPeerId: String): List<GroupCatchUpRow>
 
+    /**
+     * M4 §4.3: adds [members] to a group **we host**, and says whether we host it.
+     *
+     * The guard is here and not in the caller for the same reason `nameTopicOwnedBy` has one:
+     * only an owner changes a conversation, and a rule that matters is better kept where the
+     * write happens than where somebody remembers to ask. Membership only ever grows --
+     * `insertMembers` ignores a conflict, so adding somebody twice is not an error, and nobody
+     * is removed (leaving is M6).
+     */
+    @Transaction
+    suspend fun addMembersToGroupWeHost(
+        conversationId: String,
+        localPeerId: String,
+        members: List<String>,
+    ): Boolean {
+        if (countGroupsWeHost(conversationId, localPeerId) == 0) return false
+        insertMembers(members.map { ConversationMemberEntity(conversationId, it) })
+        return true
+    }
+
+    @Query("""
+        SELECT COUNT(*) FROM conversations
+        WHERE conversationId = :conversationId AND kind = 'Group' AND ownerId = :localPeerId
+    """)
+    suspend fun countGroupsWeHost(conversationId: String, localPeerId: String): Int
+
     /** M4 §4.5: every group this phone hosts, to tell its members about. */
     @Query("SELECT * FROM conversations WHERE kind = 'Group' AND ownerId = :localPeerId")
     suspend fun groupsWeHost(localPeerId: String): List<ConversationEntity>
