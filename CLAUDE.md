@@ -172,15 +172,22 @@ refuses to open the database at all.
   does. **An install counts as empty by its history, not by its key**: the app mints an identity
   during startup, so requiring none made import unreachable on every real phone. A key on an
   install with no contacts and no messages has never been announced to anyone. The crypto is PBKDF2-HMAC-SHA512 and ChaCha20-Poly1305, not the design's original
-  Argon2id/XChaCha20, which CryptoKit cannot provide (decision M5-1).
+  Argon2id/XChaCha20, which CryptoKit cannot provide (decision M5-1). **CryptoKit has no PBKDF2
+  either**: iOS needs `cryptography-provider-apple` beside the CryptoKit provider, and without it
+  everything compiles and every export fails (defect #45). A new algorithm has to be *run* on
+  iOS, with known answers (`BackupCryptoTest`), before it counts as available there.
 - **The identity is read once, at startup, so changing it needs a restart.** `KeyPairIdentity`
   holds the private key in a field and Koin hands out one instance for the life of the process.
   An import or a "Remove this identity from this phone" (§6.3) therefore changes nothing that is
   already running: the handshake would keep announcing the old peer id while the database
-  described the new one. Both end in a terminal screen state (`BackupUiState.finished`) that
-  offers `AppRestarter` instead of letting anything else happen. Android relaunches and ends the
-  process; iOS has no supported way to do that, so it asks the person. Anything else that
-  replaces the stored key must do the same.
+  described the new one. Both go through `RunningIdentity`: `goQuiet()` stops the server and drops
+  the link before the stores are touched, and `markReplaced()` makes `App` show only
+  `StartOverScreen`, both panes included. Android's button relaunches through `AppRestarter`;
+  iOS has no supported way to do that, so it asks the person. Anything else that replaces the
+  stored key must do the same.
+- **An export counts only once the platform says the file was handed over**, because "Remove this
+  identity from this phone" is offered on the strength of it. On iOS that is the share sheet's
+  `completionWithItemsHandler`, never the sheet having opened (defect #46).
 - **Server logic is shared.** `PeripheralServerCore` (`data/ble/`) owns the client list,
   decoding, profile announcements and sending for both servers and the simulated one. The
   platform servers only translate Bluetooth callbacks into core calls and send one frame

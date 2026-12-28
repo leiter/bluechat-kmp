@@ -17,9 +17,6 @@ data class ChosenFile(
     override fun hashCode(): Int = 31 * (31 * kind.hashCode() + createdAt.hashCode()) + bytes.size
 }
 
-/** What the app has just done, and cannot carry on from without starting over. */
-enum class Finished { Imported, Removed }
-
 data class BackupUiState(
     /** False once this phone has an identity or a history: an import would have to merge. */
     val canImport: Boolean = false,
@@ -38,10 +35,6 @@ data class BackupUiState(
      */
     val exported: Boolean = false,
     val confirmingRemoval: Boolean = false,
-    /** Set once the identity on disk no longer matches the one this process is running. */
-    val finished: Finished? = null,
-    /** False on iOS, where the person has to close and reopen the app themselves. */
-    val canRestart: Boolean = false,
 ) {
     /** Both fields filled, long enough, and matching: a typo here cannot be recovered from. */
     val canExport: Boolean

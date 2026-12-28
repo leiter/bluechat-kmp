@@ -179,10 +179,13 @@ final class DemoModeUITests: XCTestCase {
     func testTwoPaneKeepsListBesideChat() throws {
         try XCTSkipUnless(isTwoPane, "two panes only on wide screens")
         openChatWithDemoContact()
+        // The list shows conversations with a message in them; on an empty database (a fresh
+        // simulator, or after testExportAndRemoveIdentity) this chat has none yet.
+        send("Beside the list \(token())")
 
         XCTAssertTrue(app.staticTexts["Chats"].exists, "the list left the screen when the chat opened")
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Demo Contact")).firstMatch
-        XCTAssertTrue(row.exists, "no list row for the open chat")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no list row for the open chat")
         XCTAssertTrue(row.isSelected, "the open chat is not marked in the list")
 
         // Opened from the picker, so leaving returns there first, as on a phone; one more
@@ -290,6 +293,85 @@ final class DemoModeUITests: XCTestCase {
         app.staticTexts["Settings"].firstMatch.tap()
         expectNoKeyboard()
         leave(via: "Back", to: chatList)
+    }
+
+    // MARK: - Export (M5)
+
+    /// The export really derives its key on iOS, the share sheet opens (on an iPad as a
+    /// popover, which throws without an anchor), and backing out of it is not an export: the
+    /// offer to delete the key must not appear. Then a saved file is one, and removing the
+    /// identity leaves nothing but the request to start over.
+    func testExportAndRemoveIdentity() throws {
+        let removeButton = app.buttons["Remove this identity from this phone"]
+        app.buttons["Settings"].firstMatch.tap()
+        let move = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Move to a new phone")).firstMatch
+        XCTAssertTrue(move.waitForExistence(timeout: 5), "no entry for moving to a new phone")
+        move.tap()
+        for label in ["Passphrase", "Passphrase again"] { typePassphrase(into: label) }
+        // Puts the keyboard away.
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Export")).firstMatch.tap()
+
+        openShareSheet()
+        dismissShareSheet()
+        XCTAssertFalse(removeButton.waitForExistence(timeout: 3), "a cancelled share counted as an export")
+
+        openShareSheet()
+        let saveToFiles = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label IN %@", ["Save to Files", "In Dateien sichern"])).firstMatch
+        XCTAssertTrue(saveToFiles.waitForExistence(timeout: 10), "no Save to Files in the share sheet")
+        saveToFiles.tap()
+        let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Sichern"])).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 20), "the Files picker did not open")
+        save.tap()
+        let replace = app.buttons.matching(NSPredicate(format: "label IN %@", ["Replace", "Ersetzen"])).firstMatch
+        if replace.waitForExistence(timeout: 3) { replace.tap() }
+
+        XCTAssertTrue(removeButton.waitForExistence(timeout: 10), "a saved file did not count as an export")
+        if !removeButton.isHittable { app.swipeUp() }
+        removeButton.tap()
+        let confirm = app.buttons["Remove"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "removal was not confirmed first")
+        confirm.tap()
+
+        expectText("Close Bluechat completely", timeout: 10)
+        XCTAssertFalse(app.buttons["Back"].exists, "there is a way back into the app")
+        XCTAssertFalse(app.buttons["Settings"].exists, "the chat list is still there")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(chatList.waitForExistence(timeout: 10), "the app did not start over")
+    }
+
+    private func typePassphrase(into label: String) {
+        let field = app.textViews
+            .matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", label, label + ","))
+            .firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no field: \(label)")
+        field.tap()
+        field.typeText("a-long-enough-passphrase")
+    }
+
+    /// Slow on purpose: the key derivation runs first.
+    private func openShareSheet() {
+        let export = app.buttons["Export…"]
+        XCTAssertTrue(export.waitForExistence(timeout: 5), "no Export button")
+        export.tap()
+        XCTAssertTrue(shareSheet.waitForExistence(timeout: 30), "the share sheet did not open")
+    }
+
+    /// The sheet runs outside the app, so like the notification alert it speaks the
+    /// simulator's language, not the app's.
+    private var shareSheet: XCUIElement { app.otherElements["ActivityListView"].firstMatch }
+
+    private func dismissShareSheet() {
+        let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Schließen", "header.closeButton"])).firstMatch
+        if !isTwoPane, close.waitForExistence(timeout: 3) {
+            close.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+        }
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: shareSheet)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed, "the share sheet stayed up")
     }
 
     // MARK: - Steps

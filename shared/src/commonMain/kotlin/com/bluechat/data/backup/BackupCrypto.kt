@@ -17,6 +17,10 @@ import dev.whyoleg.cryptography.algorithms.SHA512
  * thinly-maintained Argon2id guarding a private key was judged the worse trade (decision M5-1).
  * The KDF is named in the file's header, so a later format can move without breaking old files.
  *
+ * On iOS the PBKDF2 comes from CommonCrypto (`cryptography-provider-apple`), because the
+ * CryptoKit provider has none: without that dependency every export and import there fails
+ * with "Algorithm not found". `BackupCryptoTest` holds both platforms to the same vectors.
+ *
  * The nonce is not our problem: ChaCha20-Poly1305's 96-bit nonce is risky only when one key
  * encrypts many messages, and here a freshly salted key encrypts exactly one body.
  */

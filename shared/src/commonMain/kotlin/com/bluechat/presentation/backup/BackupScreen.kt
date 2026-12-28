@@ -63,7 +63,6 @@ fun BackupScreen(
     onAskToRemoveIdentity: () -> Unit,
     onConfirmRemoval: () -> Unit,
     onCancelRemoval: () -> Unit,
-    onRestart: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -81,12 +80,6 @@ fun BackupScreen(
         ) {
             Column(Modifier.widthIn(max = 600.dp)) {
                 state.error?.let { StatusBanner(message = it, tone = BannerTone.Error, onDismiss = onDismissMessage) }
-
-                val finished = state.finished
-                if (finished != null) {
-                    FinishedPanel(finished, state.notice, state.canRestart, onRestart)
-                    return@Column
-                }
 
                 state.notice?.let { StatusBanner(message = it, tone = BannerTone.Info, onDismiss = onDismissMessage) }
 
@@ -323,36 +316,4 @@ private fun RemovalConfirmation(onConfirm: () -> Unit, onCancel: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onCancel) { Text("Keep it") } },
     )
-}
-
-/**
- * The identity on disk is no longer the one this process is running on, so nothing else on
- * this screen may be used until the app starts over.
- */
-@Composable
-private fun FinishedPanel(finished: Finished, notice: String?, canRestart: Boolean, onRestart: () -> Unit) {
-    SectionHeader(
-        when (finished) {
-            Finished.Imported -> "Imported"
-            Finished.Removed -> "Removed"
-        },
-    )
-    notice?.let {
-        Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
-    }
-    Text(
-        if (canRestart) {
-            "Bluechat has to start again to pick up the change: until it does, it is still " +
-                "running as the identity it started with."
-        } else {
-            "Close Bluechat completely and open it again. Until you do, it is still running " +
-                "as the identity it started with."
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-    )
-    if (canRestart) {
-        Button(onClick = onRestart, modifier = Modifier.padding(16.dp)) { Text("Restart Bluechat") }
-    }
 }

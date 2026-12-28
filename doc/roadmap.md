@@ -8,8 +8,8 @@
 been kept in step since M4 began. Between them they carry M2, M3, F1, E4, the Bluetooth error
 pass, the iOS work, M5, the whole of M4 and M6 step 1. **M4 is complete and M6 step 1 is done,
 both verified on three phones** — see `device-test-findings.md`, sessions five to twelve.
-F2 (iOS on a device) has not run and cannot here; **iOS has run none of M4 or M6 at all**,
-since there is no Mac on this machine, so every bit of it is compile-verified only.
+F2 (iOS on a device) has not run. On 2026-12-28 the unit tests, M4 and M6 included, ran on the iOS
+simulator for the first time since M5; they found M5 broken there (#45–#48, fixed).
 
 **Done so far:** Phase A, E1, the Phase 9 merge (D1–D4 mostly, E2, part of E5), B1, B3, B4,
 B2, C1, C2, C3, C5, E4, B5, the code side of F2 (2026-12-02), the code side of M1 and
@@ -842,7 +842,8 @@ id. It now checks `isKnownContact` and says the peer is not in contacts instead.
 ### M3 — `cryptography-kotlin`, and Kotlin 2.3 to get it (decided 2026-12-07, D6)
 
 - **Why this library:** it is the only multiplatform one with Ed25519 on both platforms that
-  also brings X25519, ChaCha20-Poly1305, HKDF and PBKDF2 for F1 and export (§6). On Android it
+  also brings X25519, ChaCha20-Poly1305, HKDF and PBKDF2 for F1 and export (§6; on iOS PBKDF2 needs
+  its second Apple provider, see M5). On Android it
   uses BouncyCastle, because the platform has Ed25519 only from API 33 (minSdk is 24); on iOS
   CryptoKit, which Kotlin/Native cannot call directly.
 - **Why not the libsodium binding** (the design's front runner): its current release needs
@@ -952,15 +953,19 @@ Crypto is PBKDF2-HMAC-SHA512 at 210 000 iterations and ChaCha20-Poly1305, not th
 Argon2id and XChaCha20-Poly1305: neither exists on both platforms, and CryptoKit has no Argon2id
 at all. See decision M5-1 — the cost is real and is written down there.
 
+**iOS: did not work until 2026-12-28.** Everything compiled, but the CryptoKit provider has no
+PBKDF2, so every export and import failed. The iOS unit tests said so (21 failures) the first time
+they were run on a Mac after M5. Fixed with `cryptography-provider-apple`, together with three
+faults behind it: defects #45–#48 in `device-test-findings.md`.
+
 `BackupBody` is mapped to and from the Room entities by hand so that a schema bump, which wipes
 this project's database by design, never invalidates an export.
 
 **What is done:** the format, both bundle kinds, export and import over the real stores,
 refusal to import into an app that already has an identity or a history, and 19 tests.
 
-**What is not:** any UI, the platform file I/O (share sheet, document picker), import at first
-launch, and "Remove this identity from this phone" (§6.3). Nothing calls `BackupService` yet,
-so none of this has run on a device.
+**Since then, the same day:** the UI, the platform file I/O and "Remove this identity from this
+phone" (§6.3), verified on Android phones. **Not run on an iPhone or iPad**, only on simulators.
 
 ### A newcomer's backlog is clamped at joining (decided 2026-12-28)
 

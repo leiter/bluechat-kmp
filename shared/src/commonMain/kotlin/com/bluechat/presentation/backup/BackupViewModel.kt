@@ -8,7 +8,9 @@ import com.bluechat.domain.backup.BackupService
 import com.bluechat.domain.backup.BundleKind
 import com.bluechat.domain.backup.ImportRefusal
 import com.bluechat.domain.backup.ImportResult
-import com.bluechat.domain.repository.AppRestarter
+import com.bluechat.domain.identity.IdentityChange
+import com.bluechat.domain.identity.RunningIdentity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,10 +25,13 @@ import kotlinx.coroutines.withContext
  * The file itself is the screen's business, not this class's: Android and iOS each have their
  * own way of asking the person where a file goes, so [export] hands back bytes through
  * [onReady] and the screen gives them to the platform.
+ *
+ * An import or a removal replaces the key this process is running on, so both end in
+ * [RunningIdentity.markReplaced], which takes the whole app over.
  */
 class BackupViewModel(
     private val backups: BackupService,
-    private val restarter: AppRestarter,
+    private val running: RunningIdentity,
     /** PBKDF2 at 210 000 iterations blocks for seconds; it must not do that on the main thread. */
     private val worker: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
@@ -35,7 +40,6 @@ class BackupViewModel(
     val state = _state.asStateFlow()
 
     init {
-        _state.update { it.copy(canRestart = restarter.canRestart) }
         viewModelScope.launch { _state.update { it.copy(canImport = backups.canImport()) } }
     }
 
@@ -103,7 +107,16 @@ class BackupViewModel(
         if (current.busy || current.importPassphrase.isEmpty()) return
         _state.update { it.copy(busy = true, notice = null, error = null) }
         viewModelScope.launch {
-            val result = withContext(worker) { backups.import(chosen.bytes, current.importPassphrase) }
+            val result = try {
+                // Before anything is written, so nothing arrives for the old identity meanwhile.
+                running.goQuiet()
+                withContext(worker) { backups.import(chosen.bytes, current.importPassphrase) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(busy = false, error = e.message ?: "The import failed.") }
+                return@launch
+            }
             _state.update { state ->
                 when (result) {
                     is ImportResult.Restored -> state.copy(
@@ -111,10 +124,6 @@ class BackupViewModel(
                         chosen = null,
                         importPassphrase = "",
                         canImport = false,
-                        // Not merely a notice: this process is still signing with the key it
-                        // started with, so nothing else may happen until it starts over.
-                        finished = Finished.Imported,
-                        notice = describe(result),
                     )
 
                     is ImportResult.Refused -> state.copy(
@@ -130,6 +139,9 @@ class BackupViewModel(
                     is ImportResult.Unreadable -> state.copy(busy = false, error = describe(result.reason))
                 }
             }
+            // Not merely a notice: this process is still signing with the key it started
+            // with, so nothing else may happen until it starts over.
+            if (result is ImportResult.Restored) running.markReplaced(IdentityChange.Imported, describe(result))
         }
     }
 
@@ -142,27 +154,23 @@ class BackupViewModel(
         if (!_state.value.exported || _state.value.busy) return
         _state.update { it.copy(busy = true, confirmingRemoval = false, notice = null, error = null) }
         viewModelScope.launch {
-            val result = runCatching { withContext(worker) { backups.removeIdentity() } }
-            _state.update { state ->
-                result.fold(
-                    onSuccess = {
-                        state.copy(
-                            busy = false,
-                            finished = Finished.Removed,
-                            notice = "Removed. This phone is no longer that person, and its " +
-                                "contacts and messages are gone with the key.",
-                        )
-                    },
-                    onFailure = { cause ->
-                        state.copy(busy = false, error = cause.message ?: "The removal failed.")
-                    },
-                )
+            try {
+                running.goQuiet()
+                withContext(worker) { backups.removeIdentity() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(busy = false, error = e.message ?: "The removal failed.") }
+                return@launch
             }
+            _state.update { it.copy(busy = false) }
+            running.markReplaced(
+                IdentityChange.Removed,
+                "Removed. This phone is no longer that person, and its contacts and messages " +
+                    "are gone with the key.",
+            )
         }
     }
-
-    /** Only meaningful while [BackupUiState.canRestart]; on iOS the screen asks instead. */
-    fun restart() = restarter.restart()
 
     private fun describe(result: ImportResult.Restored): String = when (result.kind) {
         BundleKind.Identity -> "Imported. This phone now uses that identity; its history stayed behind."

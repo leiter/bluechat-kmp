@@ -27,6 +27,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.savedstate.read
 import com.bluechat.domain.model.Conversation
+import com.bluechat.domain.identity.RunningIdentity
+import com.bluechat.domain.repository.AppRestarter
 import com.bluechat.domain.repository.ThemePreference
 import com.bluechat.presentation.chat.ChatScreen
 import com.bluechat.presentation.chat.ChatViewModel
@@ -51,6 +53,7 @@ import com.bluechat.presentation.server.ServerScreen
 import com.bluechat.presentation.server.ServerViewModel
 import com.bluechat.presentation.backup.BackupScreen
 import com.bluechat.presentation.backup.BackupViewModel
+import com.bluechat.presentation.backup.StartOverScreen
 import com.bluechat.presentation.backup.rememberFilePicker
 import com.bluechat.presentation.backup.rememberFileSaver
 import com.bluechat.presentation.settings.SettingsScreen
@@ -76,6 +79,18 @@ fun App() {
     }
 
     BluechatTheme(darkTheme = darkTheme) {
+        // After an import or a removal nothing else may be on screen, on a phone or beside it
+        // in the other pane, until the app has started over with the key now stored (M5).
+        val running = koinInject<RunningIdentity>()
+        val restarter = koinInject<AppRestarter>()
+        val replaced by running.replaced.collectAsStateWithLifecycle()
+        replaced?.let {
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                StartOverScreen(it, canRestart = restarter.canRestart, onRestart = restarter::restart)
+            }
+            return@BluechatTheme
+        }
+
         val navController = rememberNavController()
         val deepLinks = koinInject<ConversationDeepLinks>()
         val pendingDeepLink by deepLinks.pending.collectAsStateWithLifecycle()
@@ -424,7 +439,6 @@ private fun AppNavHost(
                 onAskToRemoveIdentity = backupViewModel::askToRemoveIdentity,
                 onConfirmRemoval = backupViewModel::removeIdentity,
                 onCancelRemoval = backupViewModel::cancelRemoval,
-                onRestart = backupViewModel::restart,
                 onBack = { navController.popBackStack() },
             )
         }

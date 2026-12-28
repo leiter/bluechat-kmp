@@ -68,7 +68,10 @@ kotlin {
         }
 
         iosMain.dependencies {
+            // The default provider is all of these combined, CryptoKit first (its priority is
+            // higher); the second one answers only for what CryptoKit lacks: PBKDF2 (M5).
             implementation(libs.cryptography.provider.cryptokit)
+            implementation(libs.cryptography.provider.apple)
         }
 
         androidMain.dependencies {

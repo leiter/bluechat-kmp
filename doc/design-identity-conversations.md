@@ -374,8 +374,9 @@ B → A   Profile(displayName, sig = signB("bluechat-v2" ‖ nonceA ‖ pubKeyA 
 ### 5.5 As built (M3, 2026-12-07)
 
 - **Library (D6).** `cryptography-kotlin` 0.6.0: the JDK provider backed by BouncyCastle on
-  Android (Ed25519 at API 24), CryptoKit on iOS. It covers X25519, ChaCha20-Poly1305, HKDF and
-  PBKDF2 too, which F1 and §6 need. The libsodium binding was the front runner, but its current
+  Android (Ed25519 at API 24), CryptoKit on iOS. It covers X25519, ChaCha20-Poly1305 and
+  HKDF too, which F1 needs, and PBKDF2 for §6 -- though on iOS not from CryptoKit, which has
+  none, but from the library's second Apple provider (added 2026-12-28, see M5-1). The libsodium binding was the front runner, but its current
   release needs Kotlin 2.4, and `cryptography-kotlin` is the first release with Ed25519 at all.
   0.6.0 is built with Kotlin 2.3.20, whose klibs a 2.2 compiler cannot read, so the project went
   to **Kotlin 2.3.21** (KSP 2.3.15). kable is a composite build and keeps its own Kotlin 2.2.21.
@@ -465,6 +466,12 @@ the key store and every contact, conversation and message: an identity without i
 stranger holding someone's letters, and rows left behind would block a later import, which
 measures emptiness by history. Because the identity is read once at startup, the removal — like
 an import — ends in a screen state that offers nothing but a restart (`AppRestarter`).
+
+**Corrected (2026-12-28).** On iOS neither half of that held. The share sheet counted as an export
+the moment it opened, so the offer *could* have destroyed the only copy (#46); and since iOS
+cannot restart itself, the old identity stayed connected behind a "Back" button (#48). Now only a
+completed share counts, and `RunningIdentity` stops Bluetooth and replaces the whole app with
+`StartOverScreen` on both platforms.
 
 ---
 
@@ -570,9 +577,9 @@ table is open.**
 | D3 | Group messages to members who are offline: host stores and forwards, or connected members only? | **Decided: the host holds them** and sends them on reconnect; in M4 |
 | D4 | Unverified peers (old builds): allowed with a label until F0, or refused now? | **Decided: allowed until F0**, labelled "Unverified" |
 | D5 | Export bundles: Identity and Full, or Full only? | **Decided: both**, and both shipped in M5 |
-| D6 | Crypto library | **Decided: `cryptography-kotlin` 0.6.0** (BouncyCastle provider on Android, CryptoKit on iOS). It needed Kotlin 2.3, so M3 moved the project to Kotlin 2.3.21. See §5.5 |
+| D6 | Crypto library | **Decided: `cryptography-kotlin` 0.6.0** (BouncyCastle provider on Android, CryptoKit on iOS, plus the CommonCrypto-backed `apple` provider for PBKDF2). It needed Kotlin 2.3, so M3 moved the project to Kotlin 2.3.21. See §5.5 |
 | D7 | Hidden answers: held by the host, or commit-reveal? | **Decided 2026-12-28: both, chosen per interaction.** The mode is a field of the *start* event, so every device agrees on the rules for that one interaction without negotiating, and a participant can see which is in force rather than trusting it. `host` is implemented; `commit` is specified and deferred. Named for **who can see early**, not for the reveal: both reveal once, at the end, so `REVEAL_ONCE` would be misleading. Throttling the host's fan-out is explicitly *not* on the wire. See `doc/design-m6-votes.md` §Reveal modes |
 | D8 | F1: verified M3 builds (no `sealed`): allowed unsealed until F0, or refused? | Allowed until F0, labelled "Verified, not encrypted", as D4. Implemented that way; open to confirm. See `design-f1-encryption.md` |
-| M5-1 | Argon2id and XChaCha20-Poly1305 are not available on both platforms. Take a new dependency, or use what is there? | **Decided: use what is there** — PBKDF2-HMAC-SHA512 at 210 000 iterations and ChaCha20-Poly1305. `cryptography-kotlin` 0.6.0 offers PBKDF2, HKDF and ChaCha20-Poly1305; CryptoKit has no Argon2id, so no JVM-side provider could have fixed iOS. PBKDF2 resists custom hardware less well than Argon2id, and that is the real cost; a hand-rolled or thinly-maintained Argon2id guarding a private key was judged the worse trade. The KDF is named in the header, so a later format can move to Argon2id without orphaning old files |
+| M5-1 | Argon2id and XChaCha20-Poly1305 are not available on both platforms. Take a new dependency, or use what is there? | **Decided: use what is there** — PBKDF2-HMAC-SHA512 at 210 000 iterations and ChaCha20-Poly1305. `cryptography-kotlin` 0.6.0 offers PBKDF2, HKDF and ChaCha20-Poly1305; CryptoKit has no Argon2id, so no JVM-side provider could have fixed iOS. **Corrected 2026-12-28:** this was wrong about iOS as it stood. The CryptoKit provider has no PBKDF2, so export and import could never work there (defect #45). iOS now also depends on `cryptography-provider-apple`, which has it; same library, same file format. PBKDF2 resists custom hardware less well than Argon2id, and that is the real cost; a hand-rolled or thinly-maintained Argon2id guarding a private key was judged the worse trade. The KDF is named in the header, so a later format can move to Argon2id without orphaning old files |
 | D9 | A topic with a peer whose build predates M2: send it anyway, send it as prefixed plain text, or do not offer it? | **Decided: do not offer it.** M2 shipped topics on the wire without announcing or checking a capability, which §3's rule forbids. `conversations` is now in `PeerProtocol.CAPABILITIES`, `ConversationDirectory.createTopic` returns `null` for a peer that lacks it, and `MessageSender` refuses a topic send outright (the peer may have *downgraded* since the topic was made). A prefixed plain-text fallback was rejected: the peer's reply would come back with no id and land in the direct chat, so the thread would only half exist. M4's UI must hide the affordance for such a contact |
 | D10 | A relayed group message: can the host be stopped from rewriting it? | **Decided: no, but it can be stopped from forging one.** §4.4 claimed the host "forwards the unchanged envelope" and "cannot rewrite it"; both are false under F1, because the host holds a separate session with each member and must open and re-seal. A hosted group therefore means **the host reads every message**, which follows from the topology and no signature changes. What was added is `authorSignature` on `Envelope.Text` (now on `Relayable`, so on `Interaction` too), signed over the author's own bytes and checked by the receiver against the key that *is* the `senderId` -- so the host cannot put words in a member's mouth, though it can still drop them. See the roadmap's M4 entry |

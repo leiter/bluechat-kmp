@@ -1923,7 +1923,8 @@ The tablet exported Identity **and** history (2 contacts, 19 messages, own peer 
 ### Not covered
 
 iOS file I/O (share sheet and `UIDocumentPickerViewController`) compiles but has never run —
-no Mac. "Remove this identity from this phone" (design §6.3) is not built.
+no Mac. (Run on simulators on 2026-12-28, and broken: #45–#47.) "Remove this identity from this
+phone" (design §6.3) is not built.
 
 ## Device session 2026-12-27 (third) — design §6.3, "Remove this identity from this phone"
 
@@ -2267,7 +2268,8 @@ Carried here so it is in one place rather than spread across commit messages.
 | What | Where | Why it is left |
 |---|---|---|
 | A group's membership never shrinks | `rememberGroup`, `addMembersToGroupWeHost` | Nobody is removed on the strength of a message; leaving a group is M6's later work, not built. |
-| iOS has run none of M4 or M6 | — | No Mac here. Compiled only, as for every milestone since M1. |
+| M4–M6 have not run on an iPhone or iPad | — | Unit and e2e tests pass on the iOS simulator (2026-12-28). The radio side needs the devices (F2). The DAO tests run on Android only. |
+| Stopping an iOS server cannot hang up on its clients (the server half of #23) | `IosBlePeripheralServer.stopAdvertising` | CoreBluetooth has no call for it. Clients notice the missing service themselves, which on Android needs API 31. |
 | A member added to a group that already has an audience is given what was said before they joined | `PeripheralServerCore.groupBacklog` | Falls out of the spool, which is keyed on the group and not on when anybody joined. **Nobody has decided this is right**; it is the one open question M4 §4.3 left behind. Untested on phones. |
 | `Routes.selectedConversationId` resolves the legacy `BROADCAST` route with `conversations.firstOrNull { it.isGroup }` | `Routes.kt` | Now also matches a real M4 group, so on a two-pane tablet the wrong row can be highlighted while the `broadcast` thread is open. A one-line fix (`it.isGroup && it.hostId == null`); cosmetic, and nothing else reads it. |
 | A member closing somebody else's vote cannot be reached from the UI | `VoteCard` | Members are not offered the button, so the rule that their `close` is ignored is covered only in `GroupVoteE2eTest`, where an event can be sent directly. The rule is enforced on every device, not by whoever receives it first. |
@@ -2694,3 +2696,62 @@ read a **stale** `uiautomator` dump — `cat /sdcard/u.xml` without re-running t
 twice pressed Back past the app's root onto the home screen. Nothing to fix in the app. The
 lesson is the one the thirteenth session already recorded in weaker form: a screenshot is the
 instrument, a dump is a convenience, and `cat`ting the dump file is not the same as taking one.
+
+## iOS simulator session 2026-12-28 — export and import (M5) had never worked on iOS
+
+On a Mac again, the iOS unit tests ran for the first time since M5: **21 of 533 failed**, all in
+the three backup test classes. Reading the iOS half of M5 then turned up three more faults behind
+the first. Simulators only (iPhone 17 Pro, iPad Pro 11); nothing here has run on an iPhone or iPad.
+
+### #45 — every export and import failed on iOS: FIXED
+
+**Where:** `BackupCrypto.deriveKey`, `shared/build.gradle.kts`.
+
+**Root cause:** the key comes from PBKDF2, and `cryptography-kotlin`'s CryptoKit provider has
+none ("Algorithm not found"). Decision M5-1 took it for granted on both platforms. It compiles
+either way, and on Linux the iOS test task is skipped, so nothing said so. An import would have
+thrown out of its coroutine as well: `BackupViewModel.import` caught nothing.
+
+**Fix:** `cryptography-provider-apple` (CommonCrypto) beside the CryptoKit provider. The library
+combines them in priority order, CryptoKit first, so nothing else changes provider. The file
+format is unchanged. A failing import is now reported.
+
+**Re-verified:** all iOS unit tests pass. `BackupCryptoTest` holds both platforms to the same
+known answers, a non-ASCII passphrase included. No file has been carried between two phones yet.
+
+### #46 — a cancelled share counted as an export, and unlocked deleting the key: FIXED
+
+**Where:** `FileExchange.ios.kt`.
+
+**Root cause:** the saver reported success as soon as the share sheet was on screen, on the belief
+that the sheet does not tell. "Remove this identity from this phone" is offered on the strength of
+that, so cancelling and then accepting the offer would have destroyed the only copy of the key.
+Hidden by #45 until now.
+
+**Fix:** `completionWithItemsHandler`; only a completed share counts. "Copy" is not offered, since
+a pasteboard is not a place to keep the only copy.
+
+**Re-verified:** `testExportAndRemoveIdentity`: no offer after cancelling, an offer after saving.
+
+### #47 — the share sheet had no anchor on an iPad: FIXED
+
+**Where:** `FileExchange.ios.kt`. On an iPad the sheet is a popover, and UIKit throws when it has
+neither a source view nor a bar button. Found by reading, hidden by #45, never seen to crash.
+
+**Fix:** anchored to the middle of the presenting view, without an arrow.
+
+**Re-verified:** the same UI test on the iPad simulator.
+
+### #48 — after an import or a removal, iOS went on as the old identity: FIXED
+
+**Where:** `BackupViewModel`, `BackupScreen`, `App`.
+
+**Root cause:** #29's fix relied on a restart, and iOS has none to offer. The screen asked the
+person to close the app, but "Back" still worked (and on an iPad the list never left), the server
+and the client's link stayed up, and a message arriving would have been filed for the old identity.
+
+**Fix:** `RunningIdentity`, on both platforms. Bluetooth stops before the stores are touched and
+again after, and `App` then shows only `StartOverScreen`. A reply typed into a leftover
+notification is refused.
+
+**Re-verified:** unit tests, and the UI test: no way back, and a relaunch starts fresh.

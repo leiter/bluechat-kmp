@@ -9,7 +9,10 @@ import com.bluechat.domain.backup.BackupService
 import com.bluechat.domain.backup.BundleKind
 import com.bluechat.domain.backup.ImportRefusal
 import com.bluechat.domain.backup.ImportResult
-import com.bluechat.domain.repository.AppRestarter
+import com.bluechat.domain.identity.IdentityChange
+import com.bluechat.domain.identity.RunningIdentity
+import com.bluechat.presentation.conversations.FakePeripheralServer
+import com.bluechat.presentation.device.FakeBleController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -28,7 +31,9 @@ class BackupViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
     private val backups = FakeBackupService()
-    private val restarter = FakeRestarter()
+    private val server = FakePeripheralServer()
+    private val controller = FakeBleController()
+    private val running = RunningIdentity(server, controller)
 
     @BeforeTest
     fun setup() = Dispatchers.setMain(dispatcher)
@@ -36,7 +41,7 @@ class BackupViewModelTest {
     @AfterTest
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = BackupViewModel(backups, restarter, worker = dispatcher)
+    private fun viewModel() = BackupViewModel(backups, running, worker = dispatcher)
 
     @Test
     fun `a passphrase shorter than the minimum cannot export`() = runTest(dispatcher) {
@@ -128,7 +133,7 @@ class BackupViewModelTest {
         vm.import()
         dispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals("Imported: 3 contacts and 7 messages.", vm.state.value.notice)
+        assertEquals("Imported: 3 contacts and 7 messages.", running.replaced.value?.notice)
         assertFalse(vm.state.value.canImport, "the phone is no longer empty")
         assertNull(vm.state.value.chosen)
         assertEquals("", vm.state.value.importPassphrase, "the passphrase is not left in the state")
@@ -150,6 +155,7 @@ class BackupViewModelTest {
         )
         // Still chosen, so the person can simply try again without finding the file afresh.
         assertNotNull(vm.state.value.chosen)
+        assertNull(running.replaced.value, "nothing was replaced, so the app goes on")
     }
 
     @Test
@@ -220,7 +226,9 @@ class BackupViewModelTest {
         assertFalse(vm.state.value.confirmingRemoval)
         // The running process still signs with the key it started with, so the screen must
         // not let anything else happen.
-        assertEquals(Finished.Removed, vm.state.value.finished)
+        assertEquals(IdentityChange.Removed, running.replaced.value?.change)
+        assertTrue(server.stopCount > 0, "the server no longer answers as the old identity")
+        assertTrue(controller.disconnectCalled, "and neither does the client")
     }
 
     @Test
@@ -238,7 +246,7 @@ class BackupViewModelTest {
 
         assertFalse(backups.removed)
         assertFalse(vm.state.value.confirmingRemoval)
-        assertNull(vm.state.value.finished)
+        assertNull(running.replaced.value)
     }
 
     @Test
@@ -251,14 +259,24 @@ class BackupViewModelTest {
         vm.import()
         dispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(Finished.Imported, vm.state.value.finished)
+        assertEquals(IdentityChange.Imported, running.replaced.value?.change)
+        assertTrue(server.stopCount > 0, "the server no longer answers as the old identity")
+        assertTrue(controller.disconnectCalled, "and neither does the client")
     }
 
     @Test
-    fun `a phone that cannot restart itself says so instead of offering a button`() = runTest(dispatcher) {
-        val vm = BackupViewModel(backups, FakeRestarter(canRestart = false), worker = dispatcher)
+    fun `an import that throws is reported and leaves the running identity alone`() = runTest(dispatcher) {
+        backups.failImport = IllegalStateException("Algorithm not found")
+        val vm = viewModel()
+        vm.fileChosen(someExport(BundleKind.Full))
+        vm.setImportPassphrase(PASSPHRASE)
 
-        assertFalse(vm.state.value.canRestart)
+        vm.import()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("Algorithm not found", vm.state.value.error)
+        assertFalse(vm.state.value.busy)
+        assertNull(running.replaced.value)
     }
 
     private fun someExport(kind: BundleKind): ByteArray = BackupFile.write(
@@ -275,6 +293,7 @@ class BackupViewModelTest {
         var importedWith: String? = null
         var importResult: ImportResult = ImportResult.Restored(BundleKind.Full, 0, 0)
         var failExport: Exception? = null
+        var failImport: Exception? = null
 
         override suspend fun export(kind: BundleKind, passphrase: String): ByteArray {
             failExport?.let { throw it }
@@ -291,6 +310,7 @@ class BackupViewModelTest {
         override fun suggestedFileName(): String = "bluechat-export-2026-12-27.bluechat"
         override suspend fun canImport(): Boolean = canImport
         override suspend fun import(bytes: ByteArray, passphrase: String): ImportResult {
+            failImport?.let { throw it }
             importedWith = passphrase
             return importResult
         }
@@ -300,13 +320,6 @@ class BackupViewModelTest {
         }
 
         var removed = false
-    }
-
-    private class FakeRestarter(override val canRestart: Boolean = true) : AppRestarter {
-        var restarted = false
-        override fun restart() {
-            restarted = true
-        }
     }
 
     private companion object {

@@ -1,5 +1,8 @@
 package com.bluechat.e2e
 
+import com.bluechat.domain.identity.IdentityChange
+import com.bluechat.domain.identity.IdentityReplaced
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.bluechat.domain.messaging.MessageSender
 import com.bluechat.domain.model.Conversation
 import com.bluechat.domain.notification.NotificationReplies
@@ -489,6 +492,21 @@ class TwoPhoneConversationTest {
         assertEquals(MessageSender.Outcome.Sent, outcome)
         assertEquals("on my way", p.bob.messagesIn(p.alice.peerId).last().message)
         assertEquals(p.alice.messagesIn(p.bob.peerId).last().messageUuid, p.bob.messagesIn(p.alice.peerId).last().messageUuid)
+    }
+
+    @Test
+    fun `a reply after the identity was removed is neither sent nor stored`() = runTest {
+        val p = phones()
+        connect(p)
+        p.alice.clientChat(p.bob.address).sendMessage("lunch?")
+        advanceUntilIdle()
+        val removed = MutableStateFlow(IdentityReplaced(IdentityChange.Removed, "Removed."))
+
+        val outcome = NotificationReplies(p.bob.sender, p.bob.notifier, removed).reply(p.alice.peerId, "yes")
+        advanceUntilIdle()
+
+        assertEquals(MessageSender.Outcome.Failed, outcome)
+        assertEquals(listOf("lunch?"), p.bob.messagesIn(p.alice.peerId).map { it.message })
     }
 
     @Test

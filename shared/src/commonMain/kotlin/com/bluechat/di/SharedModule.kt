@@ -49,6 +49,7 @@ import com.bluechat.data.identity.KeyPairIdentity
 import com.bluechat.domain.backup.BackupService
 import com.bluechat.presentation.backup.BackupViewModel
 import com.bluechat.domain.identity.LocalIdentity
+import com.bluechat.domain.identity.RunningIdentity
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
@@ -79,6 +80,7 @@ val sharedModule = module {
     single { KableCentralController(get(), get(), get()) } bind BleController::class
     // M3: this install's key pair, from the platform's IdentityKeyStore, created on first use.
     single<LocalIdentity> { KeyPairIdentity.loadOrCreate(get()) }
+    singleOf(::RunningIdentity)
     // M5: moving that key, and optionally the history, to another phone.
     single<BackupService> { BackupServiceImpl(get(), get(), get(), get(), get(), get(), get()) }
     // Spelled out, like the coordinator above: viewModelOf would also try to resolve the
@@ -109,7 +111,7 @@ val sharedModule = module {
     single { PresenceTracker(bleController = get(), server = get(), contactRepository = get()) }
     singleOf(::ConversationDeepLinks)
     singleOf(::MessageSender)
-    singleOf(::NotificationReplies)
+    single { NotificationReplies(get(), get(), get<RunningIdentity>().replaced) }
     singleOf(::BleSessionMonitor)
 
     viewModelOf(::ContactsViewModel)
