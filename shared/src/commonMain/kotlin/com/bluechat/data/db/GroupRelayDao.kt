@@ -24,9 +24,24 @@ interface GroupRelayDao {
         """
         SELECT * FROM group_relay
         WHERE conversationId = :conversationId AND sentAt > :since AND senderId != :requester
+          AND sentAt >= COALESCE(
+                (SELECT joinedAt FROM conversation_members
+                  WHERE conversationId = :conversationId AND contactId = :requester),
+                0)
         ORDER BY sentAt ASC, id ASC
         """
     )
+    /**
+     * What [requester] is owed, newer than [since] and **not older than they are** (M6,
+     * 2026-12-28): a member added to a group that already had an audience is not handed what
+     * was said before they were in it. The people who spoke could not have known they would be
+     * reading it -- the group did not include them.
+     *
+     * The clamp is in the SQL and not in the caller so that there is one place to get it wrong.
+     * `COALESCE(..., 0)` keeps a row written before the column existed, and any requester whose
+     * membership row has gone, behaving exactly as before rather than being given nothing: a
+     * missing join time must not silently empty somebody's catch-up.
+     */
     suspend fun since(conversationId: String, since: Long, requester: String): List<GroupRelayEntity>
 
     /** Who wrote a message we hold, so a read count can be sent back to them (step 4). */

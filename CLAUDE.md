@@ -16,7 +16,7 @@ F0 (durability and real migrations) is the release gate and is deliberately *not
 
 ```bash
 ./gradlew :composeApp:assembleDebug
-./gradlew :shared:testDebugUnitTest                 # 569 tests (commonTest + androidUnitTest), after any logic change
+./gradlew :shared:testDebugUnitTest                 # 577 tests (commonTest + androidUnitTest), after any logic change
 ./gradlew :shared:compileKotlinIosSimulatorArm64    # run this after touching commonMain or iosMain
 ./gradlew :shared:iosSimulatorArm64Test             # the same unit tests on iOS (CryptoKit, NSLog, ...)
 ./gradlew :shared:compileTestKotlinIosSimulatorArm64 # on Linux, run THIS after touching commonTest
@@ -258,6 +258,18 @@ F0 (durability and real migrations) is the release gate and is deliberately *not
   its departure makes every member drop the peer the group is reached through and then refuse the
   host's own messages as an outsider's. The group would break, not end. The leaver keeps its
   history and loses the composer (`leftAt`); deleting the conversation is a separate act.
+- **A member added later is given nothing from before they joined** (M6, 2026-12-28). The people
+  who spoke could not have known they would be reading it -- the group did not include them. The
+  clamp is in `GroupRelayDao.since`'s SQL, against `conversation_members.joinedAt`, so there is
+  one place to get it wrong; `COALESCE(..., 0)` means a missing join time behaves as before
+  rather than silently emptying somebody's catch-up. A founding member is stamped `0`
+  deliberately, not the group's `createdAt`: comparing our clock against an author's `sentAt`
+  would withhold a message from a founding member whose clock runs behind ours, and zero cannot.
+  The cut is therefore approximate across badly-set clocks, in the safe direction -- a message
+  whose author's clock runs fast is withheld, not leaked. **The e2e tests cannot see this**: they
+  run on in-memory DAOs, so they would only prove the fake clamps. What covers the caller is one
+  Robolectric test through the real `ConversationDirectoryImpl` -- every DAO test would still
+  pass if it handed `joinedAt = 0`, and 0 means "was here from the start".
 - **Blocking must work for somebody who is not a contact** (M6). `setBlocked` was
   `UPDATE contacts ... WHERE contactId`, which matches no rows for a stranger, so it did nothing
   and said nothing -- and in a group the people to block are the ones you have never dialled.

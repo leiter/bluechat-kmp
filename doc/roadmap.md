@@ -962,6 +962,19 @@ refusal to import into an app that already has an identity or a history, and 19 
 launch, and "Remove this identity from this phone" (§6.3). Nothing calls `BackupService` yet,
 so none of this has run on a device.
 
+### A newcomer's backlog is clamped at joining (decided 2026-12-28)
+
+Nobody had chosen the old behaviour -- a member added to a group was handed its whole history,
+because the host's spool is keyed on the group and knew nothing about when anyone joined. It had
+never run on a phone either. Decided: **nothing from before they joined**, on the grounds that the
+people who spoke could not have known this person would read it, and that an accident of how a
+query was keyed is the weakest possible basis for a privacy default.
+
+Schema 18 adds `conversation_members.joinedAt` and `GroupRelayDao.since` clamps against it. A
+founding member is stamped `0` rather than the group's `createdAt`, so no clock skew can cost
+them their own history. Considered and rejected: a window of the last N messages, which reads as
+a reasonable compromise but has no principled N.
+
 ### D7 — reveal modes are per interaction (decided 2026-12-28)
 
 Estimation is the first kind that must conceal answers, and the question was whether the host

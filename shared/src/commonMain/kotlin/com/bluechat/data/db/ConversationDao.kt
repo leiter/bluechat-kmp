@@ -241,9 +241,11 @@ interface ConversationDao {
         conversationId: String,
         localPeerId: String,
         members: List<String>,
+        /** When they joined (M6): what the catch-up clamp is measured against. */
+        joinedAt: Long,
     ): Boolean {
         if (countGroupsWeHost(conversationId, localPeerId) == 0) return false
-        insertMembers(members.map { ConversationMemberEntity(conversationId, it) })
+        insertMembers(members.map { ConversationMemberEntity(conversationId, it, joinedAt) })
         return true
     }
 
@@ -302,7 +304,11 @@ interface ConversationDao {
     @Transaction
     suspend fun create(conversation: ConversationEntity, members: List<String>) {
         if (insertConversation(conversation) == -1L) return
-        insertMembers(members.map { ConversationMemberEntity(conversation.conversationId, it) })
+        // `joinedAt = 0`, deliberately, not the group's `createdAt`: these members were in it
+        // from the beginning, so there is nothing to withhold -- and comparing our `createdAt`
+        // against an author's `sentAt` would withhold a message from a founding member whose
+        // clock happens to run behind ours. Zero cannot do that.
+        insertMembers(members.map { ConversationMemberEntity(conversation.conversationId, it, joinedAt = 0) })
     }
 
     /**

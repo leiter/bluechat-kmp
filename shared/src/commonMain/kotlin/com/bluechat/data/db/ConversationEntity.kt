@@ -71,6 +71,19 @@ data class ConversationEntity(
 data class ConversationMemberEntity(
     val conversationId: String,
     val contactId: String,
+    /**
+     * M6 (D-backlog, 2026-12-28): when this member joined, in *our* clock, or 0 for a row
+     * written before the column existed.
+     *
+     * Only the host's copy matters, because only the host answers a catch-up. It is our clock
+     * and not the member's because it is compared against `group_relay.sentAt`, which is each
+     * author's clock as the signature covers it -- the two are not the same scale, and the host
+     * is the one phone that saw both the message arrive and the member join. That makes the
+     * cut approximate across badly-set clocks, which is the right way round: a message whose
+     * author's clock runs fast is withheld rather than leaked.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val joinedAt: Long = 0,
 )
 
 /**

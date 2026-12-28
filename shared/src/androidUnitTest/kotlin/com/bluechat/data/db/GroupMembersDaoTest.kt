@@ -35,7 +35,7 @@ class GroupMembersDaoTest {
     fun aHostMayAddToItsOwnGroup() = runTest {
         dao.create(group("g1", owner = "us"), members = listOf("anna"))
 
-        assertTrue(dao.addMembersToGroupWeHost("g1", localPeerId = "us", members = listOf("bob")))
+        assertTrue(dao.addMembersToGroupWeHost("g1", localPeerId = "us", members = listOf("bob"), joinedAt = 0))
         assertEquals(listOf("anna", "bob"), dao.membersOf("g1").sorted())
     }
 
@@ -45,7 +45,7 @@ class GroupMembersDaoTest {
         // and a member that wrote itself in would be accepting its own group messages.
         dao.create(group("g1", owner = "anna"), members = listOf("anna"))
 
-        assertFalse(dao.addMembersToGroupWeHost("g1", localPeerId = "us", members = listOf("bob")))
+        assertFalse(dao.addMembersToGroupWeHost("g1", localPeerId = "us", members = listOf("bob"), joinedAt = 0))
         assertEquals(listOf("anna"), dao.membersOf("g1"))
     }
 
@@ -58,13 +58,13 @@ class GroupMembersDaoTest {
             members = listOf("anna"),
         )
 
-        assertFalse(dao.addMembersToGroupWeHost("t1", localPeerId = "us", members = listOf("bob")))
+        assertFalse(dao.addMembersToGroupWeHost("t1", localPeerId = "us", members = listOf("bob"), joinedAt = 0))
         assertEquals(listOf("anna"), dao.membersOf("t1"))
     }
 
     @Test
     fun addingToSomethingUnknownChangesNothing() = runTest {
-        assertFalse(dao.addMembersToGroupWeHost("gone", localPeerId = "us", members = listOf("bob")))
+        assertFalse(dao.addMembersToGroupWeHost("gone", localPeerId = "us", members = listOf("bob"), joinedAt = 0))
         assertTrue(dao.membersOf("gone").isEmpty())
     }
 
@@ -74,7 +74,7 @@ class GroupMembersDaoTest {
         // count is what a read receipt is measured against ("read by 1 of 2").
         dao.create(group("g1", owner = "us"), members = listOf("anna"))
 
-        assertTrue(dao.addMembersToGroupWeHost("g1", localPeerId = "us", members = listOf("anna", "bob")))
+        assertTrue(dao.addMembersToGroupWeHost("g1", localPeerId = "us", members = listOf("anna", "bob"), joinedAt = 0))
         assertEquals(listOf("anna", "bob"), dao.membersOf("g1").sorted())
     }
 
@@ -84,7 +84,7 @@ class GroupMembersDaoTest {
         // everything they had already said.
         dao.create(group("g1", owner = "us"), members = listOf("anna", "bob"))
 
-        dao.addMembersToGroupWeHost("g1", localPeerId = "us", members = listOf("cara"))
+        dao.addMembersToGroupWeHost("g1", localPeerId = "us", members = listOf("cara"), joinedAt = 0)
 
         assertEquals(listOf("anna", "bob", "cara"), dao.membersOf("g1").sorted())
     }

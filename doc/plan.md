@@ -325,7 +325,8 @@ and the app never renames the adapter (defect #7, B4).
 
 ## Database
 
-Room KMP with the bundled SQLite driver, **schema version 16** (16 added M6's
+Room KMP with the bundled SQLite driver, **schema version 18** (18 added
+`conversation_members.joinedAt`, 17 `conversations.leftAt`, 16 M6's
 `interaction_events`):
 
 | Table | Holds |
@@ -334,7 +335,7 @@ Room KMP with the bundled SQLite driver, **schema version 16** (16 added M6's
 | `pending_messages` | outbox keyed on `conversationId`, drained on reconnect |
 | `contacts` | one row per peer id: `announcedName` (sent by the peer, untrusted), `nickname` (local, takes precedence), favourite, blocked, `lastTransportId`, `lastReachedAsServer` (which BLE role last reached the peer, defect #19) and the peer's announced `protocolVersion` + `capabilities` (M1, one text column, see `CapabilityColumn`). Looked up by **either** key: `contactId` or `lastTransportId`, because a chat's route argument is whichever was known when it was opened (defect #25) |
 | `conversations` | pinned/muted/archived flags, plus (M2) `kind` (`Direct`, `Topic`, `Group`), `title` and `ownerId`. A direct chat's row is created when a flag is first set; a topic's when the topic is. Last message, preview and unread count are computed in `ConversationDao.observeSummaries` (decision C1) |
-| `conversation_members` | a topic's *other* member (M2), or a group's members (M4). We are never listed. Membership only ever **grows**: a fresh invite adds, and nothing removes (leaving is M6's later work) |
+| `conversation_members` | a topic's *other* member (M2), or a group's members (M4). We are never listed. A fresh invite only ever **adds**; a member goes only by leaving, which comes from the host (M6). `joinedAt` is when the host added them, and clamps what their catch-up may contain -- `0` for a founding member, who has nothing withheld |
 | `group_relay` | M4 §4.4: a host's spool of what a member may have missed, keeping each author's envelope **whole** -- a rebuilt copy would not verify, since the signature covers the author's own `sentAt`. Relay state, not history: an export does not carry it |
 | `group_read` | M4 §4.4: who has read which group message, so the host can tally and tell the author |
 | `interaction_events` | M6 step 1: one row per interaction event, unique on `(conversationId, messageId)`. Append-only -- a voter who changes their mind leaves **both** answers here and `VoteState` picks the later one |

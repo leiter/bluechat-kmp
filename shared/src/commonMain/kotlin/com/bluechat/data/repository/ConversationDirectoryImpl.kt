@@ -136,7 +136,10 @@ class ConversationDirectoryImpl(
         val able = members.distinct()
             .filter { peers.contactFor(it)?.supports(PeerProtocol.GROUPS) == true }
         if (able.isEmpty()) return null
-        if (!dao.addMembersToGroupWeHost(conversationId, identity.peerId, able)) return null
+        // Stamped here, as the host, at the moment of adding: a member added now is not given
+        // what was said before they were in the group (M6).
+        val joinedAt = Clock.System.now().toEpochMilliseconds()
+        if (!dao.addMembersToGroupWeHost(conversationId, identity.peerId, able, joinedAt)) return null
         // Read the membership back rather than adding to what the caller passed: whoever was
         // already in is in the group once, and the announcement must name all of them.
         return groupsWeHost().firstOrNull { it.conversationId == conversationId }
