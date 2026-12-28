@@ -85,7 +85,11 @@ object Routes {
         topic: String? = null,
     ): String? =
         if (topic != null && route == CHAT) topic else when (route) {
-            BROADCAST -> conversations.firstOrNull { it.isGroup }?.conversationId
+            // By id, not `isGroup`: that was written when `broadcast` was the only group
+            // there could be, and an M4 group is `isGroup` too -- so a list holding one first
+            // highlighted the wrong row beside the open broadcast thread (two-pane only).
+            BROADCAST -> conversations.firstOrNull { it.conversationId == Conversation.BROADCAST_ID }
+                ?.conversationId
             CHAT -> argument?.let { id ->
                 conversations.firstOrNull { it.conversationId == id }?.conversationId
                     ?: conversations.firstOrNull { !it.isGroup && it.peerTransportId == id }?.conversationId

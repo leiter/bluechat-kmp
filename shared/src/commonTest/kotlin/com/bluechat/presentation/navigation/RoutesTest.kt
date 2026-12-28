@@ -88,6 +88,27 @@ class RoutesTest {
         assertEquals(Routes.BROADCAST, Routes.forConversation(broadcast, serverSide = true))
     }
 
+    @Test
+    fun `the broadcast route selects the broadcast thread and not a real group - M4`() {
+        // `firstOrNull { it.isGroup }` was written when the only group was `broadcast`. An M4
+        // group is also `isGroup`, so a list that happens to hold one first highlighted the
+        // wrong row beside the open broadcast thread on a two-pane screen.
+        val realGroup = conversation("04aa270a-a-real-m4-group", isGroup = true)
+        val broadcast = conversation(Conversation.BROADCAST_ID, isGroup = true)
+
+        assertEquals(
+            Conversation.BROADCAST_ID,
+            Routes.selectedConversationId(Routes.BROADCAST, null, listOf(realGroup, broadcast)),
+        )
+    }
+
+    @Test
+    fun `the broadcast route selects nothing when there is no broadcast thread - M4`() {
+        val realGroup = conversation("04aa270a-a-real-m4-group", isGroup = true)
+
+        assertEquals(null, Routes.selectedConversationId(Routes.BROADCAST, null, listOf(realGroup)))
+    }
+
     private fun conversation(id: String, isGroup: Boolean = false, transportId: String? = null) = Conversation(
         conversationId = id,
         title = id,

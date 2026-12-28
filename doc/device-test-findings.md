@@ -2550,3 +2550,58 @@ only be exercised where an event can be sent directly -- `GroupVoteE2eTest` does
 previous session. Not a defect in this work, but it is now three sessions running: something
 about that Huawei's central is unreliable after a disconnect, and restarting the app clears it
 every time.
+
+## Device session 2026-12-28 (thirteenth) — the two-pane highlight, and schema 17
+
+Schema 16 -> 17 (`conversations.leftAt`) wiped all three databases again, so this doubled as a
+regression pass over M4 and M6 on a fresh install. Group `eab66c7e` "leave-test", hosted by the
+7a with both the Pixel 2 and the tablet.
+
+### The row highlight (`selectedConversationId`), measured by pixel
+
+The legacy `broadcast` route resolved its row with `firstOrNull { it.isGroup }`, written when
+`broadcast` was the only group there could be. An M4 group is `isGroup` too, so a list holding
+one first highlighted the wrong row. Fixed by matching `Conversation.BROADCAST_ID`.
+
+Two things made this awkward to verify, both worth knowing next time:
+
+**The receiver has no `broadcast` row at all.** A host's "to all clients" message goes out as
+`Envelope.Text` with *no* `conversationId`, so a member files it as an ordinary direct message
+from the host -- the `broadcast` thread exists only on the phone that sent it (the mirror of
+defect #14 is on the sender's side). So the two conversations this defect needs can only be in
+one list on the **host**, which is a phone, not the tablet. A Pixel 7a in landscape is 914 dp,
+over the 700 dp threshold, so the host itself was the two-pane device.
+
+**uiautomator does not report the highlight as `selected`.** `ConversationRow` sets
+`semantics { this.selected = ... }`, and the dump shows the open row as
+`checkable="true" checked="true" selected="false"`. Nothing anywhere reports `selected="true"`,
+so grepping for it concludes the highlight is broken when it is not. The information *does*
+reach the accessibility tree, under `checked` -- worth remembering before filing an a11y defect
+that is a mapping difference.
+
+Measured instead from a screenshot, sampling the row backgrounds:
+
+| With the broadcast thread open | Background |
+|---|---|
+| its own row ("Group Chat") | `(125, 56, 125)` — highlighted |
+| the real group's row ("leave-test") | `(18, 22, 21)` — the pane background |
+
+PASS: the open thread's own row is highlighted and the real group's is not.
+
+### Regression after the schema bump
+
+| Check | Result |
+|---|---|
+| Schema 17 applied, `leftAt` present, databases wiped | PASS |
+| Three phones re-pair, group created with both members | PASS |
+| Group message host -> both members | PASS |
+| A vote reaches both members | PASS — "still-works" on all three |
+| A member's answer reaches the host *and* the other member | PASS |
+| An ordinary group message after all of it | PASS — `after-schema-17` relayed to the tablet |
+
+Nothing about leaving a group was tested: the envelope, intake and UI are not built yet. The
+`GroupDeparture` rules and the DAO are in, with unit tests only.
+
+**A false alarm worth recording:** a vote appeared not to be created, and nothing was wrong --
+rotating the phone and pressing Back had dropped the app to the home screen, so the taps went
+nowhere. Check what is on screen before concluding a feature is broken.

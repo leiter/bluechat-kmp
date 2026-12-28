@@ -55,6 +55,15 @@ data class ConversationEntity(
      * the host repeat what we already have.
      */
     val syncedUpTo: Long = 0,
+    /**
+     * M6: when we left this group, or `null` while we are still in it.
+     *
+     * The history stays. Somebody who leaves a group said those things and may want to read
+     * them; throwing them away is a separate act (deleting the conversation), and doing both at
+     * once would mean a mis-tap could not be undone. What `leftAt` stops is *writing*: the
+     * composer goes, and intake no longer files anything new for it.
+     */
+    val leftAt: Long? = null,
 )
 
 /** M2: the *other* members of a topic or group. We are never listed; a direct chat has none. */

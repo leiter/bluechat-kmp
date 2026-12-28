@@ -50,10 +50,11 @@ import androidx.room.RoomDatabaseConstructor
     // 15: M4. `group_read`, who has read which group message, which only a host writes; and
     //     `chat_messages.groupReaders/groupMembers`, the count a host sends the author back.
     // 16: M6. `interaction_events`, one append-only log for every interaction kind (§7). A
+    // 17: M6. `conversations.leftAt`, so a group can be left without losing its history.
     //     voter changing their mind writes a second answer rather than updating the first:
     //     state is a pure function of the events, so nothing in this table is ever rewritten.
     // No migrations -- see the schema policy above.
-    version = 16,
+    version = 17,
 )
 @ConstructedBy(ChatDatabaseConstructor::class)
 abstract class ChatDatabase : RoomDatabase() {

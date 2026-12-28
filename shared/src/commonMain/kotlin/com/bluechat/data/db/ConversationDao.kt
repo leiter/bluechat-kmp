@@ -152,6 +152,47 @@ interface ConversationDao {
     @Query("DELETE FROM conversation_members WHERE conversationId = :conversationId")
     suspend fun deleteMembers(conversationId: String)
 
+    @Query("""
+        DELETE FROM conversation_members
+        WHERE conversationId = :conversationId AND contactId = :contactId
+    """)
+    suspend fun deleteMember(conversationId: String, contactId: String)
+
+    /**
+     * Records that *we* have left [conversationId] (M6), keeping its history.
+     *
+     * Only a group, and only one we have not already left: leaving twice would move the
+     * timestamp, and `leftAt` is when we went, not when we last said so. A host leaving its own
+     * group is refused here as well -- see `GroupDeparture` for why that is not this door's
+     * decision to make quietly.
+     */
+    @Query("""
+        UPDATE conversations SET leftAt = :at
+        WHERE conversationId = :conversationId AND kind = 'Group' AND leftAt IS NULL
+    """)
+    suspend fun markLeft(conversationId: String, at: Long): Int
+
+    @Query("SELECT leftAt FROM conversations WHERE conversationId = :conversationId")
+    suspend fun leftAt(conversationId: String): Long?
+
+    /**
+     * Removes [contactId] from a group **we host**, in one transaction with the host check, so
+     * a member cannot evict another by naming a group it does not own.
+     *
+     * Returns false if this is not a group of ours, which is the same shape as
+     * [addMembersToGroupWeHost]: the two doors into a group's membership are guarded alike.
+     */
+    @Transaction
+    suspend fun removeMemberFromGroupWeHost(
+        conversationId: String,
+        localPeerId: String,
+        contactId: String,
+    ): Boolean {
+        if (countGroupsWeHost(conversationId, localPeerId) == 0) return false
+        deleteMember(conversationId, contactId)
+        return true
+    }
+
     // --- M2: topics and groups ------------------------------------------------------------
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
