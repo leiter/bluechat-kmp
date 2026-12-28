@@ -265,6 +265,14 @@ F0 (durability and real migrations) is the release gate and is deliberately *not
   block check, and for a relayed message that records the **author**, so the window is only
   before a member has ever spoken; `InMemoryContactDao.block` repeats the rule, because the e2e
   tests run through it and a fake that only updated would have let this pass.
+- **An interaction fixes its own information policy when it starts** (D7, 2026-12-28). The
+  `start` event carries `reveal`: `host` (the host holds answers until the reveal) or `commit`
+  (commit-reveal, nobody sees early). Named for who can see early, since both reveal once at the
+  end. `host` is what estimation will use first; `commit` is deferred and needs its own
+  capability. **Throttling the host's fan-out is not on the wire** -- state is a pure function of
+  the events, so batching changes only when they arrive. A **new kind of interaction needs no
+  protocol change at all**: `kind` is a free string and `event` opaque JSON, so an auction or a
+  game is a new rules object and a capability, not a wire change.
 - **A vote is events, not a message** (M6 step 1, `doc/design-m6-votes.md`). `Envelope.Interaction`
   carries one event; `VoteState` is a pure function of the events received so far, so every
   device reaches the same tally and none of the rules needs a radio to test. Anyone in a

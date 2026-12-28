@@ -559,9 +559,9 @@ Each step builds, passes the tests and can go onto the test phones on its own.
 ## 10. Decisions
 
 D1–D3 were decided on 2026-12-04, D4 and D6 on 2026-12-07, D9 on 2026-12-26, D10 on
-2026-12-27 (marked **Decided** below). D5 was decided in the building of M5 (both bundle kinds
-shipped). **D7 is still open** and is now the thing standing in front of estimation. D8 (F1) is
-proposed and implemented that way.
+2026-12-27, D7 on 2026-12-28 (marked **Decided** below). D5 was decided in the building of M5
+(both bundle kinds shipped). D8 (F1) is proposed and implemented that way. **Nothing in this
+table is open.**
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -571,7 +571,7 @@ proposed and implemented that way.
 | D4 | Unverified peers (old builds): allowed with a label until F0, or refused now? | **Decided: allowed until F0**, labelled "Unverified" |
 | D5 | Export bundles: Identity and Full, or Full only? | **Decided: both**, and both shipped in M5 |
 | D6 | Crypto library | **Decided: `cryptography-kotlin` 0.6.0** (BouncyCastle provider on Android, CryptoKit on iOS). It needed Kotlin 2.3, so M3 moved the project to Kotlin 2.3.21. See §5.5 |
-| D7 | Hidden votes: held by the host, or commit-reveal? | Still open, and now **the blocker in front of estimation**. M6 step 1 deliberately did not touch it: a yes/no vote is open, so nothing had to be hidden, and `reveal` was left out of the event kinds rather than guessed at. Note the host is already trusted to count read receipts honestly, which is the weaker of the two arguments for holding answers |
+| D7 | Hidden answers: held by the host, or commit-reveal? | **Decided 2026-12-28: both, chosen per interaction.** The mode is a field of the *start* event, so every device agrees on the rules for that one interaction without negotiating, and a participant can see which is in force rather than trusting it. `host` is implemented; `commit` is specified and deferred. Named for **who can see early**, not for the reveal: both reveal once, at the end, so `REVEAL_ONCE` would be misleading. Throttling the host's fan-out is explicitly *not* on the wire. See `doc/design-m6-votes.md` §Reveal modes |
 | D8 | F1: verified M3 builds (no `sealed`): allowed unsealed until F0, or refused? | Allowed until F0, labelled "Verified, not encrypted", as D4. Implemented that way; open to confirm. See `design-f1-encryption.md` |
 | M5-1 | Argon2id and XChaCha20-Poly1305 are not available on both platforms. Take a new dependency, or use what is there? | **Decided: use what is there** — PBKDF2-HMAC-SHA512 at 210 000 iterations and ChaCha20-Poly1305. `cryptography-kotlin` 0.6.0 offers PBKDF2, HKDF and ChaCha20-Poly1305; CryptoKit has no Argon2id, so no JVM-side provider could have fixed iOS. PBKDF2 resists custom hardware less well than Argon2id, and that is the real cost; a hand-rolled or thinly-maintained Argon2id guarding a private key was judged the worse trade. The KDF is named in the header, so a later format can move to Argon2id without orphaning old files |
 | D9 | A topic with a peer whose build predates M2: send it anyway, send it as prefixed plain text, or do not offer it? | **Decided: do not offer it.** M2 shipped topics on the wire without announcing or checking a capability, which §3's rule forbids. `conversations` is now in `PeerProtocol.CAPABILITIES`, `ConversationDirectory.createTopic` returns `null` for a peer that lacks it, and `MessageSender` refuses a topic send outright (the peer may have *downgraded* since the topic was made). A prefixed plain-text fallback was rejected: the peer's reply would come back with no id and land in the direct chat, so the thread would only half exist. M4's UI must hide the affordance for such a contact |

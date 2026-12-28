@@ -962,6 +962,29 @@ refusal to import into an app that already has an identity or a history, and 19 
 launch, and "Remove this identity from this phone" (§6.3). Nothing calls `BackupService` yet,
 so none of this has run on a device.
 
+### D7 — reveal modes are per interaction (decided 2026-12-28)
+
+Estimation is the first kind that must conceal answers, and the question was whether the host
+holds them or commit-reveal does. **Both, chosen when the interaction starts** -- the mode is a
+field of the `start` event, so every device enforces the same rules for that one interaction with
+nothing to negotiate, and a participant can *see* which is in force rather than trusting it.
+
+`host` is implemented first; `commit` is specified and deferred, because it is the larger half and
+because an estimation where somebody commits and then leaves can never complete -- an answer that
+should be shaped by a real use rather than guessed at. `commit` also needs its own capability, and
+a build without it sees such an estimation **not at all**, which is the right failure.
+
+Named for who can see early, not for the reveal: both reveal once at the end, so a name like
+`REVEAL_ONCE` would describe only what they share.
+
+Two things deliberately left out. **Throttling the host's fan-out is not on the wire**: state is a
+pure function of the events, so batching changes when events arrive and never what a device
+computes, and a BLE peripheral holds about seven links anyway, against the three ever run here.
+And **new kinds need no protocol change** -- `kind` is a free string and `event` opaque JSON -- so
+an **auction** (raised the same day) arrives as its own kind rather than as a reveal policy on the
+vote machinery. It has a different state function: a high bid, an ordering, an end condition, and
+public rather than hidden bids. Recorded in `doc/design-m6-votes.md` as a candidate.
+
 ### M6 step 1 — yes/no votes — DONE 2026-12-28, verified on three phones
 
 Design: `doc/design-m6-votes.md`. Schema 15 → 16 for `interaction_events`; capability
